@@ -3,23 +3,32 @@
 Документ — только проект. Код не менялся; цель — согласовать архитектуру до
 правок, потому что клиент плагина загружается одним артефактом.
 
-## Статус: фаза 0 выполнена (29.11.2026)
+## Статус: фаза 0 и фаза 1 выполнены (29.11.2026)
 
-- `tools/build-client.mjs` — сборка `src/client/index.mjs` → `client.js` через
-  esbuild (external `react`/`react-dom`, IIFE, utf8, без минификации); режимы
-  `--check` (сверка SHA-256 с артефактом) и `--out`.
-- `tools/client-artifact.json` — базовый хэш текущего `client.js` (фаза 0),
-  `phase: 0`.
-- `test/client-build.test.mjs` (6 тестов): нет BOM, loader-контракт, хэш
-  совпадает с базовым, конфигурация esbuild/external, `--check` отвечает 0,
-  toolchain-smoke (esbuild собирает пример), поведение фазы 0/1.
-- `package.json`: `build:client`, `check:client`, `test:client`;
-  `devDependencies: esbuild 0.25.12`; `pnpm-lock.yaml` закоммичен; `node_modules`
-  в `.gitignore`.
-- Проверка: `node tools/build-client.mjs --check` → «артефакт не менялся,
-  базовый хэш совпал»; полный прогон 484/484.
-- Дальше — фаза 1: вынести листья в `src/client/*`, пересобрать артефакт и
-  переключить guard на сверку пересборки (`phase: 1`).
+Фаза 0 (инструменты и guard) — `tools/build-client.mjs`, `tools/client-artifact.json`,
+`test/client-build.test.mjs`, devDependency `esbuild 0.25.12`, скрипты
+`build:client`/`check:client`/`test:client`; 484/484.
+
+Фаза 1 (листья в модулях) — релиз **1.0.89**:
+
+- `src/client/`: `constants.mjs`, `api.mjs`, `format.mjs`, `locale.mjs`,
+  `styles.mjs` (makeStyles + весь базовый CSS), `icons.mjs` (makeIcons(h)),
+  `primitives.mjs` (makePrimitives({h, createPortal, React, prefix, CloseIcon})),
+  `index.mjs` (loader + остальной код).
+- Листья не делают статический `import 'react'` (require доступен только внутри
+  factory) — React передаётся фабриками; guard это проверяет.
+- `client.js`: 8205 → 6937 строк, 391 685 → 359 106 символов (−8,3 %);
+  `tools/client-artifact.json` → `phase: 1`.
+- `tools/build-client.mjs` получил `banner`, LF-нормализацию хэша и временный
+  файл рядом с артефактом (иначе rename C:→E: давал `EXDEV`).
+- `test/client-build.test.mjs` (9): loader-контракт, шапка, хэш+bytes, конфиг,
+  наличие модулей, отсутствие статического import react, пересборка байт-в-байт,
+  `--check`, toolchain-smoke.
+- Проверки: `check:client` зелёный, 487/487 тестов, client-smoke/plugin-smoke OK,
+  паритет 1:1 (78 крючков `__test`, 10 слотов, CSS и деревья рендера).
+
+Дальше — фаза 2: `store` + `profile` + `sessions` (список, группы, индикатор);
+затем `sync-card/modes`, `rules/deleted/delete-plugin`, чистка.
 
 ## 1. Факты
 
