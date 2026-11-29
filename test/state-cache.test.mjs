@@ -608,7 +608,7 @@ const STATE_KEYS = [
   'suggestedFolder', 'suggestedSecondaryFolder', 'version', 'workspace',
 ]
 const STATE_CONFIG_KEYS = [
-  'attachments', 'backend', 'branch', 'profile', 'projectId', 'projectPath', 'remote',
+  'attachments', 'attachmentsRetentionDays', 'backend', 'branch', 'profile', 'projectId', 'projectPath', 'remote',
   'repoDir', 'sync', 'useExternal', 'workspace',
 ]
 const SESSIONS_KEYS = [
@@ -617,8 +617,8 @@ const SESSIONS_KEYS = [
 ]
 const SESSION_ROW_KEYS = [
   'attached', 'badge', 'bytes', 'children', 'childrenCount', 'childrenMissing',
-  'childrenMissingCount', 'cloudCopy', 'declared', 'groupId', 'groupSize', 'id', 'mode',
-  'orphan', 'parentMissing', 'parentSession', 'path', 'projectId', 'rawTitle', 'shortId',
+  'childrenMissingCount', 'cloudCopy', 'declared', 'forkOf', 'groupId', 'groupSize', 'id', 'isFork',
+  'mode', 'orphan', 'parentMissing', 'parentSession', 'path', 'projectId', 'rawTitle', 'shortId',
   'state', 'syncedAt', 'title', 'titleSource', 'workspaceId',
 ]
 

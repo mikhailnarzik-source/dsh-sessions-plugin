@@ -8,7 +8,7 @@
  * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
  */
 import { shortSessionId, formatBytesShort, formatMbValue } from './format.mjs';
-import { reserveStatusOf, reserveErrorText, storageDirtyOf } from './sync-card.mjs';
+import { reserveStatusOf, reserveErrorText, storageDirtyOf, clampRetentionDays } from './sync-card.mjs';
 
 /** Собрать объект exports.__test из ссылок модулей и hooks-подмен. */
 export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icons, deleteClient }) {
@@ -124,6 +124,13 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
         hooks.touched = false;
         store.notify();
       },
+      // Черновик, совпадающий с сохранёнными настройками: нужен стенду, чтобы
+      // показать поле с реальным сохранённым значением и без бейджа «изменено».
+      setDraftSaved: (patch) => {
+        hooks.draft = { ...(hooks.draft ?? {}), ...(patch ?? {}) };
+        hooks.touched = false;
+        store.notify();
+      },
       readDraftOverride: () => hooks.draft,
       // Статусы резервного канала и человеческие тексты ошибок сверки.
       // Подписи статусов — из словаря /state: биндим помощник к снимку store.
@@ -134,6 +141,8 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
       // (N из M файлов, X из Y МБ, текущий файл, кнопка «Отменить»).
       ReserveProgress: (props) => (typeof hooks.reserveProgress === 'function' ? hooks.reserveProgress(props ?? {}) : null),
       storageDirtyOf,
+      // «Хранить вложения в облаке (дней)»: clamp 0–3650 для headless-тестов поля.
+      clampRetentionDays,
       // План «Проверить» для тестов карточки: в живом интерфейсе его приносит
       // маршрут /api/dsh-sync/plan по кнопке.
       setPlan: (value) => {

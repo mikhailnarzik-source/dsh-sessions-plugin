@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, rm, utimes, writeFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pushAttachments, pruneMirrorAttachments, attachmentCutoff, DEFAULT_ATTACHMENTS_RETENTION_DAYS } from '../lib/attachments.mjs'
+import { ATTACHMENTS_RETENTION_MAX_DAYS, normalizeAttachmentsRetentionDays } from '../lib/config.mjs'
 
 const OLD_HASH = 'a'.repeat(64)
 const NEW_HASH = 'b'.repeat(64)
@@ -22,10 +23,26 @@ async function makeFixture() {
   return { home, repoDir, oldFile, newFile }
 }
 
-test('порог вложений: 30 дней по умолчанию и 0 = отключено', () => {
+test('порог вложений: 30 дней по умолчанию, 0 — не хранить в облаке', () => {
   assert.equal(DEFAULT_ATTACHMENTS_RETENTION_DAYS, 30)
-  assert.equal(attachmentCutoff(0), 0)
+  assert.ok(attachmentCutoff(0) > 0, '0 дней — порог наступает сразу')
+  assert.ok(attachmentCutoff(0) <= Date.now(), '0 — в облако не проходит ни один файл')
   assert.ok(attachmentCutoff(30) < Date.now())
+})
+
+test('attachmentsRetentionDays: валидация и clamp 0–3650', () => {
+  assert.equal(ATTACHMENTS_RETENTION_MAX_DAYS, 3650)
+  assert.equal(normalizeAttachmentsRetentionDays(0), 0, '0 — не хранить в облаке')
+  assert.equal(normalizeAttachmentsRetentionDays(30), 30)
+  assert.equal(normalizeAttachmentsRetentionDays('45'), 45)
+  assert.equal(normalizeAttachmentsRetentionDays(3651), 3650, 'верхняя граница')
+  assert.equal(normalizeAttachmentsRetentionDays(1e9), 3650)
+  assert.equal(normalizeAttachmentsRetentionDays(-5), 0, 'отрицательное — 0')
+  assert.equal(normalizeAttachmentsRetentionDays(12.9), 12, 'дробное усекается')
+  assert.equal(normalizeAttachmentsRetentionDays(''), 30, 'пустое — дефолт')
+  assert.equal(normalizeAttachmentsRetentionDays('abc'), 30, 'нечисловое — дефолт')
+  assert.equal(normalizeAttachmentsRetentionDays(undefined, 7), 7, 'fallback = сохранённое значение')
+  assert.equal(normalizeAttachmentsRetentionDays(null, 3651), 3650, 'fallback тоже clamp')
 })
 
 test('pushAttachments не отправляет старые вложения и убирает их из зеркала', async () => {
@@ -61,12 +78,12 @@ test('pruneMirrorAttachments удаляет старые копии и не тр
   }
 })
 
-test('retentionDays=0 — хранить все вложения', async () => {
+test('retentionDays=0 — вложения в облако не отправляются', async () => {
   const { home, repoDir } = await makeFixture()
   try {
     const result = await pushAttachments({ home, repoDir, retentionDays: 0 })
-    assert.equal(result.added, 2, 'оба вложения отправлены')
-    assert.equal(result.skippedOld, 0)
+    assert.equal(result.added, 0, 'в облако не ушло ничего')
+    assert.equal(result.skippedOld, 2, 'оба вложения старше порога «сейчас»')
   } finally {
     await rm(home, { recursive: true, force: true })
   }

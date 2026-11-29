@@ -8,6 +8,9 @@ export const NS = 'dshSync';
 export const STATE_PATH = '/api/dsh-sync/state';
 export const CONFIG_PATH = '/api/dsh-sync/config';
 export const RUN_PATH = '/api/dsh-sync/run';
+    // «Хранить вложения в облаке (дней)»: 0 — не хранить, максимум 3650.
+export const ATTACHMENTS_RETENTION_DEFAULT_DAYS = 30;
+export const ATTACHMENTS_RETENTION_MAX_DAYS = 3650;
     // План «Проверить»: только чтение.
 export const PLAN_PATH = '/api/dsh-sync/plan';
     // Подтверждённые удаления: единственный путь удаления из зеркала.

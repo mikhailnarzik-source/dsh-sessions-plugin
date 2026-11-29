@@ -17,6 +17,19 @@ export const LOCAL_ONLY_CONFIRM_KEY = 'dsh-sync.localOnlyConfirmed';
 
 export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeIcon, ShieldIcon, useSessionStates, refreshSessionStates, requestSessionStatesRefresh, SessionSyncIndicator, badgeOf, sessionLabel, sessionGroupSummary, sessionGroupRows, rulesIdsOf, useSessionRules, SessionRulesMenuItem, labels }) {
 
+    /**
+     * Подсказка бейджа «форк»: называет родителя, когда host отдал `forkOf`
+     * (исторический форк или копия из синхронизации). У нативного форка нового
+     * DSH id родителя в логе не сохраняется — честно говорим об этом.
+     */
+    function forkTitle(session) {
+      const raw = String(session?.forkOf ?? '').trim();
+      if (raw === '') return 'Форк: копия истории другой сессии; id родителя в логе не записан';
+      const short = raw.replace(/^session-/, '');
+      const display = short.length > 16 ? `${short.slice(0, 8)}…${short.slice(-4)}` : short;
+      return `Форк сессии ${display}`;
+    }
+
     /** Пункт меню сессии: переключить «локальная / облачная». */
     function SessionSyncMenuItem(props) {
       const sessionId = props.sessionId;
@@ -908,6 +921,21 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
                           title: 'Родитель этой сессии не найден на этом устройстве: субагент показывается отдельно и защищён от удаления',
                         },
                         'сирота',
+                      )
+                    : null,
+                  // R3: «форк» — ветка-копия истории. Подпись из host-словаря
+                  // labels.badges.fork; подсказка называет родителя, если DSH
+                  // записал его id (у нативного форка нового DSH его нет).
+                  session.isFork === true
+                    ? h(
+                        'span',
+                        {
+                          key: 'fork',
+                          className: 'dshs-fork-badge',
+                          title: forkTitle(session),
+                          'aria-label': forkTitle(session),
+                        },
+                        labels.labelOf('badges', 'fork'),
                       )
                     : null,
                   // M6: щит у сессий с правилом и бейдж превышения лимита.

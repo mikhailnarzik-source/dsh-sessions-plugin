@@ -251,6 +251,41 @@ test('шапка: иконка-квадрат 52/14 с градиентом, з�
   assert.ok(buttonTexts.includes('Обновить'), 'в шапке есть кнопка «Обновить»')
 })
 
+test('поле «Хранить вложения в облаке (дней)»: 0–3650, подсказка и сохранение', () => {
+  const storage = nodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
+  assert.ok(storage, 'карточка «Хранилище»')
+  const labels = walk(storage).map(textOf).join('\n')
+  assert.match(labels, /Хранить вложения в облаке \(дней\)/, 'подпись поля есть')
+  assert.match(labels, /0 — не хранить вложения в облаке/, 'подсказка объясняет 0')
+  const field = walk(storage).find((node) => node.type === 'input' && node.props?.type === 'number'
+    && Number(node.props?.max) === 3650)
+  assert.ok(field, 'числовое поле с максимумом 3650')
+  assert.equal(Number(field.props.min), 0, 'минимум 0')
+  assert.match(String(field.props.title), /0 до 3650/, 'title описывает допустимый диапазон')
+  // Текущее значение приходит из /state (в readyState оно не задано — 30).
+  assert.equal(Number(field.props.value), 30, 'по умолчанию 30 дней')
+
+  // Изменение поля делает карточку «грязной» (бейдж «есть изменения»).
+  exported.__test.setDraft({ attachmentsRetentionDays: 14 })
+  const withDraft = walk(resolveNode(main.component({})))
+  const dirtyStorage = withDraft.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
+  assert.ok(walk(dirtyStorage).some((node) => node.props?.className === 'dshs-save-badge'), 'бейдж «есть изменения»')
+  const changed = walk(dirtyStorage).find((node) => node.type === 'input' && node.props?.type === 'number'
+    && Number(node.props?.max) === 3650)
+  assert.equal(Number(changed.props.value), 14, 'новое значение показано в поле')
+  exported.__test.resetDraft()
+
+  // Валидация 0–3650 одинаковая у клиента и host-части.
+  const clamp = exported.__test.clampRetentionDays
+  assert.equal(clamp(0), 0)
+  assert.equal(clamp('30'), 30)
+  assert.equal(clamp(3651), 3650)
+  assert.equal(clamp(-5), 0)
+  assert.equal(clamp(12.9), 12)
+  assert.equal(clamp(''), 30, 'пустое поле не сбрасывает настройку')
+  assert.equal(clamp('abc', 7), 7, 'нечисловое — сохранённое значение')
+})
+
 test('секции-карточки с заголовками и единым оформлением', () => {
   // M3: страница перестроена из 12 карточек в 4 основных + 2 аккордеона;
   // служебные секции остались вложенными карточками внутри «Дополнительно».
@@ -275,6 +310,7 @@ test('поля настроек и кнопки сохранены', () => {
     'Путь к проекту на этом компьютере',
     'Идентификатор проекта (одинаковый на всех устройствах)',
     'Синхронизировать вложения (картинки и файлы из чата)',
+    'Хранить вложения в облаке (дней)',
     'Папка облака для резерва',
   ]) {
     assert.ok(texts.includes(label), `поле «${label}» на месте`)
@@ -509,6 +545,41 @@ test('список сессий с данными: режимы, значки, �
   }))
   assert.match(textOf(cloudMenuNode), /Сделать локальной/, 'меню облачной сессии предлагает локальный режим')
 
+  exported.__test.setSessionStates(null)
+})
+
+test('бейдж «форк»: подпись из host-словаря и подсказка о родителе', () => {
+  assert.ok(exported.__test?.setSessionStates, 'крючок состояния сессий доступен')
+  exported.__test.setSessionStates({
+    ok: true,
+    states: {},
+    sessions: [
+      {
+        id: 'session-parent-1', title: 'Ветка', projectId: 'harness', path: 'C:\\work\\project',
+        mode: 'cloud', state: 'green', badge: 'synced', attached: true,
+        isFork: true, forkOf: 'session-12345678-90ab-cdef-1234-567890abcdef',
+      },
+      {
+        id: 'session-fork-2', title: 'Форк без родителя', projectId: 'harness', path: 'C:\\work\\project',
+        mode: 'cloud', state: 'green', badge: 'synced', attached: true,
+        isFork: true, forkOf: '',
+      },
+      {
+        id: 'session-plain-1', title: 'Обычная', projectId: 'harness', path: 'C:\\work\\project',
+        mode: 'cloud', state: 'green', badge: 'synced', attached: true,
+        isFork: false, forkOf: '',
+      },
+    ],
+  })
+  const forkNodes = walk(resolveNode(main.component({})))
+  const badges = forkNodes.filter((node) => node.props?.className === 'dshs-fork-badge')
+  assert.equal(badges.length, 2, 'бейдж есть у обоих форков и только у них')
+  assert.equal(textOf(badges[0]).trim(), buildLabels().badges.fork.label, 'подпись — из host-словаря labels.badges.fork')
+  assert.match(String(badges[0].props.title), /session-1234…cdef|12345678…cdef/, 'подсказка называет родителя')
+  assert.match(String(badges[1].props.title), /родител.*не записан/i, 'без forkOf честно говорим, что родителя нет')
+  const css = styles.join('\n')
+  assert.match(css, /\.dshs-fork-badge\{/, 'стиль бейджа внедрён')
+  assert.match(css, /\.dshs-fork-badge\{[^}]*height:22px/, 'бейдж — 22 px, как остальные чипы строки')
   exported.__test.setSessionStates(null)
 })
 

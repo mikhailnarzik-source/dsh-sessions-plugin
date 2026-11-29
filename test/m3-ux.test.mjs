@@ -779,6 +779,59 @@ test('host: канал без лёгкой сверки и выключенны�
   }
 })
 
+test('host: «Хранить вложения в облаке (дней)» сохраняется и нормализуется 0–3650', async () => {
+  const env = await makeEnvironment()
+  let boot
+  try {
+    boot = await bootPlugin({ home: env.home })
+    const saved = await boot.call('/api/dsh-sync/config', {
+      backend: 'git',
+      remote: 'https://github.com/user/dsh-sessions.git',
+      projectPath: PROJECT_PATH,
+      projectId: PROJECT,
+      attachments: true,
+      attachmentsRetentionDays: 14,
+    })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.body.ok, true)
+    assert.equal(saved.body.config.attachmentsRetentionDays, 14, 'значение возвращается в состоянии')
+    let onDisk = JSON.parse(await readFile(join(env.home, 'dsh-sync.json'), 'utf8'))
+    assert.equal(onDisk.attachmentsRetentionDays, 14, 'значение записано в настройки')
+
+    // Верхняя граница: 3651 → 3650; формат конфига не ломается.
+    const clamped = await boot.call('/api/dsh-sync/config', {
+      backend: 'git',
+      remote: 'https://github.com/user/dsh-sessions.git',
+      projectPath: PROJECT_PATH,
+      projectId: PROJECT,
+      attachments: true,
+      attachmentsRetentionDays: 3651,
+    })
+    assert.equal(clamped.body.config.attachmentsRetentionDays, 3650, 'clamp сверху')
+    onDisk = JSON.parse(await readFile(join(env.home, 'dsh-sync.json'), 'utf8'))
+    assert.equal(onDisk.attachmentsRetentionDays, 3650)
+    assert.equal(typeof onDisk.version, 'number', 'остальные поля конфига на месте')
+    assert.equal(onDisk.projects[PROJECT].path, PROJECT_PATH)
+
+    // 0 — не хранить в облаке: допустимое сохранённое значение.
+    const zero = await boot.call('/api/dsh-sync/config', {
+      backend: 'git',
+      remote: 'https://github.com/user/dsh-sessions.git',
+      projectPath: PROJECT_PATH,
+      projectId: PROJECT,
+      attachments: true,
+      attachmentsRetentionDays: 0,
+    })
+    assert.equal(zero.body.config.attachmentsRetentionDays, 0)
+    onDisk = JSON.parse(await readFile(join(env.home, 'dsh-sync.json'), 'utf8'))
+    assert.equal(onDisk.attachmentsRetentionDays, 0)
+  } finally {
+    boot?.dispose()
+    boot?.restoreHome()
+    await rm(env.root, { recursive: true, force: true })
+  }
+})
+
 test('host: ветка репозитория сохраняется из карточки «Хранилище»', async () => {
   const env = await makeEnvironment()
   let boot

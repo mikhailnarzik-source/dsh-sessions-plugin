@@ -18,8 +18,8 @@ import { PLACEHOLDER, WEBDAV_SECRET, hasSecret, readSecret, writeSecret } from '
 import { mkdtemp, open, rm } from 'node:fs/promises'
 import { readFile as readFileText } from 'node:fs/promises'
 
-import { CONFIG_FILE, defaultConfig, loadConfig, saveConfig, canonicalCwd } from './lib/config.mjs'
-import { encodeSegment, projectKey, samePath } from './lib/format.mjs'
+import { CONFIG_FILE, defaultConfig, loadConfig, normalizeAttachmentsRetentionDays, saveConfig, canonicalCwd } from './lib/config.mjs'
+import { encodeSegment, isForkHeader, projectKey, samePath } from './lib/format.mjs'
 import { collectDiagnostics } from './lib/diagnostics.mjs'
 import { HISTORY_FILE, readHistory, localSkipStats, recordRun, removalDetails, subagentStats } from './lib/history.mjs'
 import { LEDGER_FILE, readLedger, sessionState } from './lib/ledger.mjs'
@@ -1064,6 +1064,9 @@ async function readState(ctx) {
       branch: config.branch ?? 'main',
       repoDir: config.repoDir,
       attachments: config.attachments === true,
+      // Срок хранения вложений в облаке: 0 — не хранить (только локально),
+      // максимум 3650 дней. Значение нормализуется на чтении и записи.
+      attachmentsRetentionDays: normalizeAttachmentsRetentionDays(config.attachmentsRetentionDays),
       useExternal: config.useExternal !== false,
       // Автоочистка зеркала: по умолчанию выключена, удаления — только по
       // подтверждённой кнопке «Применить удаления».
@@ -1183,6 +1186,9 @@ async function localSessionsFor(ctx, home, projectPath) {
           cwd: header.cwd,
           path,
           parent: header.parentSession ?? '',
+          // R3: форк из заголовка лога (`isSeeded` или историческая ссылка на
+          // родителя без origin субагента) — панель показывает бейдж «форк».
+          isFork: isForkHeader(header),
           // Заголовок сессии может прийти от презентационного слоя DSH; если
           // его нет, панель покажет короткий идентификатор.
           title: typeof snapshot.title === 'string'
@@ -1294,6 +1300,14 @@ async function saveSettings(ctx, payload) {
     config.branch = payload.branch.trim().replace(/\s+/g, '').slice(0, 120)
   }
   config.attachments = payload.attachments === true
+  // «Хранить вложения в облаке (дней)»: 0–3650, 0 — не хранить в облаке.
+  // Пустое/нечисловое поле не сбрасывает сохранённое значение.
+  if (payload.attachmentsRetentionDays !== undefined) {
+    config.attachmentsRetentionDays = normalizeAttachmentsRetentionDays(
+      payload.attachmentsRetentionDays,
+      normalizeAttachmentsRetentionDays(config.attachmentsRetentionDays),
+    )
+  }
   config.autoUpdate = payload.autoUpdate === true
   // Удаления из зеркала выполняются только подтверждённым действием
   // «Применить удаления»; автоочистка (sync.autoPrune) по умолчанию выключена
@@ -2808,6 +2822,12 @@ async function sessionStates(ctx) {
           : Number.isFinite(bornMs) && bornMs > 0 ? bornMs
             : info?.mtimeMs,
       )
+      // R3: форк-сессия. `forkOf` — id родителя, когда DSH его записал
+      // (`parentSession` у исторического форка или у копии из синхронизации);
+      // у нативного форка нового DSH родитель в лог не попадает — `forkOf: ''`,
+      // но признак `isFork` и бейдж остаются.
+      const isFork = session.isFork === true
+      const forkOf = isFork && typeof session.parent === 'string' ? session.parent : ''
       sessions.push({
         id: session.id,
         title: resolvedTitle.title,
@@ -2830,6 +2850,9 @@ async function sessionStates(ctx) {
         // Группа «родитель + субагенты»: связь приходит из заголовка лога,
         // остальные поля (groupId/children/орфан) считаются одним проходом ниже.
         parentSession: typeof session.parent === 'string' ? session.parent : '',
+        // R3: аддитивные поля форка — старые клиенты их просто не читают.
+        isFork,
+        forkOf,
         // Объявление «локальная навсегда»: сессия не уходит и не принимается
         // ни на одном устройстве, пока объявление не снимут «Сделать облачной».
         declared: declaredIds.has(normalizeSessionId(session.id)),

@@ -10,7 +10,7 @@
  * вне factory). reserveStatusOf/reserveErrorText/storageDirtyOf — чистые
  * помощники, их можно импортировать напрямую.
  */
-import { CREATE_REPO_PATH, DIAG_PATH, DUPLICATES_PATH, DUPLICATES_QUARANTINE_PATH, PLAN_PATH, PRUNE_PATH, SECONDARY_INIT_CANCEL_PATH, SECONDARY_INIT_PATH, SECONDARY_PROBE_PATH, UPDATE_APPLY_PATH, UPDATE_PATH } from './constants.mjs';
+import { ATTACHMENTS_RETENTION_DEFAULT_DAYS, ATTACHMENTS_RETENTION_MAX_DAYS, CREATE_REPO_PATH, DIAG_PATH, DUPLICATES_PATH, DUPLICATES_QUARANTINE_PATH, PLAN_PATH, PRUNE_PATH, SECONDARY_INIT_CANCEL_PATH, SECONDARY_INIT_PATH, SECONDARY_PROBE_PATH, UPDATE_APPLY_PATH, UPDATE_PATH } from './constants.mjs';
 import { post, explain } from './api.mjs';
 import { shortSha, shortSessionId } from './format.mjs';
 
@@ -121,7 +121,26 @@ import { shortSha, shortSessionId } from './format.mjs';
         && same(current.projectPath, stored.projectPath)
         && same(current.projectId, stored.projectId)
         && (current.attachments === true) === (stored.attachments === true)
+        // Срок вложений: пустое поле в черновике не считается изменением.
+        && Number(clampRetentionDays(current.attachmentsRetentionDays, stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS))
+          === Number(clampRetentionDays(stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS))
       );
+    }
+
+    /**
+     * «Хранить вложения в облаке (дней)»: целое 0–3650, 0 — не хранить.
+     * Пустое/нечисловое значение не сбрасывает настройку: возвращается
+     * `fallback` (в форме — сохранённое или 30).
+     */
+    export function clampRetentionDays(value, fallback = ATTACHMENTS_RETENTION_DEFAULT_DAYS) {
+      const base = Number.isFinite(Number(fallback))
+        ? Math.min(ATTACHMENTS_RETENTION_MAX_DAYS, Math.max(0, Math.trunc(Number(fallback))))
+        : ATTACHMENTS_RETENTION_DEFAULT_DAYS;
+      if (value === undefined || value === null) return base;
+      if (typeof value === 'string' && value.trim() === '') return base;
+      const days = Number(value);
+      if (!Number.isFinite(days)) return base;
+      return Math.min(ATTACHMENTS_RETENTION_MAX_DAYS, Math.max(0, Math.trunc(days)));
     }
 
       /** «1,4 МБ» из байт — как в остальных подписях страницы. */
@@ -532,7 +551,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         const [probe, setProbe] = React.useState(null);
         // Результат лёгкой сверки резерва («Сверить» → secondary-probe).
         const [secondaryProbe, setSecondaryProbe] = React.useState(null);
-        const [draft, setDraft] = React.useState(() => ({ backend: 'git', branch: 'main', remote: '', repoDir: '', yandexToken: '', yandexPath: 'dsh-sync', webdavLogin: '', webdavPassword: '', webdavPath: 'dsh-sync', secondaryBackend: 'none', secondaryRemote: '', secondaryLogin: '', secondaryPassword: '', secondaryPath: 'dsh-sync', secondaryFolder: '', projectPath: '', projectId: '', attachments: false, autoUpdate: false, useExternal: true, ...(cardHooks.draft() ?? {}) }));
+        const [draft, setDraft] = React.useState(() => ({ backend: 'git', branch: 'main', remote: '', repoDir: '', yandexToken: '', yandexPath: 'dsh-sync', webdavLogin: '', webdavPassword: '', webdavPath: 'dsh-sync', secondaryBackend: 'none', secondaryRemote: '', secondaryLogin: '', secondaryPassword: '', secondaryPath: 'dsh-sync', secondaryFolder: '', projectPath: '', projectId: '', attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, autoUpdate: false, useExternal: true, ...(cardHooks.draft() ?? {}) }));
         const [touched, setTouched] = React.useState(cardHooks.touched());
 
         React.useEffect(() => {
@@ -581,6 +600,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             projectPath: data.config.projectPath ?? '',
             projectId: data.config.projectId ?? '',
             attachments: data.config.attachments === true,
+            attachmentsRetentionDays: clampRetentionDays(data.config.attachmentsRetentionDays),
             autoUpdate: data.config.autoUpdate === true,
             yandexToken: data.config.yandexToken ?? '',
             yandexPath: data.config.yandexPath ?? 'dsh-sync',
@@ -595,7 +615,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             secondaryFolder: data.config.secondary?.folderDir ?? data.secondary?.folderDir ?? '',
             useExternal: data.config.useExternal !== false,
           });
-        }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.attachments, data?.config?.useExternal, touched]);
+        }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.useExternal, touched]);
 
         if (view === 'summary') {
           const status = data?.status;
@@ -924,7 +944,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             publish({ error: 'Настройки ещё загружаются — подождите пару секунд.' });
             return;
           }
-          const ok = await save(draft);
+          const ok = await save({ ...draft, attachmentsRetentionDays: clampRetentionDays(draft.attachmentsRetentionDays) });
           if (ok) setTouched(false);
         };
 
@@ -1129,6 +1149,29 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                 onChange: (event) => set({ attachments: event.target.checked }),
               }),
               h('span', null, 'Синхронизировать вложения (картинки и файлы из чата)'),
+            ),
+            // §5.4: сколько дней вложения хранятся в облаке. 0 — не хранить:
+            // в зеркало они не уходят, локальные копии остаются.
+            h(
+              'label',
+              { style: S.field, title: 'Сколько дней вложения остаются в облачной копии. 0 — не хранить в облаке (локальные файлы остаются).' },
+              h('span', { style: S.label }, 'Хранить вложения в облаке (дней)'),
+              h('input', {
+                style: { ...S.input, maxWidth: 160, colorScheme: themeScheme() },
+                type: 'number',
+                inputMode: 'numeric',
+                min: 0,
+                max: ATTACHMENTS_RETENTION_MAX_DAYS,
+                step: 1,
+                title: 'От 0 до 3650 дней. 0 — не хранить вложения в облаке, 30 — значение по умолчанию.',
+                value: draft.attachmentsRetentionDays,
+                onChange: (event) => set({ attachmentsRetentionDays: clampRetentionDays(event.target.value) }),
+              }),
+              h(
+                'span',
+                { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
+                '0 — не хранить вложения в облаке; локальные копии не трогаются. Максимум 3650 дней.',
+              ),
             ),
             h(
               'div',
@@ -1808,7 +1851,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                       publish({ error: 'Настройки ещё загружаются — подождите пару секунд.' });
                       return;
                     }
-                    void save(draft);
+                    void save({ ...draft, attachmentsRetentionDays: clampRetentionDays(draft.attachmentsRetentionDays) });
                   },
                 },
                 state.busy === 'save' ? 'Сохранение…' : 'Сохранить',

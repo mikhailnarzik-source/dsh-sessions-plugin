@@ -10,6 +10,8 @@
   var STATE_PATH = "/api/dsh-sync/state";
   var CONFIG_PATH = "/api/dsh-sync/config";
   var RUN_PATH = "/api/dsh-sync/run";
+  var ATTACHMENTS_RETENTION_DEFAULT_DAYS = 30;
+  var ATTACHMENTS_RETENTION_MAX_DAYS = 3650;
   var PLAN_PATH = "/api/dsh-sync/plan";
   var PRUNE_PATH = "/api/dsh-sync/prune";
   var CREATE_REPO_PATH = "/api/dsh-sync/create-repo";
@@ -522,6 +524,8 @@
     ".dshs-group-badge{box-sizing:border-box;display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius:7px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 12%,transparent);font-size:11px;font-weight:700;line-height:1;white-space:nowrap;flex:0 0 auto}",
     // «сирота»: субагент без родителя на этом устройстве.
     ".dshs-orphan-badge{box-sizing:border-box;display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius:7px;border:1px dashed rgba(247,190,76,0.6);background:rgba(247,190,76,0.14);font-size:11px;font-weight:600;line-height:1;white-space:nowrap;flex:0 0 auto;cursor:help}",
+    // R3: «форк» — отдельная ветка, тон info (как у облака/обмена).
+    ".dshs-fork-badge{box-sizing:border-box;display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius:7px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4882FF) 42%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4882FF) 12%,transparent);color:var(--dsw-alias-label-primary,inherit);font-size:11px;font-weight:700;line-height:1;white-space:nowrap;flex:0 0 auto;cursor:help}",
     ".dshs-groups-counter{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;min-height:24px;padding:0 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.06);font-size:11.5px;font-weight:600;line-height:1.2;white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}",
     // Заголовок карточки не распирает шапку: счётчик уходит вправо и
     // переносится, если места мало.
@@ -798,7 +802,15 @@
     const current = draft ?? {};
     const stored = saved ?? {};
     const same = (left, right) => String(left ?? "") === String(right ?? "");
-    return !(same(current.backend ?? "git", stored.backend ?? "git") && same(current.branch ?? "main", stored.branch ?? "main") && same(current.remote, stored.remote) && same(current.repoDir, stored.repoDir) && same(current.projectPath, stored.projectPath) && same(current.projectId, stored.projectId) && current.attachments === true === (stored.attachments === true));
+    return !(same(current.backend ?? "git", stored.backend ?? "git") && same(current.branch ?? "main", stored.branch ?? "main") && same(current.remote, stored.remote) && same(current.repoDir, stored.repoDir) && same(current.projectPath, stored.projectPath) && same(current.projectId, stored.projectId) && current.attachments === true === (stored.attachments === true) && Number(clampRetentionDays(current.attachmentsRetentionDays, stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS)) === Number(clampRetentionDays(stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS)));
+  }
+  function clampRetentionDays(value, fallback = ATTACHMENTS_RETENTION_DEFAULT_DAYS) {
+    const base = Number.isFinite(Number(fallback)) ? Math.min(ATTACHMENTS_RETENTION_MAX_DAYS, Math.max(0, Math.trunc(Number(fallback)))) : ATTACHMENTS_RETENTION_DEFAULT_DAYS;
+    if (value === void 0 || value === null) return base;
+    if (typeof value === "string" && value.trim() === "") return base;
+    const days = Number(value);
+    if (!Number.isFinite(days)) return base;
+    return Math.min(ATTACHMENTS_RETENTION_MAX_DAYS, Math.max(0, Math.trunc(days)));
   }
   function megabytesText(bytes) {
     return `${(Number(bytes ?? 0) / 1024 / 1024).toFixed(1).replace(".", ",")} МБ`;
@@ -1125,7 +1137,7 @@
       const [updateNote, setUpdateNote] = React.useState("");
       const [probe, setProbe] = React.useState(null);
       const [secondaryProbe, setSecondaryProbe] = React.useState(null);
-      const [draft, setDraft] = React.useState(() => ({ backend: "git", branch: "main", remote: "", repoDir: "", yandexToken: "", yandexPath: "dsh-sync", webdavLogin: "", webdavPassword: "", webdavPath: "dsh-sync", secondaryBackend: "none", secondaryRemote: "", secondaryLogin: "", secondaryPassword: "", secondaryPath: "dsh-sync", secondaryFolder: "", projectPath: "", projectId: "", attachments: false, autoUpdate: false, useExternal: true, ...cardHooks.draft() ?? {} }));
+      const [draft, setDraft] = React.useState(() => ({ backend: "git", branch: "main", remote: "", repoDir: "", yandexToken: "", yandexPath: "dsh-sync", webdavLogin: "", webdavPassword: "", webdavPath: "dsh-sync", secondaryBackend: "none", secondaryRemote: "", secondaryLogin: "", secondaryPassword: "", secondaryPath: "dsh-sync", secondaryFolder: "", projectPath: "", projectId: "", attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, autoUpdate: false, useExternal: true, ...cardHooks.draft() ?? {} }));
       const [touched, setTouched] = React.useState(cardHooks.touched());
       React.useEffect(() => {
         let alive = true;
@@ -1170,6 +1182,7 @@
           projectPath: data.config.projectPath ?? "",
           projectId: data.config.projectId ?? "",
           attachments: data.config.attachments === true,
+          attachmentsRetentionDays: clampRetentionDays(data.config.attachmentsRetentionDays),
           autoUpdate: data.config.autoUpdate === true,
           yandexToken: data.config.yandexToken ?? "",
           yandexPath: data.config.yandexPath ?? "dsh-sync",
@@ -1184,7 +1197,7 @@
           secondaryFolder: data.config.secondary?.folderDir ?? data.secondary?.folderDir ?? "",
           useExternal: data.config.useExternal !== false
         });
-      }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.attachments, data?.config?.useExternal, touched]);
+      }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.useExternal, touched]);
       if (view === "summary") {
         const status2 = data?.status;
         const ready = data?.ready === true;
@@ -1431,7 +1444,7 @@
           publish({ error: "Настройки ещё загружаются — подождите пару секунд." });
           return;
         }
-        const ok = await save(draft);
+        const ok = await save({ ...draft, attachmentsRetentionDays: clampRetentionDays(draft.attachmentsRetentionDays) });
         if (ok) setTouched(false);
       };
       return h(
@@ -1619,6 +1632,29 @@
               onChange: (event) => set({ attachments: event.target.checked })
             }),
             h("span", null, "Синхронизировать вложения (картинки и файлы из чата)")
+          ),
+          // §5.4: сколько дней вложения хранятся в облаке. 0 — не хранить:
+          // в зеркало они не уходят, локальные копии остаются.
+          h(
+            "label",
+            { style: S.field, title: "Сколько дней вложения остаются в облачной копии. 0 — не хранить в облаке (локальные файлы остаются)." },
+            h("span", { style: S.label }, "Хранить вложения в облаке (дней)"),
+            h("input", {
+              style: { ...S.input, maxWidth: 160, colorScheme: themeScheme() },
+              type: "number",
+              inputMode: "numeric",
+              min: 0,
+              max: ATTACHMENTS_RETENTION_MAX_DAYS,
+              step: 1,
+              title: "От 0 до 3650 дней. 0 — не хранить вложения в облаке, 30 — значение по умолчанию.",
+              value: draft.attachmentsRetentionDays,
+              onChange: (event) => set({ attachmentsRetentionDays: clampRetentionDays(event.target.value) })
+            }),
+            h(
+              "span",
+              { style: { fontSize: 11, lineHeight: 1.5, color: "var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))" } },
+              "0 — не хранить вложения в облаке; локальные копии не трогаются. Максимум 3650 дней."
+            )
           ),
           h(
             "div",
@@ -2153,7 +2189,7 @@
                       publish({ error: "Настройки ещё загружаются — подождите пару секунд." });
                       return;
                     }
-                    void save(draft);
+                    void save({ ...draft, attachmentsRetentionDays: clampRetentionDays(draft.attachmentsRetentionDays) });
                   }
                 },
                 state.busy === "save" ? "Сохранение…" : "Сохранить"
@@ -4432,6 +4468,13 @@
   // src/client/modes.mjs
   var LOCAL_ONLY_CONFIRM_KEY = "dsh-sync.localOnlyConfirmed";
   function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeIcon, ShieldIcon, useSessionStates, refreshSessionStates, requestSessionStatesRefresh, SessionSyncIndicator, badgeOf, sessionLabel, sessionGroupSummary, sessionGroupRows, rulesIdsOf, useSessionRules, SessionRulesMenuItem, labels }) {
+    function forkTitle(session) {
+      const raw = String(session?.forkOf ?? "").trim();
+      if (raw === "") return "Форк: копия истории другой сессии; id родителя в логе не записан";
+      const short = raw.replace(/^session-/, "");
+      const display = short.length > 16 ? `${short.slice(0, 8)}…${short.slice(-4)}` : short;
+      return `Форк сессии ${display}`;
+    }
     function SessionSyncMenuItem(props) {
       const sessionId = props.sessionId;
       const [, setMenuOpen] = typeof props.useMenuOpenState === "function" ? props.useMenuOpenState() : [false, () => {
@@ -5189,6 +5232,19 @@
                   title: "Родитель этой сессии не найден на этом устройстве: субагент показывается отдельно и защищён от удаления"
                 },
                 "сирота"
+              ) : null,
+              // R3: «форк» — ветка-копия истории. Подпись из host-словаря
+              // labels.badges.fork; подсказка называет родителя, если DSH
+              // записал его id (у нативного форка нового DSH его нет).
+              session.isFork === true ? h(
+                "span",
+                {
+                  key: "fork",
+                  className: "dshs-fork-badge",
+                  title: forkTitle(session),
+                  "aria-label": forkTitle(session)
+                },
+                labels.labelOf("badges", "fork")
               ) : null,
               // M6: щит у сессий с правилом и бейдж превышения лимита.
               rule?.hasRule === true ? h(
@@ -7235,6 +7291,13 @@
         hooks.touched = false;
         store.notify();
       },
+      // Черновик, совпадающий с сохранёнными настройками: нужен стенду, чтобы
+      // показать поле с реальным сохранённым значением и без бейджа «изменено».
+      setDraftSaved: (patch) => {
+        hooks.draft = { ...hooks.draft ?? {}, ...patch ?? {} };
+        hooks.touched = false;
+        store.notify();
+      },
       readDraftOverride: () => hooks.draft,
       // Статусы резервного канала и человеческие тексты ошибок сверки.
       // Подписи статусов — из словаря /state: биндим помощник к снимку store.
@@ -7245,6 +7308,8 @@
       // (N из M файлов, X из Y МБ, текущий файл, кнопка «Отменить»).
       ReserveProgress: (props) => typeof hooks.reserveProgress === "function" ? hooks.reserveProgress(props ?? {}) : null,
       storageDirtyOf,
+      // «Хранить вложения в облаке (дней)»: clamp 0–3650 для headless-тестов поля.
+      clampRetentionDays,
       // План «Проверить» для тестов карточки: в живом интерфейсе его приносит
       // маршрут /api/dsh-sync/plan по кнопке.
       setPlan: (value) => {
