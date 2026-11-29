@@ -216,11 +216,16 @@ test('Q2 ownerDevice: push пропускает сессию чужого уст
     assert.equal(field.ruleSource, 'session')
     assert.equal(field.ownerDevice, 'device-b')
 
-    // Владелец — это устройство: отправка снова разрешена.
+    // Владелец — это устройство: отправка снова разрешена. Правило владельца при
+    // этом действует и на своей сессии (ownerSelf), просто не блокирует push.
     await saveRule(env.homeA, id, { ownerDevice: 'device-a' })
     const allowed = await push({ home: env.homeA, config: env.configA })
     assert.equal(allowed.pushed, 1)
     assert.equal(existsSync(mirrorLog(env, id)), true)
+    const ownField = allowed.ruleFields.find(item => item.id === id)
+    assert.equal(ownField.ownerSelf, true, 'владелец — этот компьютер')
+    assert.equal(ownField.ownerBlocked, false, 'свой push не блокируется')
+    assert.equal(ownField.message, undefined, 'подпись «push пропустит» — только для чужого')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }

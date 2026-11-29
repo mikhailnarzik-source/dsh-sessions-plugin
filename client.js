@@ -424,13 +424,15 @@
     ".dshs-modes-list{display:flex;flex-direction:column;gap:4px;min-width:0;max-height:320px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}",
     ".dshs-ws-hint{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}",
     // --- индикатор синхронизации сессии по макету -------------------
-    // Единый бокс 26×18: облако или монитор + полоса-статус 24×3
-    // (радиус 1.5) в нижних 3 px того же бокса. У локальной сессии
-    // полоса — приглушённый трек без заливки. Ряд не меняет высоту от
-    // состояния. Свечение и анимации выключаются при reduced-motion.
-    ".dshs-ind{position:relative;display:inline-block;flex:0 0 auto;box-sizing:border-box;width:26px;height:18px;margin-right:8px;padding:0;border:0;background:transparent;line-height:0;outline:none;vertical-align:middle}",
-    ".dshs-ind:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px;border-radius:6px}",
-    ".dshs-ind-cloud{position:absolute;left:0;top:0;display:block;width:26px;height:18px;filter:drop-shadow(0 0 3px var(--dshs-ind-glow,transparent))}",
+    // Единый бокс 20×14 под слот строки хоста (16×20 в левой панели):
+    // облако или монитор 20×14 + полоса-статус 18×3 (радиус 1.5) в
+    // нижних 3 px того же бокса. margin-right 6 px даёт зазор до
+    // названия, отрицательных margin и перекрытия текста нет. У
+    // локальной сессии полоса — приглушённый трек без заливки. Ряд не
+    // меняет высоту от состояния. Свечение/анимации — reduced-motion.
+    ".dshs-ind{position:relative;display:inline-block;flex:0 0 auto;box-sizing:border-box;width:20px;height:14px;margin-right:6px;padding:0;border:0;background:transparent;line-height:0;outline:none;vertical-align:middle}",
+    ".dshs-ind:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px;border-radius:5px}",
+    ".dshs-ind-cloud{position:absolute;left:0;top:0;display:block;width:20px;height:14px;filter:drop-shadow(0 0 2px var(--dshs-ind-glow,transparent))}",
     '.dshs-ind[data-state="synced"]{--dshs-ind-glow:rgba(72,130,255,0.55)}',
     '.dshs-ind[data-state="pending"]{--dshs-ind-glow:rgba(247,190,76,0.45)}',
     '.dshs-ind[data-state="exchanging"]{--dshs-ind-glow:rgba(72,130,255,0.6)}',
@@ -438,7 +440,7 @@
     '.dshs-ind[data-state="offline"]{--dshs-ind-glow:transparent}',
     '.dshs-ind[data-state="local"]{--dshs-ind-glow:transparent}',
     ".dshs-ind svg{display:block;overflow:visible}",
-    ".dshs-ind-bar{position:absolute;left:1px;bottom:0;display:block;width:24px;height:3px;border-radius:1.5px;background:rgba(126,134,148,0.28);overflow:hidden}",
+    ".dshs-ind-bar{position:absolute;left:1px;bottom:0;display:block;width:18px;height:3px;border-radius:1.5px;background:rgba(126,134,148,0.28);overflow:hidden}",
     ".dshs-ind-bar>span{display:block;height:100%;border-radius:1.5px}",
     ".dshs-ind-bar-fill-synced,.dshs-ind-bar-fill-exchanging{background:linear-gradient(90deg,#6EE2FF,#4882FF)}",
     ".dshs-ind-bar-fill-pending{background:#F7BE4C}",
@@ -448,10 +450,10 @@
     // только приглушённый трек — заливки и анимации нет.
     '.dshs-ind[data-state="local"] .dshs-ind-bar{background:rgba(126,134,148,0.16)}',
     '.dshs-ind[data-state="local"] .dshs-ind-bar>span{background:transparent}',
-    // «!» у конфликта выровнен по тому же боксу 26×18 и остаётся при
+    // «!» у конфликта выровнен по тому же боксу 20×14 и остаётся при
     // reduced-motion: одну красную заливку без анимации иначе не
     // отличить от synced.
-    ".dshs-ind-bang{position:absolute;right:-1px;top:-2px;font-size:9px;line-height:11px;font-weight:800;color:#EC6064;text-shadow:0 0 6px rgba(236,96,100,.75)}",
+    ".dshs-ind-bang{position:absolute;right:-1px;top:-1px;font-size:8px;line-height:9px;font-weight:800;color:#EC6064;text-shadow:0 0 5px rgba(236,96,100,.75)}",
     ".dshs-ind-run{position:absolute;top:0;left:0;width:3px;height:3px;border-radius:50%;background:#EAF6FF}",
     // Подсказка: ширина и координаты задаёт placeIndicatorTip
     // (max 220 px и не шире сайдбара − 16 px), здесь — только вид и
@@ -461,7 +463,7 @@
     ".dshs-ind-tip-line:first-child{font-weight:600}",
     ".dshs-ind:hover .dshs-ind-tip,.dshs-ind:focus-visible .dshs-ind-tip{opacity:1;visibility:visible}",
     "@keyframes dshs-ind-soft-pulse{0%,100%{filter:drop-shadow(0 0 2px rgba(247,190,76,.22));opacity:.86}50%{filter:drop-shadow(0 0 6px rgba(247,190,76,.72));opacity:1}}",
-    "@keyframes dshs-ind-run{0%{transform:translateX(0)}100%{transform:translateX(21px)}}",
+    "@keyframes dshs-ind-run{0%{transform:translateX(0)}100%{transform:translateX(15px)}}",
     "@keyframes dshs-ind-breathe{0%,100%{filter:drop-shadow(0 0 2px rgba(236,96,100,.45))}50%{filter:drop-shadow(0 0 6px rgba(236,96,100,.95))}}",
     '.dshs-ind[data-state="pending"] .dshs-ind-cloud{animation:dshs-ind-soft-pulse 2.6s ease-in-out infinite}',
     '.dshs-ind[data-state="exchanging"] .dshs-ind-run{animation:dshs-ind-run 1.1s linear infinite}',
@@ -620,6 +622,9 @@
     '.dshs-rules-badge[data-tone="preset"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 12%,transparent)}',
     '.dshs-rules-badge[data-tone="warn"]{border-color:rgba(247,190,76,0.6);background:rgba(247,190,76,0.14)}',
     '.dshs-rules-badge[data-tone="owner"]{border-color:rgba(112,72,232,0.45);background:rgba(112,72,232,0.12)}',
+    // Правило владельца, но владелец — это устройство: применяется, не блокирует
+    // push. Отдельный мягкий тон, чтобы не путать с чужим владельцем.
+    '.dshs-rules-badge[data-tone="info"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 10%,transparent)}',
     '.dshs-rules-badge[data-tone="limit"]{border-color:rgba(209,36,47,0.5);background:rgba(209,36,47,0.12);color:var(--dsw-alias-state-error-primary,#d1242f)}',
     ".dshs-rules-notice{display:flex;flex-direction:column;gap:4px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid rgba(247,190,76,0.45);background:rgba(247,190,76,0.1);font-size:11.5px;line-height:1.5;text-align:justify;hyphens:auto}",
     ".dshs-rules-grow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid rgba(247,190,76,0.5);background:rgba(247,190,76,0.1)}",
@@ -3216,9 +3221,9 @@
       return h(
         "svg",
         {
-          width: 26,
-          height: 18,
-          viewBox: "0 0 26 18",
+          width: 20,
+          height: 14,
+          viewBox: "0 0 20 14",
           "aria-hidden": "true",
           focusable: "false"
         },
@@ -3231,7 +3236,7 @@
             h("stop", { offset: "0", stopColor: INDICATOR_COLORS.brandFrom }),
             h("stop", { offset: "1", stopColor: INDICATOR_COLORS.brandTo })
           ),
-          h("clipPath", { id: clipId }, h("rect", { x: 0, y: 0, width: percent / 100 * 26, height: 18 }))
+          h("clipPath", { id: clipId }, h("rect", { x: 0, y: 0, width: percent / 100 * 20, height: 14 }))
         ),
         h(
           "g",
@@ -3241,23 +3246,23 @@
             "clip-path": `url(#${clipId})`,
             opacity: code === "offline" ? 0.9 : 1
           },
-          h("circle", { key: "l", cx: 7.2, cy: 9.6, r: 4.2 }),
-          h("circle", { key: "c", cx: 12.8, cy: 6.2, r: 5.4 }),
-          h("circle", { key: "r", cx: 18.4, cy: 9.2, r: 3.8 }),
-          h("rect", { key: "base", x: 3.4, y: 10.8, width: 17.8, height: 4, rx: 2 })
+          h("circle", { key: "l", cx: 5.5, cy: 7, r: 3.1 }),
+          h("circle", { key: "c", cx: 9.9, cy: 4.6, r: 3.9 }),
+          h("circle", { key: "r", cx: 14.2, cy: 6.7, r: 2.8 }),
+          h("rect", { key: "base", x: 2.6, y: 7.9, width: 13.7, height: 2.9, rx: 1.5 })
         ),
         spec.crossed === true ? h("path", {
           key: "cross",
-          d: "M4.5 1.5 21.5 14",
+          d: "M3.5 1.1 16.5 10.3",
           stroke: INDICATOR_COLORS.gray,
-          strokeWidth: 1.6,
+          strokeWidth: 1.5,
           strokeLinecap: "round"
         }) : null,
         spec.crossed === true ? h("path", {
           key: "cross2",
-          d: "M21.5 1.5 4.5 14",
+          d: "M16.5 1.1 3.5 10.3",
           stroke: INDICATOR_COLORS.gray,
-          strokeWidth: 1.6,
+          strokeWidth: 1.5,
           strokeLinecap: "round"
         }) : null
       );
@@ -3266,28 +3271,28 @@
       return h(
         "svg",
         {
-          width: 26,
-          height: 18,
-          viewBox: "0 0 26 18",
+          width: 20,
+          height: 14,
+          viewBox: "0 0 20 14",
           "aria-hidden": "true",
           focusable: "false"
         },
         h("rect", {
           key: "screen",
-          x: 2.6,
-          y: 1.6,
-          width: 20.8,
-          height: 10.4,
-          rx: 2,
+          x: 2,
+          y: 1.2,
+          width: 16,
+          height: 7.6,
+          rx: 1.5,
           fill: "none",
           stroke: INDICATOR_COLORS.gray,
-          strokeWidth: 1.6
+          strokeWidth: 1.5
         }),
         h("path", {
           key: "stand",
-          d: "M10 14.2h6",
+          d: "M7.4 10.6h5.2",
           stroke: INDICATOR_COLORS.gray,
-          strokeWidth: 1.6,
+          strokeWidth: 1.5,
           strokeLinecap: "round"
         })
       );
@@ -3711,7 +3716,7 @@
   }
 
   // src/client/rules.mjs
-  function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyncMenuItem, labels }) {
+  function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyncMenuItem, labels, useSessionStates }) {
     function portalToBody(node) {
       try {
         return createPortal(node, document.body);
@@ -3820,11 +3825,30 @@
       const rows = Array.isArray(report?.sessions) ? report.sessions : [];
       return rows.filter((row) => row?.hasRule === true || row?.overLimit === true || row?.ownerBlocked === true);
     }
-    function rulesRowTitle(row) {
-      const title = String(row?.title ?? "").replace(/\s+/g, " ").trim();
+    function sessionTitlesOf(states) {
+      const titles = /* @__PURE__ */ new Map();
+      const sessions = Array.isArray(states?.sessions) ? states.sessions : [];
+      for (const session of sessions) {
+        const id = String(session?.id ?? "").trim().replace(/^session-/, "");
+        const title = String(session?.title ?? "").replace(/\s+/g, " ").trim();
+        if (id === "" || title === "") continue;
+        titles.set(id, title);
+      }
+      return titles;
+    }
+    function rulesRowTitle(row, titles) {
+      const id = String(row?.id ?? "").trim().replace(/^session-/, "");
+      const live = titles instanceof Map && id !== "" ? titles.get(id) : void 0;
+      const title = (live !== void 0 && live !== "" ? live : String(row?.title ?? "")).replace(/\s+/g, " ").trim();
       if (title !== "") return title.slice(0, 80);
       const shortId = String(row?.shortId ?? "").replace(/\s+/g, " ").trim();
       return shortId !== "" ? shortId : "Без названия";
+    }
+    function ruleOwnerOf(row, deviceId) {
+      const owner = String(row?.ownerDevice ?? "").trim();
+      const device = String(deviceId ?? "").trim();
+      if (owner === "") return { owner: false, self: false };
+      return { owner: true, self: device !== "" && owner === device };
     }
     function RuleBadge({ tone = "preset", title = "", children }) {
       return h("span", { className: "dshs-rules-badge", "data-tone": tone, title }, children);
@@ -3832,10 +3856,15 @@
     function SessionRulesPanel() {
       const report = useSessionRules();
       const verify = useRulesVerify();
+      const states = typeof useSessionStates === "function" ? useSessionStates() : null;
+      const titles = sessionTitlesOf(states);
+      const deviceId = typeof report?.deviceId === "string" ? report.deviceId : "";
       const [filter, setFilter] = React.useState("all");
       const rows = rulesVisibleRows(report);
       const filtered = rulesFilterRows(rows, filter);
       const counts = report?.counts !== null && typeof report?.counts === "object" ? report.counts : {};
+      const ownerTotal = Number.isFinite(Number(counts.owner)) ? Number(counts.owner) : rows.filter((row) => ruleOwnerOf(row, deviceId).owner).length;
+      const ownerForeign = Number.isFinite(Number(counts.ownerBlocked)) ? Number(counts.ownerBlocked) : rows.filter((row) => ruleOwnerOf(row, deviceId).owner && ruleOwnerOf(row, deviceId).self === false).length;
       const foreignIds = rulesIdsOf(report, "foreignChangeIds");
       const messages = Array.isArray(report?.lastRun?.messages) ? report.lastRun.messages.filter((line) => typeof line === "string" && line !== "") : [];
       const verifyData = verify.data;
@@ -3878,8 +3907,13 @@
           ),
           h(
             "span",
-            { className: "dshs-rules-summary" },
-            `правил: ${counts.sessions ?? 0} · защищено: ${counts.protected ?? 0}${(counts.overLimit ?? 0) > 0 ? ` · лимит: ${counts.overLimit}` : ""}`
+            {
+              className: "dshs-rules-summary",
+              // «Только владелец» — все правила с владельцем: своя сессия тоже
+              // под правилом. Чужих считаем отдельно: их push пропустит приём.
+              title: ownerForeign > 0 ? `только владелец: ${ownerTotal}; из них чужих (push пропустят): ${ownerForeign}` : "только владелец: отправлять сессию может лишь устройство-владелец"
+            },
+            `правил: ${counts.sessions ?? 0} · защищено: ${counts.protected ?? 0}${(counts.overLimit ?? 0) > 0 ? ` · лимит: ${counts.overLimit}` : ""}${ownerTotal > 0 ? ` · владелец: ${ownerTotal}` : ""}${ownerForeign > 0 ? ` (чужих: ${ownerForeign})` : ""}`
           ),
           h(
             "button",
@@ -3931,7 +3965,7 @@
             h(
               "span",
               { className: "dshs-rules-row-text" },
-              h("span", { className: "dshs-rules-row-title" }, rulesRowTitle(row)),
+              h("span", { className: "dshs-rules-row-title" }, rulesRowTitle(row, titles)),
               h(
                 "span",
                 { style: S.meta },
@@ -3939,7 +3973,19 @@
               )
             ),
             row.presetLabel !== "" && row.presetLabel !== void 0 ? h(RuleBadge, { key: "preset", tone: "preset" }, row.presetLabel) : null,
-            row.ownerBlocked === true ? h(RuleBadge, { key: "owner", tone: "owner", title: row.message ?? "" }, "правило: только владелец") : null,
+            (() => {
+              const owner = ruleOwnerOf(row, deviceId);
+              if (!owner.owner) return null;
+              return h(
+                RuleBadge,
+                {
+                  key: "owner",
+                  tone: owner.self ? "info" : "owner",
+                  title: owner.self ? "владелец: этот компьютер — отправлять сессию может только это устройство" : row.message ?? "правило: только владелец — push с другого устройства пропустит"
+                },
+                owner.self ? "владелец: этот компьютер" : "правило: только владелец"
+              );
+            })(),
             foreignIds.has(String(row.id)) ? h(RuleBadge, { key: "foreign", tone: "warn", title: "Лог изменён другим устройством: изменение не применено" }, "изменено не владельцем") : null,
             row.overLimit === true ? h(
               RuleBadge,
@@ -3963,7 +4009,7 @@
                 { key, className: "dshs-rules-bucket", "data-bucket": key },
                 h("span", { className: "dshs-rules-bucket-label" }, label),
                 h("span", { className: "dshs-rules-bucket-value" }, String(items.length)),
-                h("span", { className: "dshs-rules-bucket-items" }, items.slice(0, 3).map((item) => rulesRowTitle(item)).join(", "))
+                h("span", { className: "dshs-rules-bucket-items" }, items.slice(0, 3).map((item) => rulesRowTitle(item, titles)).join(", "))
               );
             })
           ),
@@ -4013,8 +4059,13 @@
     function SessionRulesDialog({ sessionId, onClose }) {
       const report = useSessionRules();
       const verify = useRulesVerify();
+      const states = typeof useSessionStates === "function" ? useSessionStates() : null;
+      const titles = sessionTitlesOf(states);
       const deviceId = typeof report?.deviceId === "string" ? report.deviceId : "";
       const rule = rulesRowOf(report, sessionId);
+      const ownerRule = ruleOwnerOf(rule, deviceId);
+      const liveTitle = titles.get(String(sessionId ?? "").replace(/^session-/, ""));
+      const dialogTitle = liveTitle !== void 0 && liveTitle !== "" ? liveTitle : rule !== void 0 && (rule.title !== void 0 && rule.title !== "") ? rulesRowTitle(rule, titles) : shortSessionId(sessionId);
       const [draft, setDraft] = React.useState(() => draftFromRule(rule, deviceId));
       const [touched, setTouched] = React.useState(false);
       const [busy, setBusy] = React.useState("");
@@ -4097,7 +4148,7 @@
             { className: "dshs-rules-dialog-head" },
             h(ShieldIcon, { size: 18, protectedByRule: rule?.protect === true }),
             h("span", { className: "dshs-rules-dialog-title" }, "Правила сессии"),
-            h("span", { style: S.meta }, rule?.title !== void 0 && rule?.title !== "" ? rulesRowTitle(rule) : shortSessionId(sessionId)),
+            h("span", { style: S.meta }, dialogTitle),
             h(
               "button",
               { type: "button", style: { ...S.buttonSmall, marginLeft: "auto" }, onClick: () => typeof onClose === "function" ? onClose() : void 0 },
@@ -4121,7 +4172,8 @@
                 checked: draft.owner === true,
                 onChange: (event) => set({ owner: event.target.checked })
               }),
-              h("span", null, `Владелец — этот компьютер${deviceId !== "" ? ` (${deviceId})` : ""}: отправлять сессию может только он`)
+              h("span", null, `Владелец — этот компьютер${deviceId !== "" ? ` (${deviceId})` : ""}: отправлять сессию может только он`),
+              draft.owner === true ? h("span", { style: S.meta }, "владелец: этот компьютер — push отсюда разрешён") : ownerRule.owner && ownerRule.self === false ? h("span", { style: S.meta }, `владелец: другое устройство (${String(rule?.ownerDevice ?? "")}) — push пропустит`) : null
             ),
             h(
               "label",
@@ -6273,7 +6325,10 @@
       ShieldIcon,
       createPortal,
       getSessionSyncMenuItem: () => sessionSyncMenuItem,
-      labels
+      labels,
+      // Подписи правил резолвят название по id из актуального снимка /sessions:
+      // переименование в левой панели меняет подпись без перезаписи правила.
+      useSessionStates
     });
     const {
       SessionRulesPanel,

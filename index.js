@@ -2732,6 +2732,29 @@ async function readLastRunInfo(home) {
   }
 }
 
+/**
+ * Свежее название живой сессии от DSH.
+ *
+ * `sessions.get(id)` отдаёт открытую сессию, а сервис `sessionTitle` складывает
+ * из её событий последнее `session/title` — переименование в левой панели видно
+ * сразу, без чтения лога. Для закрытых сессий сервисов/сессии нет: возвращаем
+ * '' и caller идёт по цепочке лог → зеркало → «Без названия».
+ */
+function liveSessionTitle(ctx, sessionId) {
+  try {
+    const sessions = ctx?.get?.('sessions')
+    if (sessions === undefined || sessions === null || typeof sessions.get !== 'function') return ''
+    const session = sessions.get(sessionId)
+    if (session === undefined || session === null) return ''
+    const titles = ctx?.get?.('sessionTitle')
+    if (titles === undefined || titles === null || typeof titles.get !== 'function') return ''
+    const snapshot = titles.get(session)
+    return typeof snapshot?.title === 'string' ? snapshot.title.replace(/\s+/g, ' ').trim() : ''
+  } catch {
+    return ''
+  }
+}
+
 async function sessionStates(ctx) {
   const home = dshHome()
   const config = await loadConfig(home)
@@ -2804,12 +2827,16 @@ async function sessionStates(ctx) {
       }
       const ledgerRecord = ledgerEntry(ledger, session.id)
       states[session.id] = badge
-      // H2: вместо голого id — название по цепочке (session.title → событие
-      // session/title в логе → session.json зеркала → «Без названия»). Короткий
-      // id остаётся для подсказки.
+      // H2: вместо голого id — название по цепочке. Для открытой сессии первым
+      // идёт живое название DSH (последнее событие session/title из памяти):
+      // переименование в левой панели подхватывается сразу. Для остальных —
+      // session.title → событие session/title в логе → session.json зеркала →
+      // «Без названия». Короткий id остаётся для подсказки.
+      const liveTitle = liveSessionTitle(ctx, session.id)
       const resolvedTitle = await resolveSessionTitle({
         id: session.id,
-        title: session.title,
+        title: liveTitle !== '' ? liveTitle : session.title,
+        preferGiven: liveTitle !== '',
         path: session.path,
         repoDir: config.repoDir,
         projectId,
@@ -3053,6 +3080,7 @@ function ruleRowOf({ rules, session, groups, deviceId }) {
     presetLabel: fields.preset === undefined ? '' : rulePresetLabel(fields.preset),
     protect: fields.protected,
     ownerDevice: fields.ownerDevice ?? '',
+    ownerSelf: fields.ownerSelf === true,
     ownerBlocked: fields.ownerBlocked,
     overLimit: fields.overLimit,
     maxMb: fields.maxMb,
@@ -3093,6 +3121,11 @@ function ruleCountsOf(rows, rules) {
     rows: list.length,
     withRule: count((row) => row.hasRule === true),
     protected: count((row) => row.protect === true),
+    // «Только владелец» — все правила с ownerDevice (и своя сессия в их числе):
+    // правило владельца действует и на устройстве-владельце. `ownerBlocked` —
+    // только чужие: их push пропустит.
+    owner: count((row) => typeof row.ownerDevice === 'string' && row.ownerDevice !== ''),
+    ownerSelf: count((row) => row.ownerSelf === true),
     ownerBlocked: count((row) => row.ownerBlocked === true),
     overLimit: count((row) => row.overLimit === true),
     forbidFork: count((row) => row.forbidFork === true),
@@ -3234,6 +3267,7 @@ async function verifySessionRules(ctx) {
     ruleSource: row.ruleSource,
     inheritedFrom: row.inheritedFrom,
     ownerDevice: row.ownerDevice,
+    ownerSelf: row.ownerSelf === true,
     ownerBlocked: row.ownerBlocked,
     overLimit: row.overLimit,
     mb: row.mb,
@@ -3242,6 +3276,9 @@ async function verifySessionRules(ctx) {
   })
   const buckets = {
     protected: rows.filter((row) => row.protect === true).map(pick),
+    // Все правила владельца, включая сессии этого устройства, и отдельно —
+    // чужие, чей push пропустит приём (`ownerBlocked`).
+    owner: rows.filter((row) => typeof row.ownerDevice === 'string' && row.ownerDevice !== '').map(pick),
     ownerBlocked: rows.filter((row) => row.ownerBlocked === true).map(pick),
     overLimit: rows.filter((row) => row.overLimit === true).map(pick),
     localOnly: rows.filter((row) => row.syncMode === 'local').map(pick),
@@ -3280,7 +3317,8 @@ async function verifySessionRules(ctx) {
       `правил в файле: ${counts.sessions}`,
       `сессий с правилом: ${counts.withRule}`,
       `защищено от чистки: ${buckets.protected.length}`,
-      `только владелец (push пропустит): ${buckets.ownerBlocked.length}`,
+      `только владелец: ${buckets.owner.length}`,
+      `из них чужих (push пропустят): ${buckets.ownerBlocked.length}`,
       `переросли лимит: ${buckets.overLimit.length}`,
       `объявлены локальными: ${buckets.localOnly.length}`,
       `запрещена развилка: ${buckets.forbidFork.length}`,

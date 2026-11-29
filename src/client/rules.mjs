@@ -13,7 +13,7 @@ import { formatMbValue, shortSessionId } from './format.mjs';
  * loader-require доступен только внутри factory в index.mjs. Пункт меню
  * «Режим» создаёт makeModes позже, поэтому он приходит ленивым геттером.
  */
-export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyncMenuItem, labels }) {
+export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyncMenuItem, labels, useSessionStates }) {
     // Модалка правил рисуется порталом в body — тот же приём, что в modes.mjs.
     function portalToBody(node) {
       try {
@@ -154,12 +154,52 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
       return rows.filter((row) => row?.hasRule === true || row?.overLimit === true || row?.ownerBlocked === true);
     }
 
-    /** Название сессии для строки правил: без пустых подписей. */
-    function rulesRowTitle(row) {
-      const title = String(row?.title ?? '').replace(/\s+/g, ' ').trim();
+    /**
+     * Названия из актуального снимка /sessions: `id → title`.
+     *
+     * Сводка правил запоминает название на момент своего запроса (кэш 20 с), а
+     * снимок сессий обновляется отдельно: переименование в левой панели должно
+     * сразу менять подпись в правилах. Поэтому подпись строки резолвится по id
+     * из снимка, а `row.title` из сводки остаётся запасным вариантом (сессии
+     * нет в снимке — например, она удалена или лежит в карантине).
+     */
+    function sessionTitlesOf(states) {
+      const titles = new Map();
+      const sessions = Array.isArray(states?.sessions) ? states.sessions : [];
+      for (const session of sessions) {
+        const id = String(session?.id ?? '').trim().replace(/^session-/, '');
+        const title = String(session?.title ?? '').replace(/\s+/g, ' ').trim();
+        if (id === '' || title === '') continue;
+        titles.set(id, title);
+      }
+      return titles;
+    }
+
+    /**
+     * Название сессии для строки правил: без пустых подписей. Актуальный title
+     * из снимка /sessions сильнее сохранённого в сводке правил.
+     */
+    function rulesRowTitle(row, titles) {
+      const id = String(row?.id ?? '').trim().replace(/^session-/, '');
+      const live = titles instanceof Map && id !== '' ? titles.get(id) : undefined;
+      const title = (live !== undefined && live !== '' ? live : String(row?.title ?? ''))
+        .replace(/\s+/g, ' ')
+        .trim();
       if (title !== '') return title.slice(0, 80);
       const shortId = String(row?.shortId ?? '').replace(/\s+/g, ' ').trim();
       return shortId !== '' ? shortId : 'Без названия';
+    }
+
+    /**
+     * Владелец правила: текущее устройство или чужое. `ownerSelf` считаем и
+     * локально (report.deviceId + row.ownerDevice), чтобы старые сводки без
+     * поля тоже показывали правило владельца, а не «правила нет».
+     */
+    function ruleOwnerOf(row, deviceId) {
+      const owner = String(row?.ownerDevice ?? '').trim();
+      const device = String(deviceId ?? '').trim();
+      if (owner === '') return { owner: false, self: false };
+      return { owner: true, self: device !== '' && owner === device };
     }
 
 
@@ -177,10 +217,21 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
     function SessionRulesPanel() {
       const report = useSessionRules();
       const verify = useRulesVerify();
+      // Актуальные названия из снимка /sessions: переименование в левой панели
+      // меняет подпись строки правил без перезаписи самого правила.
+      const states = typeof useSessionStates === 'function' ? useSessionStates() : null;
+      const titles = sessionTitlesOf(states);
+      const deviceId = typeof report?.deviceId === 'string' ? report.deviceId : '';
       const [filter, setFilter] = React.useState('all');
       const rows = rulesVisibleRows(report);
       const filtered = rulesFilterRows(rows, filter);
       const counts = report?.counts !== null && typeof report?.counts === 'object' ? report.counts : {};
+      const ownerTotal = Number.isFinite(Number(counts.owner))
+        ? Number(counts.owner)
+        : rows.filter((row) => ruleOwnerOf(row, deviceId).owner).length;
+      const ownerForeign = Number.isFinite(Number(counts.ownerBlocked))
+        ? Number(counts.ownerBlocked)
+        : rows.filter((row) => ruleOwnerOf(row, deviceId).owner && ruleOwnerOf(row, deviceId).self === false).length;
       const foreignIds = rulesIdsOf(report, 'foreignChangeIds');
       const messages = Array.isArray(report?.lastRun?.messages) ? report.lastRun.messages.filter((line) => typeof line === 'string' && line !== '') : [];
       const verifyData = verify.data;
@@ -227,8 +278,15 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
           ),
           h(
             'span',
-            { className: 'dshs-rules-summary' },
-            `правил: ${counts.sessions ?? 0} · защищено: ${counts.protected ?? 0}${(counts.overLimit ?? 0) > 0 ? ` · лимит: ${counts.overLimit}` : ''}`,
+            {
+              className: 'dshs-rules-summary',
+              // «Только владелец» — все правила с владельцем: своя сессия тоже
+              // под правилом. Чужих считаем отдельно: их push пропустит приём.
+              title: ownerForeign > 0
+                ? `только владелец: ${ownerTotal}; из них чужих (push пропустят): ${ownerForeign}`
+                : 'только владелец: отправлять сессию может лишь устройство-владелец',
+            },
+            `правил: ${counts.sessions ?? 0} · защищено: ${counts.protected ?? 0}${(counts.overLimit ?? 0) > 0 ? ` · лимит: ${counts.overLimit}` : ''}${ownerTotal > 0 ? ` · владелец: ${ownerTotal}` : ''}${ownerForeign > 0 ? ` (чужих: ${ownerForeign})` : ''}`,
           ),
           h(
             'button',
@@ -286,7 +344,7 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
                 h(
                   'span',
                   { className: 'dshs-rules-row-text' },
-                  h('span', { className: 'dshs-rules-row-title' }, rulesRowTitle(row)),
+                  h('span', { className: 'dshs-rules-row-title' }, rulesRowTitle(row, titles)),
                   h(
                     'span',
                     { style: S.meta },
@@ -296,9 +354,24 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
                 row.presetLabel !== '' && row.presetLabel !== undefined
                   ? h(RuleBadge, { key: 'preset', tone: 'preset' }, row.presetLabel)
                   : null,
-                row.ownerBlocked === true
-                  ? h(RuleBadge, { key: 'owner', tone: 'owner', title: row.message ?? '' }, 'правило: только владелец')
-                  : null,
+                (() => {
+                  // Правило владельца показываем ВСЕГДА, когда ownerDevice задан:
+                  // и для чужого устройства (push пропустит), и для своего —
+                  // иначе кажется, что правило не применено.
+                  const owner = ruleOwnerOf(row, deviceId);
+                  if (!owner.owner) return null;
+                  return h(
+                    RuleBadge,
+                    {
+                      key: 'owner',
+                      tone: owner.self ? 'info' : 'owner',
+                      title: owner.self
+                        ? 'владелец: этот компьютер — отправлять сессию может только это устройство'
+                        : (row.message ?? 'правило: только владелец — push с другого устройства пропустит'),
+                    },
+                    owner.self ? 'владелец: этот компьютер' : 'правило: только владелец',
+                  );
+                })(),
                 foreignIds.has(String(row.id))
                   ? h(RuleBadge, { key: 'foreign', tone: 'warn', title: 'Лог изменён другим устройством: изменение не применено' }, 'изменено не владельцем')
                   : null,
@@ -329,7 +402,7 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
                     { key, className: 'dshs-rules-bucket', 'data-bucket': key },
                     h('span', { className: 'dshs-rules-bucket-label' }, label),
                     h('span', { className: 'dshs-rules-bucket-value' }, String(items.length)),
-                    h('span', { className: 'dshs-rules-bucket-items' }, items.slice(0, 3).map((item) => rulesRowTitle(item)).join(', ')),
+                    h('span', { className: 'dshs-rules-bucket-items' }, items.slice(0, 3).map((item) => rulesRowTitle(item, titles)).join(', ')),
                   );
                 }),
               ),
@@ -401,8 +474,19 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
     function SessionRulesDialog({ sessionId, onClose }) {
       const report = useSessionRules();
       const verify = useRulesVerify();
+      const states = typeof useSessionStates === 'function' ? useSessionStates() : null;
+      const titles = sessionTitlesOf(states);
       const deviceId = typeof report?.deviceId === 'string' ? report.deviceId : '';
       const rule = rulesRowOf(report, sessionId);
+      const ownerRule = ruleOwnerOf(rule, deviceId);
+      // Заголовок модалки — актуальное название сессии: из снимка /sessions, если
+      // сессия в нём есть, иначе из сводки правил; id — последний запасной вариант.
+      const liveTitle = titles.get(String(sessionId ?? '').replace(/^session-/, ''));
+      const dialogTitle = liveTitle !== undefined && liveTitle !== ''
+        ? liveTitle
+        : rule !== undefined && (rule.title !== undefined && rule.title !== '')
+          ? rulesRowTitle(rule, titles)
+          : shortSessionId(sessionId);
       const [draft, setDraft] = React.useState(() => draftFromRule(rule, deviceId));
       // Пока пользователь не менял поля, черновик догоняет загрузку сводки:
       // модалка может открыться раньше, чем пришёл GET /session-rules.
@@ -495,7 +579,7 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
             { className: 'dshs-rules-dialog-head' },
             h(ShieldIcon, { size: 18, protectedByRule: rule?.protect === true }),
             h('span', { className: 'dshs-rules-dialog-title' }, 'Правила сессии'),
-            h('span', { style: S.meta }, rule?.title !== undefined && rule?.title !== '' ? rulesRowTitle(rule) : shortSessionId(sessionId)),
+            h('span', { style: S.meta }, dialogTitle),
             h(
               'button',
               { type: 'button', style: { ...S.buttonSmall, marginLeft: 'auto' }, onClick: () => (typeof onClose === 'function' ? onClose() : undefined) },
@@ -520,6 +604,11 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
                 onChange: (event) => set({ owner: event.target.checked }),
               }),
               h('span', null, `Владелец — этот компьютер${deviceId !== '' ? ` (${deviceId})` : ''}: отправлять сессию может только он`),
+              draft.owner === true
+                ? h('span', { style: S.meta }, 'владелец: этот компьютер — push отсюда разрешён')
+                : ownerRule.owner && ownerRule.self === false
+                  ? h('span', { style: S.meta }, `владелец: другое устройство (${String(rule?.ownerDevice ?? '')}) — push пропустит`)
+                  : null,
             ),
             h(
               'label',

@@ -262,6 +262,9 @@ export function makeRuntime({ h, React, createPortal, require }) {
       createPortal,
       getSessionSyncMenuItem: () => sessionSyncMenuItem,
       labels,
+      // Подписи правил резолвят название по id из актуального снимка /sessions:
+      // переименование в левой панели меняет подпись без перезаписи правила.
+      useSessionStates,
     });
     const {
       SessionRulesPanel,

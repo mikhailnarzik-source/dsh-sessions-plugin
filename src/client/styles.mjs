@@ -344,13 +344,15 @@ export const BASE_CSS = [
             '.dshs-modes-list{display:flex;flex-direction:column;gap:4px;min-width:0;max-height:320px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}',
             '.dshs-ws-hint{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}',
             // --- индикатор синхронизации сессии по макету -------------------
-            // Единый бокс 26×18: облако или монитор + полоса-статус 24×3
-            // (радиус 1.5) в нижних 3 px того же бокса. У локальной сессии
-            // полоса — приглушённый трек без заливки. Ряд не меняет высоту от
-            // состояния. Свечение и анимации выключаются при reduced-motion.
-            '.dshs-ind{position:relative;display:inline-block;flex:0 0 auto;box-sizing:border-box;width:26px;height:18px;margin-right:8px;padding:0;border:0;background:transparent;line-height:0;outline:none;vertical-align:middle}',
-            '.dshs-ind:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px;border-radius:6px}',
-            '.dshs-ind-cloud{position:absolute;left:0;top:0;display:block;width:26px;height:18px;filter:drop-shadow(0 0 3px var(--dshs-ind-glow,transparent))}',
+            // Единый бокс 20×14 под слот строки хоста (16×20 в левой панели):
+            // облако или монитор 20×14 + полоса-статус 18×3 (радиус 1.5) в
+            // нижних 3 px того же бокса. margin-right 6 px даёт зазор до
+            // названия, отрицательных margin и перекрытия текста нет. У
+            // локальной сессии полоса — приглушённый трек без заливки. Ряд не
+            // меняет высоту от состояния. Свечение/анимации — reduced-motion.
+            '.dshs-ind{position:relative;display:inline-block;flex:0 0 auto;box-sizing:border-box;width:20px;height:14px;margin-right:6px;padding:0;border:0;background:transparent;line-height:0;outline:none;vertical-align:middle}',
+            '.dshs-ind:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px;border-radius:5px}',
+            '.dshs-ind-cloud{position:absolute;left:0;top:0;display:block;width:20px;height:14px;filter:drop-shadow(0 0 2px var(--dshs-ind-glow,transparent))}',
             '.dshs-ind[data-state="synced"]{--dshs-ind-glow:rgba(72,130,255,0.55)}',
             '.dshs-ind[data-state="pending"]{--dshs-ind-glow:rgba(247,190,76,0.45)}',
             '.dshs-ind[data-state="exchanging"]{--dshs-ind-glow:rgba(72,130,255,0.6)}',
@@ -358,7 +360,7 @@ export const BASE_CSS = [
             '.dshs-ind[data-state="offline"]{--dshs-ind-glow:transparent}',
             '.dshs-ind[data-state="local"]{--dshs-ind-glow:transparent}',
             '.dshs-ind svg{display:block;overflow:visible}',
-            '.dshs-ind-bar{position:absolute;left:1px;bottom:0;display:block;width:24px;height:3px;border-radius:1.5px;background:rgba(126,134,148,0.28);overflow:hidden}',
+            '.dshs-ind-bar{position:absolute;left:1px;bottom:0;display:block;width:18px;height:3px;border-radius:1.5px;background:rgba(126,134,148,0.28);overflow:hidden}',
             '.dshs-ind-bar>span{display:block;height:100%;border-radius:1.5px}',
             '.dshs-ind-bar-fill-synced,.dshs-ind-bar-fill-exchanging{background:linear-gradient(90deg,#6EE2FF,#4882FF)}',
             '.dshs-ind-bar-fill-pending{background:#F7BE4C}',
@@ -368,10 +370,10 @@ export const BASE_CSS = [
             // только приглушённый трек — заливки и анимации нет.
             '.dshs-ind[data-state="local"] .dshs-ind-bar{background:rgba(126,134,148,0.16)}',
             '.dshs-ind[data-state="local"] .dshs-ind-bar>span{background:transparent}',
-            // «!» у конфликта выровнен по тому же боксу 26×18 и остаётся при
+            // «!» у конфликта выровнен по тому же боксу 20×14 и остаётся при
             // reduced-motion: одну красную заливку без анимации иначе не
             // отличить от synced.
-            '.dshs-ind-bang{position:absolute;right:-1px;top:-2px;font-size:9px;line-height:11px;font-weight:800;color:#EC6064;text-shadow:0 0 6px rgba(236,96,100,.75)}',
+            '.dshs-ind-bang{position:absolute;right:-1px;top:-1px;font-size:8px;line-height:9px;font-weight:800;color:#EC6064;text-shadow:0 0 5px rgba(236,96,100,.75)}',
             '.dshs-ind-run{position:absolute;top:0;left:0;width:3px;height:3px;border-radius:50%;background:#EAF6FF}',
             // Подсказка: ширина и координаты задаёт placeIndicatorTip
             // (max 220 px и не шире сайдбара − 16 px), здесь — только вид и
@@ -381,7 +383,7 @@ export const BASE_CSS = [
             '.dshs-ind-tip-line:first-child{font-weight:600}',
             '.dshs-ind:hover .dshs-ind-tip,.dshs-ind:focus-visible .dshs-ind-tip{opacity:1;visibility:visible}',
             '@keyframes dshs-ind-soft-pulse{0%,100%{filter:drop-shadow(0 0 2px rgba(247,190,76,.22));opacity:.86}50%{filter:drop-shadow(0 0 6px rgba(247,190,76,.72));opacity:1}}',
-            '@keyframes dshs-ind-run{0%{transform:translateX(0)}100%{transform:translateX(21px)}}',
+            '@keyframes dshs-ind-run{0%{transform:translateX(0)}100%{transform:translateX(15px)}}',
             '@keyframes dshs-ind-breathe{0%,100%{filter:drop-shadow(0 0 2px rgba(236,96,100,.45))}50%{filter:drop-shadow(0 0 6px rgba(236,96,100,.95))}}',
             '.dshs-ind[data-state="pending"] .dshs-ind-cloud{animation:dshs-ind-soft-pulse 2.6s ease-in-out infinite}',
             '.dshs-ind[data-state="exchanging"] .dshs-ind-run{animation:dshs-ind-run 1.1s linear infinite}',
@@ -540,6 +542,9 @@ export const BASE_CSS = [
             '.dshs-rules-badge[data-tone="preset"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 12%,transparent)}',
             '.dshs-rules-badge[data-tone="warn"]{border-color:rgba(247,190,76,0.6);background:rgba(247,190,76,0.14)}',
             '.dshs-rules-badge[data-tone="owner"]{border-color:rgba(112,72,232,0.45);background:rgba(112,72,232,0.12)}',
+            // Правило владельца, но владелец — это устройство: применяется, не блокирует
+            // push. Отдельный мягкий тон, чтобы не путать с чужим владельцем.
+            '.dshs-rules-badge[data-tone="info"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 10%,transparent)}',
             '.dshs-rules-badge[data-tone="limit"]{border-color:rgba(209,36,47,0.5);background:rgba(209,36,47,0.12);color:var(--dsw-alias-state-error-primary,#d1242f)}',
             '.dshs-rules-notice{display:flex;flex-direction:column;gap:4px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid rgba(247,190,76,0.45);background:rgba(247,190,76,0.1);font-size:11.5px;line-height:1.5;text-align:justify;hyphens:auto}',
             '.dshs-rules-grow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid rgba(247,190,76,0.5);background:rgba(247,190,76,0.1)}',

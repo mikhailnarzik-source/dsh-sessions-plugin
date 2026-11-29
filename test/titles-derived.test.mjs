@@ -78,11 +78,11 @@ async function bootPlugin({ ctx = {}, home }) {
   }
   apply(effective)
   return {
-    call: async (path, payload) => {
+    call: async (path, payload, method = 'POST') => {
       const response = await routes.get(path).fetch(new Request(`http://local${path}`, {
-        method: 'POST',
+        method,
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(payload ?? {}),
+        ...(method === 'GET' ? {} : { body: JSON.stringify(payload ?? {}) }),
       }))
       return { status: response.status, body: await response.json() }
     },
@@ -276,6 +276,84 @@ test('writeCatalog: в index.md субагент подписан произво
     assert.match(sidecar.title, /^Ты работаешь в/iu, 'session.json хранит исходное название, а не производное')
     assert.doesNotMatch(sidecar.title, /· задача/u, 'производное имя в файлы зеркала не попадает')
   } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// --- task-58: актуальное название сессии в правилах -------------------------
+
+test('/sessions и «Правила»: живое название DSH сильнее сохранённого в логе, правило не переписывается', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-titles-live-'))
+  const home = join(root, 'home')
+  const projectPath = join(root, 'project')
+  await mkdir(home, { recursive: true })
+  await mkdir(projectPath, { recursive: true })
+  let boot
+  try {
+    const config = {
+      ...defaultConfig(home),
+      backend: 'folder',
+      deviceId: 'device-live-title',
+      repoDir: join(root, 'mirror'),
+      profile: { enabled: false },
+      workspace: { enabled: false },
+    }
+    config.projects = { alpha: { path: projectPath, title: 'alpha' } }
+    config.autoSync = { enabled: false }
+    await saveConfig(home, config)
+
+    const id = `session-${randomUUID()}`
+    // В логе на диске осталось прежнее имя: сессию переименовали в левой панели
+    // уже после последней записи, а DSH знает актуальное название в памяти.
+    const path = await writeLocalLog(home, projectPath, id, [
+      userEvent('синхронизация через GitHub'),
+      titleEvent('Синхронизация сессий через GitHub'),
+    ])
+    await mkdir(join(home, 'dsh-sync'), { recursive: true })
+    await writeFile(join(home, 'dsh-sync', 'session-rules.json'), JSON.stringify({
+      version: 1,
+      updatedAt: '2026-11-29T19:09:43.150Z',
+      presets: {},
+      sessions: { [id]: { protect: true, updatedAt: '2026-11-29T19:09:43.150Z' } },
+      matches: [],
+    }), 'utf8')
+
+    // Живая сессия DSH и её последнее событие session/title из памяти.
+    const liveSession = { id }
+    boot = await bootPlugin({
+      home,
+      ctx: {
+        get: (name) => {
+          if (name === 'sessionPersistence') {
+            return { list: async () => [{ header: { id, cwd: projectPath }, location: { path }, sizeBytes: 10 }] }
+          }
+          if (name === 'sessions') return { get: (sessionId) => (sessionId === id ? liveSession : undefined) }
+          if (name === 'sessionTitle') return { get: (session) => (session === liveSession ? { title: 'DSH HOME' } : undefined) }
+          return undefined
+        },
+      },
+    })
+
+    const listed = await boot.call('/api/dsh-sync/sessions', {})
+    assert.equal(listed.status, 200, JSON.stringify(listed.body))
+    const sessionRow = listed.body.sessions.find((session) => session.id === id)
+    assert.equal(sessionRow.title, 'DSH HOME', 'снимок /sessions показывает актуальное имя')
+    assert.equal(sessionRow.titleSource, 'session', 'источник — живое состояние DSH')
+
+    const rules = await boot.call('/api/dsh-sync/session-rules', {}, 'GET')
+    assert.equal(rules.status, 200, JSON.stringify(rules.body))
+    const ruleRow = rules.body.sessions.find((row) => row.id === id)
+    assert.ok(ruleRow, 'сессия с правилом есть в сводке')
+    assert.equal(ruleRow.title, 'DSH HOME', 'панель «Правила» резолвит название по id из актуального снимка')
+
+    // Правило не переписано: сохранённого title в нём нет, файл прежний.
+    const saved = JSON.parse(await readFile(join(home, 'dsh-sync', 'session-rules.json'), 'utf8'))
+    assert.equal(saved.sessions[id].protect, true)
+    assert.equal(saved.sessions[id].title, undefined, 'правило не хранит название сессии')
+  } finally {
+    boot?.dispose()
+    boot?.restoreHome()
+    clearTitleCache()
     await rm(root, { recursive: true, force: true })
   }
 })

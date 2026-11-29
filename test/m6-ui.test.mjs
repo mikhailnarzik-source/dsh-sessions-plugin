@@ -367,9 +367,51 @@ test('ownerBlocked и overLimit: бейджи «только владелец» 
     const { body: report } = await callRoute(boot.routes, '/api/dsh-sync/session-rules/verify', { method: 'GET' })
     assert.equal(report.ok, true)
     assert.deepEqual(report.buckets.ownerBlocked.map((item) => item.id), ['session-gamma'])
+    // «Только владелец» в статистике — все правила с владельцем, а не только чужие.
+    assert.equal(report.counts.owner, 1, 'одно правило владельца — чужое')
+    assert.equal(report.counts.ownerSelf, 0, 'своих правил владельца нет')
+    assert.ok(report.lines.some((line) => line === 'только владелец: 1'), 'строка «только владелец»')
+    assert.ok(report.lines.some((line) => line === 'из них чужих (push пропустят): 1'), 'строка «из них чужих»')
     assert.deepEqual(report.buckets.overLimit.map((item) => item.id).sort(), ['session-alpha', 'session-beta'], 'beta унаследовала лимит родителя')
     assert.equal(report.bucketsCounts.protected, 3, 'alpha и gamma защищены, beta наследует защиту')
     assert.equal(report.changes, false)
+  } finally {
+    boot?.dispose()
+    await env.cleanup()
+  }
+})
+
+test('правило владельца: своя и чужая сессия — ownerSelf, счётчики и строки отчёта', async () => {
+  const env = await makeRulesEnv()
+  let boot
+  try {
+    boot = await bootPlugin(env)
+    // gamma — владелец этот компьютер: правило применено, но push разрешён.
+    await callRoute(boot.routes, '/api/dsh-sync/session-rules', {
+      payload: { id: 'session-gamma', patch: { ownerDevice: 'device-a', protect: true } },
+    })
+    // beta — владелец другое устройство: push пропустит.
+    await callRoute(boot.routes, '/api/dsh-sync/session-rules', {
+      payload: { id: 'session-beta', patch: { ownerDevice: 'device-b', protect: true } },
+    })
+
+    const { body } = await callRoute(boot.routes, '/api/dsh-sync/session-rules', { method: 'GET' })
+    const gamma = rowOf(body, 'session-gamma')
+    assert.equal(gamma.ownerDevice, 'device-a')
+    assert.equal(gamma.ownerSelf, true, 'у своей сессии ownerSelf')
+    assert.equal(gamma.ownerBlocked, false, 'свой push не блокируется')
+    const beta = rowOf(body, 'session-beta')
+    assert.equal(beta.ownerSelf, false)
+    assert.equal(beta.ownerBlocked, true, 'чужой владелец блокирует push')
+    assert.equal(body.counts.owner, 2, 'статистика «только владелец» считает обе сессии')
+    assert.equal(body.counts.ownerSelf, 1)
+    assert.equal(body.counts.ownerBlocked, 1)
+
+    const { body: report } = await callRoute(boot.routes, '/api/dsh-sync/session-rules/verify', { method: 'GET' })
+    assert.deepEqual(report.buckets.owner.map((item) => item.id).sort(), ['session-beta', 'session-gamma'], 'корзина всех правил владельца')
+    assert.deepEqual(report.buckets.ownerBlocked.map((item) => item.id), ['session-beta'], 'чужих — только beta')
+    assert.ok(report.lines.some((line) => line === 'только владелец: 2'))
+    assert.ok(report.lines.some((line) => line === 'из них чужих (push пропустят): 1'))
   } finally {
     boot?.dispose()
     await env.cleanup()
@@ -617,6 +659,8 @@ function rulesFixture(patch = {}) {
       rows: 3,
       withRule: 3,
       protected: 3,
+      owner: 2,
+      ownerSelf: 1,
       ownerBlocked: 1,
       overLimit: 1,
       forbidFork: 1,
@@ -656,7 +700,9 @@ function rulesFixture(patch = {}) {
         preset: undefined,
         presetLabel: '',
         protect: true,
-        ownerDevice: 'device-a',
+        // Владелец — другое устройство: push отсюда пропустит, чип чужого владельца.
+        ownerDevice: 'device-b',
+        ownerSelf: false,
         ownerBlocked: true,
         overLimit: true,
         mb: 18.4,
@@ -678,7 +724,9 @@ function rulesFixture(patch = {}) {
         preset: 'archive',
         presetLabel: 'Архив',
         protect: true,
-        ownerDevice: '',
+        // Владелец — этот компьютер: правило действует, чип «владелец: этот компьютер».
+        ownerDevice: 'device-a',
+        ownerSelf: true,
         ownerBlocked: false,
         overLimit: false,
         mb: 0.004,
@@ -720,6 +768,8 @@ function verifyFixture() {
     deviceId: 'device-a',
     buckets: {
       protected: [{ id: 'session-alpha', title: 'Деплой' }, { id: 'session-beta', title: 'Черновик' }],
+      // Все правила владельца: beta (чужой) и gamma (этот компьютер).
+      owner: [{ id: 'session-beta', title: 'Черновик' }, { id: 'session-gamma', title: 'Архивная' }],
       ownerBlocked: [{ id: 'session-beta', title: 'Черновик' }],
       overLimit: [{ id: 'session-beta', title: 'Черновик' }],
       localOnly: [{ id: 'session-gamma', title: 'Архивная' }],
@@ -732,7 +782,8 @@ function verifyFixture() {
     lines: [
       'правил в файле: 3',
       'защищено от чистки: 2',
-      'только владелец (push пропустит): 1',
+      'только владелец: 2',
+      'из них чужих (push пропустят): 1',
       'переросли лимит: 1',
     ],
     profile: { present: true, conflicts: 1 },
@@ -860,6 +911,7 @@ test('карточка «Правила» в панели: заголовок, �
   const cardText = textOf(card)
   assert.match(cardText, /Правила/, 'заголовок карточки')
   assert.match(cardText, /правил: 3 · защищено: 3/, 'сводка правил')
+  assert.match(cardText, /владелец: 2 \(чужих: 1\)/, '«только владелец» считает все правила с владельцем')
   assert.match(cardText, /Все \(3\)/, 'фильтр «Все» с количеством')
   assert.match(cardText, /Защищённые \(3\)/, 'фильтр «Защищённые»')
   assert.match(cardText, /Контрольные \(1\)/, 'фильтр «Контрольные»')
@@ -874,7 +926,8 @@ test('карточка «Правила» в панели: заголовок, �
   const rowText = rows.map(textOf).join('\n')
   assert.match(rowText, /Деплой/, 'название сессии с правилом')
   assert.match(rowText, /Контрольная/, 'бейдж пресета')
-  assert.match(rowText, /правило: только владелец/, 'бейдж «только владелец»')
+  assert.match(rowText, /правило: только владелец/, 'бейдж чужого владельца (push пропустит)')
+  assert.match(rowText, /владелец: этот компьютер/, 'бейдж своего владельца: правило применено')
   assert.match(rowText, /изменено не владельцем/, 'бейдж чужого изменения')
   assert.match(rowText, /лимит: 18,4\/15 МБ/, 'бейдж «лимит: X/Y МБ»')
   assert.match(rowText, /правило сессии|унаследовано от родителя/, 'источник правила в подписи')
@@ -887,6 +940,30 @@ test('карточка «Правила» в панели: заголовок, �
   const notice = nodes.find((node) => classNameOf(node) === 'dshs-rules-notice')
   assert.ok(notice, 'уведомление «только владелец» из summary')
   assert.match(textOf(notice), /правило: только владелец/)
+})
+
+test('правила: название строки берётся из актуального снимка /sessions, а не из старой сводки', () => {
+  // Сессию переименовали в левой панели: сводка правил помнит старое название
+  // («Деплой»), снимок /sessions уже знает новое («DSH HOME»).
+  const fresh = sessionsFixture()
+  fresh.sessions = fresh.sessions.map((session) => (session.id === 'session-alpha'
+    ? { ...session, title: 'DSH HOME' }
+    : session))
+  const { main } = renderClient({ sessions: fresh })
+  const nodes = walk(resolveNode(main.component({})))
+  const card = nodes.find((node) => node.type === 'section' && classNameOf(node).includes('dshs-rules-card'))
+  assert.ok(card, 'карточка «Правила» на странице')
+  const cardText = textOf(card)
+  assert.match(cardText, /DSH HOME/, 'подпись строки правил — новое имя из снимка')
+  assert.doesNotMatch(cardText, /Деплой/, 'старое имя из сводки не показывается')
+  // Сводка правил при этом не изменилась: перерисовка не перезаписывает правило.
+  assert.equal(rulesFixture().sessions[0].title, 'Деплой', 'сводка хранит прежнее название')
+  // Сессия удалена из снимка — остаётся сохранённое в сводке название (fallback).
+  const gone = sessionsFixture()
+  gone.sessions = gone.sessions.filter((session) => session.id !== 'session-alpha')
+  const fallback = walk(resolveNode(renderClient({ sessions: gone }).main.component({})))
+    .find((node) => node.type === 'section' && classNameOf(node).includes('dshs-rules-card'))
+  assert.match(textOf(fallback), /Деплой/, 'fallback — название из сводки правил')
 })
 
 test('фильтр «Правила»: все / защищённые / контрольные / архив — чистый помощник', () => {
@@ -956,6 +1033,27 @@ test('меню сессии: «Правила сессии…» и модалк�
   exported.__test.closeRulesDialog()
   const closedTree = resolveNode(sidebar.component({ size: 16 }))
   assert.equal(walk(closedTree).some((node) => classNameOf(node) === 'dshs-rules-dialog'), false, 'после «Закрыть» модалки нет')
+})
+
+test('модалка правила: подсказка владельца — «этот компьютер» и «другое устройство»', () => {
+  // Владелец — этот компьютер: чекбокс отмечен и есть подсказка, что правило работает.
+  const selfRules = rulesFixture({
+    sessions: rulesFixture().sessions.map((row) => row.id === 'session-gamma'
+      ? { ...row, ownerDevice: 'device-a', ownerSelf: true, ownerBlocked: false }
+      : row),
+  })
+  const selfClient = renderClient({ rules: selfRules })
+  const selfDialog = resolveNode(selfClient.exported.__test.SessionRulesDialog({ sessionId: 'session-gamma', onClose: () => {} }))
+  const selfText = textOf(selfDialog)
+  assert.match(selfText, /владелец: этот компьютер — push отсюда разрешён/, 'подсказка своего владельца')
+  const ownerBox = walk(selfDialog).find((node) => node.type === 'input' && node.props.type === 'checkbox')
+  assert.equal(ownerBox?.props.checked, true, 'чекбокс владельца отмечен для своей сессии')
+
+  // Чужой владелец: чекбокс снят (save не перетирает правило молча), но подсказка
+  // объясняет, почему push с этого устройства пропустят.
+  const foreignClient = renderClient()
+  const foreignDialog = resolveNode(foreignClient.exported.__test.SessionRulesDialog({ sessionId: 'session-beta', onClose: () => {} }))
+  assert.match(textOf(foreignDialog), /владелец: другое устройство \(device-b\) — push пропустит/, 'подсказка чужого владельца')
 })
 
 test('сохранение из модалки: POST /session-rules с пресетом, полями и лимитом', async () => {

@@ -533,11 +533,13 @@ export function makeSessions({ h, React, labels }) {
       return second === '' ? [first] : [first, second];
     }
 
-    /** SVG облака 26×18 с заполнением по проценту и свечением состояния. */
     /**
-     * Облако в том же боксе 26×18, что и остальные состояния: рисунок облака
-     * занимает верхние 15 px, полоса-статус 24×3 рисуется CSS поверх нижних 3 px
-     * того же бокса. Заполнение по проценту — clipPath по всей ширине 26.
+     * SVG облака 20×14 с заполнением по проценту и свечение состояния.
+     *
+     * Бокс 20×14 — ровно слот иконки в строке левой панели хоста (16×20, без
+     * перекрытия названия). Рисунок облака занимает верхние 11 px, полоса-статус
+     * 18×3 рисуется CSS поверх нижних 3 px того же бокса. Заполнение по
+     * проценту — clipPath по всей ширине 20.
      */
     function syncCloudShape(session, spec, code) {
       const percent = Math.max(0, Math.min(100, Number(spec.percent) || 0));
@@ -552,9 +554,9 @@ export function makeSessions({ h, React, labels }) {
       return h(
         'svg',
         {
-          width: 26,
-          height: 18,
-          viewBox: '0 0 26 18',
+          width: 20,
+          height: 14,
+          viewBox: '0 0 20 14',
           'aria-hidden': 'true',
           focusable: 'false',
         },
@@ -567,7 +569,7 @@ export function makeSessions({ h, React, labels }) {
             h('stop', { offset: '0', stopColor: INDICATOR_COLORS.brandFrom }),
             h('stop', { offset: '1', stopColor: INDICATOR_COLORS.brandTo }),
           ),
-          h('clipPath', { id: clipId }, h('rect', { x: 0, y: 0, width: (percent / 100) * 26, height: 18 })),
+          h('clipPath', { id: clipId }, h('rect', { x: 0, y: 0, width: (percent / 100) * 20, height: 14 })),
         ),
         h(
           'g',
@@ -577,26 +579,26 @@ export function makeSessions({ h, React, labels }) {
             'clip-path': `url(#${clipId})`,
             opacity: code === 'offline' ? 0.9 : 1,
           },
-          h('circle', { key: 'l', cx: 7.2, cy: 9.6, r: 4.2 }),
-          h('circle', { key: 'c', cx: 12.8, cy: 6.2, r: 5.4 }),
-          h('circle', { key: 'r', cx: 18.4, cy: 9.2, r: 3.8 }),
-          h('rect', { key: 'base', x: 3.4, y: 10.8, width: 17.8, height: 4, rx: 2 }),
+          h('circle', { key: 'l', cx: 5.5, cy: 7, r: 3.1 }),
+          h('circle', { key: 'c', cx: 9.9, cy: 4.6, r: 3.9 }),
+          h('circle', { key: 'r', cx: 14.2, cy: 6.7, r: 2.8 }),
+          h('rect', { key: 'base', x: 2.6, y: 7.9, width: 13.7, height: 2.9, rx: 1.5 }),
         ),
         spec.crossed === true
           ? h('path', {
               key: 'cross',
-              d: 'M4.5 1.5 21.5 14',
+              d: 'M3.5 1.1 16.5 10.3',
               stroke: INDICATOR_COLORS.gray,
-              strokeWidth: 1.6,
+              strokeWidth: 1.5,
               strokeLinecap: 'round',
             })
           : null,
         spec.crossed === true
           ? h('path', {
               key: 'cross2',
-              d: 'M21.5 1.5 4.5 14',
+              d: 'M16.5 1.1 3.5 10.3',
               stroke: INDICATOR_COLORS.gray,
-              strokeWidth: 1.6,
+              strokeWidth: 1.5,
               strokeLinecap: 'round',
             })
           : null,
@@ -604,44 +606,44 @@ export function makeSessions({ h, React, labels }) {
     }
 
     /**
-     * Монитор локальной сессии в том же боксе 26×18 (viewBox 0 0 26 18,
-     * stroke 1.6): рисунок в верхних 14 px, полоса-статус с приглушённым
+     * Монитор локальной сессии в том же боксе 20×14 (viewBox 0 0 20 14,
+     * stroke 1.5): рисунок в верхних 11 px, полоса-статус с приглушённым
      * треком — в нижних 3 px. Иконка не выбивается из ряда по размеру.
      */
     function syncMonitorShape() {
       return h(
         'svg',
         {
-          width: 26,
-          height: 18,
-          viewBox: '0 0 26 18',
+          width: 20,
+          height: 14,
+          viewBox: '0 0 20 14',
           'aria-hidden': 'true',
           focusable: 'false',
         },
         h('rect', {
           key: 'screen',
-          x: 2.6,
-          y: 1.6,
-          width: 20.8,
-          height: 10.4,
-          rx: 2,
+          x: 2,
+          y: 1.2,
+          width: 16,
+          height: 7.6,
+          rx: 1.5,
           fill: 'none',
           stroke: INDICATOR_COLORS.gray,
-          strokeWidth: 1.6,
+          strokeWidth: 1.5,
         }),
         h('path', {
           key: 'stand',
-          d: 'M10 14.2h6',
+          d: 'M7.4 10.6h5.2',
           stroke: INDICATOR_COLORS.gray,
-          strokeWidth: 1.6,
+          strokeWidth: 1.5,
           strokeLinecap: 'round',
         }),
       );
     }
 
     /**
-     * Индикатор сессии: облако или монитор в общем боксе 26×18 и полоса-статус
-     * 24×3 у всех состояний (у локальной — приглушённый трек без заливки).
+     * Индикатор сессии: облако или монитор в общем боксе 20×14 и полоса-статус
+     * 18×3 у всех состояний (у локальной — приглушённый трек без заливки).
      * Возвращает элемент всегда: строка без данных снимка получает состояние
      * «ждёт отправки» (янтарное облако 55 %). Доступен с клавиатуры
      * (tabIndex 0), полная подсказка в aria-label, компактная (две строки) — во

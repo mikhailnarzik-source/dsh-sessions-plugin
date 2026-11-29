@@ -873,26 +873,27 @@ test('индикатор в списке: облако 26×18 + полоса 24�
   const byState = new Map(indicatorNodes.map((node) => [node.props['data-state'], node]))
   assert.deepEqual([...byState.keys()].sort(), ['conflict', 'local', 'offline', 'pending', 'synced'])
 
-  // Все состояния — в одном боксе 26×18: облако/монитор одной высоты.
+  // Все состояния — в одном боксе 20×14 под слот строки хоста: облако/монитор
+  // одной высоты, рисунок не шире слота и не наезжает на название.
   const shapes = indicatorNodes
     .filter((node) => node.props['data-state'] !== 'local')
     .flatMap((node) => walk(node).filter((child) => child.type === 'svg'))
   assert.equal(shapes.length, 4, 'у четырёх облачных состояний есть облако')
   for (const cloud of shapes) {
-    assert.equal(cloud.props.width, 26, 'облако 26 px')
-    assert.equal(cloud.props.height, 18, 'облако 18 px')
-    assert.equal(cloud.props.viewBox, '0 0 26 18', 'облако в том же боксе 26×18')
+    assert.equal(cloud.props.width, 20, 'облако 20 px')
+    assert.equal(cloud.props.height, 14, 'облако 14 px')
+    assert.equal(cloud.props.viewBox, '0 0 20 14', 'облако в том же боксе 20×14')
   }
   const monitor = walk(byState.get('local')).find((node) => node.type === 'svg')
-  assert.equal(monitor.props.width, 26, 'монитор 26 px — как облако')
-  assert.equal(monitor.props.height, 18, 'монитор 18 px — как облако')
-  assert.equal(monitor.props.viewBox, '0 0 26 18', 'монитор в том же боксе 26×18')
+  assert.equal(monitor.props.width, 20, 'монитор 20 px — как облако')
+  assert.equal(monitor.props.height, 14, 'монитор 14 px — как облако')
+  assert.equal(monitor.props.viewBox, '0 0 20 14', 'монитор в том же боксе 20×14')
   for (const child of walk(monitor)) {
     if (child.type === 'rect' || child.type === 'path') {
-      assert.equal(child.props.strokeWidth, 1.6, `монитор: stroke ${child.props.strokeWidth}, а не 1.6`)
+      assert.equal(child.props.strokeWidth, 1.5, `монитор: stroke ${child.props.strokeWidth}, а не 1.5`)
     }
   }
-  // Полоса-статус 24×3 есть у всех состояний, у локальной — приглушённый трек.
+  // Полоса-статус 18×3 есть у всех состояний, у локальной — приглушённый трек.
   for (const state of ['synced', 'pending', 'conflict', 'offline', 'local']) {
     assert.equal(
       walk(byState.get(state)).some((node) => String(node.props?.className ?? '') === 'dshs-ind-bar'),
@@ -918,7 +919,7 @@ test('индикатор в списке: облако 26×18 + полоса 24�
   // заливки/свечения (CSS-анимация), лишнего элемента в DOM не появляется.
   assert.equal(walk(byState.get('pending')).some((node) => String(node.props?.className ?? '') === 'dshs-ind-dot'), false, 'у pending нет точки-dot')
   assert.equal(walk(byState.get('conflict')).some((node) => textOf(node) === '!'), true, '«!» у конфликта')
-  const offlinePaths = walk(byState.get('offline')).filter((node) => node.type === 'path' && node.props.stroke === '#7E8694' && node.props.strokeWidth === 1.6)
+  const offlinePaths = walk(byState.get('offline')).filter((node) => node.type === 'path' && node.props.stroke === '#7E8694' && node.props.strokeWidth === 1.5)
   assert.equal(offlinePaths.length, 2, 'облако offline перечёркнуто')
 
   // Клавиатурный фокус и подсказка (tooltip-элемент + aria) у каждого индикатора.
@@ -991,14 +992,16 @@ test('индикатор в списке: облако 26×18 + полоса 24�
   testApi.setSessionStates(null)
 })
 
-test('индикатор: единый бокс 26×18 и полоса 24×3 в CSS, без «часового» dot', () => {
+test('индикатор: единый бокс 20×14, полоса 18×3 и зазор до названия в CSS, без «часового» dot', () => {
   const pageCss = styles.find((text) => typeof text === 'string' && text.includes('.dshs-ind'))
   assert.ok(pageCss, 'стили индикатора внедрены')
-  assert.match(pageCss, /\.dshs-ind\{[^}]*width:26px/, 'слот индикатора 26 px')
-  assert.match(pageCss, /\.dshs-ind\{[^}]*height:18px/, 'слот индикатора 18 px')
-  assert.match(pageCss, /\.dshs-ind-cloud\{[^}]*width:26px/, 'облако 26 px')
-  assert.match(pageCss, /\.dshs-ind-cloud\{[^}]*height:18px/, 'облако 18 px')
-  assert.match(pageCss, /\.dshs-ind-bar\{[^}]*width:24px/, 'полоса 24 px')
+  assert.match(pageCss, /\.dshs-ind\{[^}]*width:20px/, 'слот индикатора 20 px — как слот строки хоста')
+  assert.match(pageCss, /\.dshs-ind\{[^}]*height:14px/, 'слот индикатора 14 px')
+  assert.match(pageCss, /\.dshs-ind\{[^}]*margin-right:6px/, 'зазор до названия 6 px')
+  assert.doesNotMatch(pageCss, /\.dshs-ind\{[^}]*margin:[^;}]*-\d/, 'отрицательных margin у индикатора нет')
+  assert.match(pageCss, /\.dshs-ind-cloud\{[^}]*width:20px/, 'облако 20 px')
+  assert.match(pageCss, /\.dshs-ind-cloud\{[^}]*height:14px/, 'облако 14 px')
+  assert.match(pageCss, /\.dshs-ind-bar\{[^}]*width:18px/, 'полоса 18 px')
   assert.match(pageCss, /\.dshs-ind-bar\{[^}]*height:3px/, 'полоса 3 px')
   assert.match(pageCss, /\.dshs-ind-bar\{[^}]*border-radius:1\.5px/, 'радиус полосы 1.5')
   assert.match(pageCss, /\.dshs-ind-bar\{[^}]*position:absolute/, 'полоса внутри того же бокса')
@@ -1148,7 +1151,7 @@ test('reduced-motion: анимации выключены, заполнение 
   assert.match(pageCss, /@media\(prefers-reduced-motion:reduce\)\{/, 'есть медиа reduced-motion')
   assert.match(pageCss, /@media\(prefers-reduced-motion:reduce\)\{[^}]*animation:none !important/, 'при reduced-motion анимации выключены')
   // Размеры и заполнение — не в анимации: полоса и проценты остаются.
-  assert.match(pageCss, /\.dshs-ind-bar\{[^}]*width:24px/, 'полоса 24 px')
+  assert.match(pageCss, /\.dshs-ind-bar\{[^}]*width:18px/, 'полоса 18 px')
   assert.match(pageCss, /\.dshs-ind-bar\{[^}]*height:3px/, 'полоса 3 px')
   assert.match(pageCss, /\.dshs-ind-bar\{[^}]*border-radius:1\.5px/, 'радиус полосы 1.5')
   assert.match(pageCss, /\.dshs-ind-bar-fill-synced[^{]*\{[^}]*linear-gradient\(90deg,#6EE2FF,#4882FF\)/, 'синяя заливка бренда')
