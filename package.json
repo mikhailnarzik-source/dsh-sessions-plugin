@@ -1,6 +1,6 @@
 {
   "name": "dsh-sessions",
-  "version": "1.0.94",
+  "version": "1.0.95",
   "description": "Сессии DeepSeek Harness: синхронизация между устройствами (git, облако, папка), профиль и рабочее пространство",
   "type": "module",
   "license": "MIT",
@@ -37,7 +37,7 @@
     "node": ">=22.15"
   },
   "scripts": {
-    "test": "node --import ./test/setup.mjs --test test/*.test.mjs",
+    "test": "node --import ./test/setup.mjs --test --test-concurrency=1 test/*.test.mjs",
     "build:client": "node tools/build-client.mjs",
     "check:client": "node tools/build-client.mjs --check",
     "test:client": "node --import ./test/setup.mjs --test test/client-build.test.mjs"
