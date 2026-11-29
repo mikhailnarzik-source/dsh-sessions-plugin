@@ -37,7 +37,10 @@
     "node": ">=22.15"
   },
   "scripts": {
-    "test": "node --import ./test/setup.mjs --test test/*.test.mjs"
+    "test": "node --import ./test/setup.mjs --test test/*.test.mjs",
+    "build:client": "node tools/build-client.mjs",
+    "check:client": "node tools/build-client.mjs --check",
+    "test:client": "node --import ./test/setup.mjs --test test/client-build.test.mjs"
   },
   "dsh": {
     "bundle": {
@@ -55,5 +58,8 @@
       ]
     }
   },
-  "icon": "./icon.svg"
+  "icon": "./icon.svg",
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
 }

@@ -3,6 +3,24 @@
 Документ — только проект. Код не менялся; цель — согласовать архитектуру до
 правок, потому что клиент плагина загружается одним артефактом.
 
+## Статус: фаза 0 выполнена (29.11.2026)
+
+- `tools/build-client.mjs` — сборка `src/client/index.mjs` → `client.js` через
+  esbuild (external `react`/`react-dom`, IIFE, utf8, без минификации); режимы
+  `--check` (сверка SHA-256 с артефактом) и `--out`.
+- `tools/client-artifact.json` — базовый хэш текущего `client.js` (фаза 0),
+  `phase: 0`.
+- `test/client-build.test.mjs` (6 тестов): нет BOM, loader-контракт, хэш
+  совпадает с базовым, конфигурация esbuild/external, `--check` отвечает 0,
+  toolchain-smoke (esbuild собирает пример), поведение фазы 0/1.
+- `package.json`: `build:client`, `check:client`, `test:client`;
+  `devDependencies: esbuild 0.25.12`; `pnpm-lock.yaml` закоммичен; `node_modules`
+  в `.gitignore`.
+- Проверка: `node tools/build-client.mjs --check` → «артефакт не менялся,
+  базовый хэш совпал»; полный прогон 484/484.
+- Дальше — фаза 1: вынести листья в `src/client/*`, пересобрать артефакт и
+  переключить guard на сверку пересборки (`phase: 1`).
+
 ## 1. Факты
 
 | Что | Значение |

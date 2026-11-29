@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "phase": 0,
+  "sha256": "6ef56e84096ecdad121149329d36d6c9daa6dbb50ae8b4f296b50930450054c3",
+  "bytes": 439111,
+  "note": "Фаза 0: client.js не разбит; хэш сторожит ручные правки. После фазы 1 пересобирать: node tools/build-client.mjs"
+}
