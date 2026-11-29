@@ -30,6 +30,22 @@
 Дальше — фаза 2: `store` + `profile` + `sessions` (список, группы, индикатор);
 затем `sync-card/modes`, `rules/deleted/delete-plugin`, чистка.
 
+## Статус: фаза 2 выполнена (29.11.2026) — релиз 1.0.90
+
+- `src/client/store.mjs` (61) — `makeStore({React})`: listeners, getSnapshot,
+  publish, notify, useSnapshot.
+- `src/client/sessions.mjs` (588) — `makeSessions({h, React})`: useSessionStates,
+  tombstones, badgeOf/sessionLabel, группы, индикатор (svg/подсказка), SyncDot.
+- `src/client/profile.mjs` (411) — `makeProfile({h, React, S, refreshSessionStates})`:
+  ProfileLayerSection, browser-settings мост.
+- `index.mjs`: 7138 → 6212 строк; `client.js`: 359 106 → 359 442 байта
+  (+336 — обёртки), sha256 `f13c28e3…`.
+- Осознанно остались: внутренности встроенного delete-плагина (getState/patch/
+  subscribeState/dialog/refreshSessions — изолированы), `SessionSyncMenuItem`,
+  `SessionModesSection`, правила, `DeletedSection`, карточка/резерв — фазы 3–4.
+- 487/487 тестов (TAP-прогон), guard 9/9, client-smoke/plugin-smoke OK;
+  паритет 1:1 по exports/`__test`/CSS/слотам/деревьям рендера.
+
 ## 1. Факты
 
 | Что | Значение |
