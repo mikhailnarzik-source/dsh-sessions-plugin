@@ -46,6 +46,23 @@
 - 487/487 тестов (TAP-прогон), guard 9/9, client-smoke/plugin-smoke OK;
   паритет 1:1 по exports/`__test`/CSS/слотам/деревьям рендера.
 
+## Статус: фаза 3 выполнена (29.11.2026) — релиз 1.0.91
+
+- `src/client/sync-card.mjs` (2037) — `makeSyncCard({…})`: SyncCard, onboarding
+  (карточка/шаги/команды/песочница/секреты), ReserveProgress, SyncFooterRow;
+  диагностика/резерв/обновление/дубли/план/создание репозитория внутри SyncCard.
+- `src/client/modes.mjs` (1020) — `makeModes({…})`: SessionSyncMenuItem,
+  SessionModeMenu/Toggle, LocalOnlyToast, localOnlyConfirmed, portalToBody,
+  SessionModesSection.
+- `index.mjs`: 6212 → 3289 строк; `client.js`: 359 442 → 354 008 байт,
+  sha256 `16828dca…`; guard 9/9 (модули sync-card/modes включены).
+- Паритет: 8 блоков байт-в-байт (кроме 3 замен `cardHooks` и обёртки
+  `LOCAL_ONLY_CONFIRM_KEY`); строковых литералов в артефакте 5248 = 5248,
+  отличий 0; client-smoke — те же 10 регистраций.
+
+Дальше — фаза 4: `rules` (SessionRulesPanel/Dialog/Host/MenuItem, RULE_*),
+`deleted` (DeletedSection, tombstones/restore) и встроенный delete-плагин.
+
 ## 1. Факты
 
 | Что | Значение |
