@@ -31,7 +31,7 @@ import { apply as applyDeletePlugin } from './delete/index.js'
 import { matchProjectPath } from './lib/mirror-meta.mjs'
 import { listLocalSessions, listMirrorSessionsCached, localSessionDir, remapTo, sessionsOfProject, splitLog } from './lib/store.mjs'
 import { canonicalRestoreId, chooseCanonical, findQuarantineProject, quarantineSupersededCopy, rankCandidates, resolveTombstoneIds, restoredFromOf } from './lib/deletions.mjs'
-import { resolveSessionTitle, resolveTombstoneTitle } from './lib/titles.mjs'
+import { deriveSubagentTitles, resolveSessionTitle, resolveTombstoneTitle } from './lib/titles.mjs'
 import { collectDuplicateGroups, quarantineDuplicates, quarantineSessionCopies } from './lib/sync.mjs'
 import {
   OUTBOX_FILE,
@@ -2690,6 +2690,12 @@ async function sessionStates(ctx) {
   const syncing = automation.running === true
   const states = {}
   const sessions = []
+  // Время создания по сессии для производных имён субагентов: в состоянии его
+  // нельзя держать отдельным полем (формат строки сессии стабилен), поэтому
+  // используем внутреннюю карту. `createdAt` есть у файлового обхода; у
+  // sessionPersistence его нет — тогда берём время рождения лога (mtime только
+  // как последний вариант: он меняется при каждой записи).
+  const createdTimes = new Map()
 
   for (const [projectId, entry] of Object.entries(config.projects ?? {})) {
     const projectPath = typeof entry?.path === 'string' ? entry.path : ''
@@ -2745,6 +2751,14 @@ async function sessionStates(ctx) {
         repoDir: config.repoDir,
         projectId,
       })
+      const createdMs = Number(session.createdAt)
+      const bornMs = info === undefined ? Number.NaN : Number(info.birthtimeMs)
+      createdTimes.set(
+        session.id,
+        Number.isFinite(createdMs) && createdMs > 0 ? createdMs
+          : Number.isFinite(bornMs) && bornMs > 0 ? bornMs
+            : info?.mtimeMs,
+      )
       sessions.push({
         id: session.id,
         title: resolvedTitle.title,
@@ -2773,6 +2787,27 @@ async function sessionStates(ctx) {
         ...(cloudCopyBytes !== undefined ? { cloudCopyBytes } : {}),
       })
     }
+  }
+
+  // Производные имена субагентов: вместо служебного «Ты работаешь в…» строка
+  // списка показывает «Родитель · задача N» (или «субагент N · дата», если
+  // родителя нет). Настоящие названия не перетираются: helper меняет только
+  // пустые/fallback/промптовые, помечая их titleSource='derived'. Сами сессии
+  // (session.title в DSH, зеркало) остаются как есть — меняется только снимок
+  // для панели. Структура групп ниже считается по parentSession и не зависит
+  // от названий.
+  const derivedTitles = deriveSubagentTitles(sessions.map(session => ({
+    id: session.id,
+    title: session.title,
+    titleSource: session.titleSource,
+    parentSession: session.parentSession,
+    createdAt: createdTimes.get(session.id),
+  })))
+  for (const session of sessions) {
+    const derived = derivedTitles.get(session.id)
+    if (derived === undefined) continue
+    session.title = derived.title
+    session.titleSource = derived.titleSource
   }
 
   // Группы: родитель + субагенты. Связи — только по заголовкам локальных
