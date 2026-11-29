@@ -144,8 +144,9 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
     }
 
     /**
-     * Тост с действием «Отменить»: живёт 10 секунд (и сам закрывается).
-     * `onUndo` возвращает прежний режим, `onClose` убирает тост.
+     * Уведомление о смене режима: строка в потоке шапки сессии, не плашка
+     * position:fixed. Живёт 10 секунд (и сам закрывается). `onUndo` возвращает
+     * прежний режим, `onClose` убирает строку.
      */
     function LocalOnlyToast({ text, seconds = 10, onUndo, onClose }) {
       const [left, setLeft] = React.useState(seconds);
@@ -156,16 +157,16 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
       React.useEffect(() => {
         if (left <= 0 && typeof onClose === 'function') onClose();
       }, [left]);
-      return portalToBody(h('div', { className: 'dshs-mode-toast', role: 'status', 'aria-live': 'polite' }, [
+      return h('div', { className: 'dshs-mode-toast', role: 'status', 'aria-live': 'polite' }, [
         h('span', { key: 'text', className: 'dshs-mode-toast-text' }, String(text ?? '')),
         h('span', { key: 'left', className: 'dshs-mode-toast-left' }, `${left} с`),
         typeof onUndo === 'function'
-          ? h('button', { key: 'undo', type: 'button', onClick: () => onUndo() }, 'Отменить')
+          ? h('button', { key: 'undo', type: 'button', title: 'Вернуть облачный режим', onClick: () => onUndo() }, 'Отменить')
           : null,
         typeof onClose === 'function'
           ? h('button', { key: 'close', type: 'button', 'aria-label': 'Закрыть', onClick: () => onClose() }, '×')
           : null,
-      ]));
+      ]);
     }
 
     /**
@@ -244,7 +245,8 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
     /**
      * Переключатель «Облачная / Локальная» в шапке открытой сессии.
      * Подтверждение — один раз на устройство; после переключения в локальную
-     * показывается тост «Отменить» (10 секунд) с возвратом в облако.
+     * под чипом показывается инлайн-строка «Отменить» (10 секунд) с возвратом
+     * в облако — без position:fixed и без плашки поверх экрана.
      */
     function SessionModeToggle(props) {
       const sessionId = String(props?.sessionId ?? '');
@@ -317,7 +319,7 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
       const title = isLocal
         ? (declared ? `Режим сессии: ${label.toLowerCase()} навсегда` : `Режим сессии: ${label.toLowerCase()}`)
         : `Режим сессии: ${label.toLowerCase()}`;
-      return h('span', { style: { display: 'inline-flex', alignItems: 'center', minWidth: 0 } }, [
+      return h('span', { style: { display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, minWidth: 0, maxWidth: '100%' } }, [
         h('button', {
           key: 'toggle',
           type: 'button',

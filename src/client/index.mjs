@@ -19,6 +19,46 @@ import { makeRuntime } from './runtime.mjs';
 import { makeShell } from './shell.mjs';
 import { makeSections } from './sections.mjs';
 import { makeTestApi } from './test-api.mjs';
+
+// Собственная панель плагина в левой панели: ключ main-панели и id строки
+// обязаны совпадать, иначе клик не найдёт страницу. id в состоянии видимости
+// dsh-polish — короткий ('dsh-sessions'), без префикса 'plugin-'.
+const PANEL_ID = 'plugin-dsh-sessions';
+const PANEL_SHORT_ID = 'dsh-sessions';
+const PANEL_ORDER = 6;
+// Старые ключи main оставлены для совместимости: по ним могли открывать
+// страницу DSH прошлых версий. Строку левой панели даёт только PANEL_ID.
+const LEGACY_PANEL_KEYS = ['dsh-sessions', 'dsh-sync'];
+const PANEL_VISIBILITY_KEY = 'dsh-polish:panel-visibility';
+const PANELS_CHANGED_EVENT = 'dsh-polish:panels-changed';
+
+function readPanelState() {
+  try {
+    const raw = globalThis.localStorage?.getItem(PANEL_VISIBILITY_KEY);
+    if (raw === null || raw === undefined || raw === '') return null;
+    const parsed = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== 'object') return null;
+    const ids = (value) => (Array.isArray(value) ? value.filter((id) => typeof id === 'string') : []);
+    return { visible: ids(parsed.visible), pinned: ids(parsed.pinned), known: ids(parsed.known) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Закреплена ли панель синхронизации. Состояния ещё нет — панель видна и
+ * закреплена (как у dsh-polish для новой панели); id вне `known` — тоже.
+ * Выключенная панель (`visible` без id) строку не получает.
+ */
+function isPanelPinned() {
+  const state = readPanelState();
+  if (state === null) return true;
+  const known = state.known.length > 0 ? state.known : [...state.visible, ...state.pinned];
+  if (!known.includes(PANEL_SHORT_ID)) return true;
+  if (!state.pinned.includes(PANEL_SHORT_ID)) return false;
+  return state.visible.length === 0 || state.visible.includes(PANEL_SHORT_ID);
+}
+
 window.__ModuleLoader__.load({
   id: 'dsh-sessions',
   factory: (require) => {
@@ -158,23 +198,64 @@ window.__ModuleLoader__.load({
 
       // Пункт в левой панели (рядом с «Расходами» и «Плагинами») и его страница:
       // пара slots.main + sidebar.panellist — тот же приём, что у других плагинов.
+      // Страница регистрируется всегда (панель доступна из «Плагинов»), строка —
+      // только пока закреплена: это состояние ведёт dsh-polish.
       try {
         ctx.slots.inject('main', () => {
-          // Ключ совпадает с именем пакета: по нему хост открывает страницу
-          // пункта панели. Старый ключ оставляем для совместимости.
           const SafePanel = () => h(ErrorBoundary, null, h(SyncPanel))
-          ctx.slots.register({ name: 'main', key: 'dsh-sessions' }, SafePanel)
-          ctx.slots.register({ name: 'main', key: 'dsh-sync' }, SafePanel)
+          ctx.slots.register({ name: 'main', key: PANEL_ID }, SafePanel)
+          for (const key of LEGACY_PANEL_KEYS) ctx.slots.register({ name: 'main', key }, SafePanel)
         });
-        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-          name: 'sidebar.panellist',
-          id: 'dsh-sessions',
-          order: 6,
-          label: () => 'Синхронизация сессий',
-          locale: NS,
-        }, SyncSidebarIcon));
       } catch (error) {
-        console.error('[dsh-sync] пункт в левой панели недоступен:', error);
+        console.error('[dsh-sync] страница панели недоступна:', error);
+      }
+
+      // Строка левой панели: появляется/исчезает по общему состоянию
+      // dsh-polish, поэтому регистрация динамическая и снимается через disposer.
+      let disposePanelRow = null;
+      const unregisterPanelRow = () => {
+        const dispose = disposePanelRow;
+        disposePanelRow = null;
+        if (typeof dispose !== 'function') return;
+        try {
+          dispose();
+        } catch (error) {
+          console.error('[dsh-sync] не удалось снять строку левой панели:', error);
+        }
+      };
+      const registerPanelRow = () => {
+        if (disposePanelRow !== null) return;
+        try {
+          const dispose = ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+            name: 'sidebar.panellist',
+            id: PANEL_ID,
+            order: PANEL_ORDER,
+            label: () => 'Синхронизация сессий',
+            locale: NS,
+          }, SyncSidebarIcon));
+          disposePanelRow = typeof dispose === 'function' ? dispose : () => {};
+        } catch (error) {
+          console.error('[dsh-sync] пункт в левой панели недоступен:', error);
+        }
+      };
+      const syncPanelRow = () => {
+        if (isPanelPinned()) registerPanelRow();
+        else unregisterPanelRow();
+      };
+      syncPanelRow();
+
+      // dsh-polish шлёт событие после каждого изменения видимости/закрепления.
+      const onPanelsChanged = () => syncPanelRow();
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener(PANELS_CHANGED_EVENT, onPanelsChanged);
+      }
+      if (typeof ctx.effect === 'function') {
+        ctx.effect(() => () => {
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener(PANELS_CHANGED_EVENT, onPanelsChanged);
+          }
+          unregisterPanelRow();
+        }, 'dsh-sync: panel row');
       }
 
       // Индикатор перед названием сессии: облако/монитор по макету.

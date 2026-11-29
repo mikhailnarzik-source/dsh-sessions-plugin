@@ -117,24 +117,39 @@
         gap: 16,
         boxSizing: "border-box"
       },
-      // Шапка: иконка в круге, название, подзаголовок, чип и «Обновить».
+      // Шапка: иконка-квадрат 52/14 с градиентом и тёмной подложкой,
+      // название, подзаголовок, чип и «Обновить» (п.9 гайда).
       header: { display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", width: "100%" },
       headerIcon: {
         width: 52,
         height: 52,
         flex: "0 0 auto",
+        boxSizing: "border-box",
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
-        borderRadius: 999,
-        background: "var(--dsw-alias-brand-primary, rgba(80,120,200,0.9))",
-        color: "var(--dsw-alias-label-primary-foreground, #fff)"
+        borderRadius: 14,
+        background: "linear-gradient(135deg, #6ee2ff, #4882ff)",
+        border: "1px solid rgba(255,255,255,0.28)",
+        boxShadow: "inset 0 1px 0 rgba(255,255,255,0.22)",
+        color: "#fff"
+      },
+      // Тёмная подложка под белым символом: та же связка, что в icon.svg.
+      headerIconInner: {
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: 36,
+        height: 36,
+        borderRadius: 10,
+        background: "rgba(8,13,24,0.24)",
+        color: "#fff"
       },
       headerText: { display: "flex", flexDirection: "column", gap: 4, flex: "1 1 260px", minWidth: 0 },
       headerSide: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" },
       pageTitle: {
         margin: 0,
-        fontSize: 21,
+        fontSize: 20,
         lineHeight: 1.25,
         fontWeight: 600,
         color: "var(--dsw-alias-label-primary, inherit)"
@@ -145,14 +160,18 @@
         lineHeight: 1.5,
         color: "var(--dsw-alias-label-secondary, rgba(128,128,128,0.95))"
       },
+      // Чип статуса — как кнопка: 32 px, radius 10, не «пилюля».
       chip: {
+        boxSizing: "border-box",
         display: "inline-flex",
         alignItems: "center",
         gap: 6,
-        padding: "5px 11px",
-        borderRadius: 999,
-        fontSize: 12,
-        fontWeight: 500,
+        height: 32,
+        padding: "0 12px",
+        borderRadius: 10,
+        fontSize: 12.5,
+        fontWeight: 600,
+        lineHeight: 1,
         whiteSpace: "nowrap",
         border: "1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.22))",
         background: "var(--dsw-alias-bg-layer-2, rgba(128,128,128,0.08))",
@@ -192,23 +211,44 @@
         gap: 8,
         padding: "12px 16px",
         boxSizing: "border-box",
-        borderRadius: 12,
+        borderRadius: 14,
         border: "1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.22))",
         background: "var(--dsw-alias-card-fill, rgba(128,128,128,0.045))"
       },
       accent: { width: 3, height: 16, borderRadius: 2, background: "var(--dsw-alias-brand-primary, rgba(80,120,200,0.75))", flex: "0 0 auto" },
-      hint: { fontSize: 12, lineHeight: 1.5, color: "var(--dsw-alias-label-secondary, rgba(128,128,128,0.95))", overflowWrap: "anywhere" },
+      hint: {
+        fontSize: 12,
+        lineHeight: 1.5,
+        color: "var(--dsw-alias-label-secondary, rgba(128,128,128,0.95))",
+        textAlign: "justify",
+        hyphens: "auto",
+        overflowWrap: "break-word",
+        wordBreak: "normal"
+      },
       row: { display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 },
       dot: { width: 8, height: 8, borderRadius: 4, flex: "0 0 auto" },
-      badge: { display: "inline-flex", alignItems: "center", gap: 6, padding: "2px 8px", borderRadius: 999, fontSize: 12, fontWeight: 500 },
+      badge: {
+        boxSizing: "border-box",
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        height: 24,
+        padding: "0 9px",
+        borderRadius: 10,
+        fontSize: 11.5,
+        fontWeight: 600,
+        lineHeight: 1,
+        whiteSpace: "nowrap"
+      },
       field: { display: "flex", flexDirection: "column", gap: 5, minWidth: 0 },
       label: { fontSize: 12, fontWeight: 500, color: "var(--dsw-alias-label-secondary, inherit)" },
       get input() {
         return {
           width: "100%",
           boxSizing: "border-box",
-          padding: "8px 11px",
-          borderRadius: 10,
+          height: 34,
+          padding: "0 11px",
+          borderRadius: 9,
           border: "1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.35))",
           background: "var(--dsw-alias-bg-base, transparent)",
           color: "var(--dsw-alias-label-primary, inherit)",
@@ -451,13 +491,15 @@
     ".dshs-mode-menu-actions button:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}",
     '.dshs-mode-menu-actions button[data-variant="primary"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 18%,transparent);color:var(--dsw-alias-brand-primary,#4a7dcc)}',
     ".dshs-mode-menu-actions button:disabled{opacity:.55;cursor:default}",
-    ".dshs-mode-toast{position:fixed;right:16px;bottom:16px;z-index:85;display:flex;align-items:center;gap:10px;box-sizing:border-box;max-width:min(420px,calc(100vw - 24px));padding:10px 12px;border-radius:12px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.28));background:var(--dsw-alias-bg-base,#22242a);color:var(--dsw-alias-label-primary,inherit);box-shadow:0 12px 36px rgba(0,0,0,0.42);font-size:12.5px;line-height:1.4}",
-    ".dshs-mode-toast-text{flex:1 1 auto;min-width:0}",
+    // Уведомление о смене режима — строка в потоке шапки, а не
+    // position:fixed поверх экрана (п.15: только общий канал/dsh-notify).
+    ".dshs-mode-toast{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px 8px;box-sizing:border-box;max-width:100%;min-width:0;padding:3px 6px 3px 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.28));background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,0.08));color:var(--dsw-alias-label-primary,inherit);font-size:12px;line-height:1.4}",
+    ".dshs-mode-toast-text{flex:1 1 160px;min-width:0}",
     ".dshs-mode-toast-left{font-size:11.5px;opacity:.75;white-space:nowrap}",
     ".dshs-mode-toast button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l4,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer;flex:0 0 auto}",
     ".dshs-mode-toast button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}",
     ".dshs-mode-toast button:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}",
-    "@media (max-width:640px){.dshs-mode-layer{padding:56px 10px 10px;justify-content:center}.dshs-mode-toast{left:10px;right:10px;max-width:none}}",
+    "@media (max-width:640px){.dshs-mode-layer{padding:56px 10px 10px;justify-content:center}}",
     // «Дубли»: карточка поиска, список групп и действия карантина.
     ".dshs-duplicates-card{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}",
     ".dshs-duplicates-groups{display:flex;flex-direction:column;gap:6px;min-width:0;max-height:260px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}",
@@ -2519,7 +2561,7 @@
               style: {
                 fontSize: 10.5,
                 padding: "1px 7px",
-                borderRadius: 999,
+                borderRadius: 8,
                 background: "rgba(106,139,208,0.22)",
                 opacity: 0.9,
                 flex: "0 0 auto"
@@ -4500,12 +4542,12 @@
       React.useEffect(() => {
         if (left <= 0 && typeof onClose === "function") onClose();
       }, [left]);
-      return portalToBody(h("div", { className: "dshs-mode-toast", role: "status", "aria-live": "polite" }, [
+      return h("div", { className: "dshs-mode-toast", role: "status", "aria-live": "polite" }, [
         h("span", { key: "text", className: "dshs-mode-toast-text" }, String(text ?? "")),
         h("span", { key: "left", className: "dshs-mode-toast-left" }, `${left} с`),
-        typeof onUndo === "function" ? h("button", { key: "undo", type: "button", onClick: () => onUndo() }, "Отменить") : null,
+        typeof onUndo === "function" ? h("button", { key: "undo", type: "button", title: "Вернуть облачный режим", onClick: () => onUndo() }, "Отменить") : null,
         typeof onClose === "function" ? h("button", { key: "close", type: "button", "aria-label": "Закрыть", onClick: () => onClose() }, "×") : null
-      ]));
+      ]);
     }
     function SessionModeMenu({ mode = "cloud", declared = false, busy = false, confirm = false, note = "", onChoose, onConfirm, onCancel, onClose }) {
       const isLocal = mode === "local";
@@ -4625,7 +4667,7 @@
       };
       const label = labels.labelOf("modes", isLocal ? "local" : "cloud");
       const title = isLocal ? declared ? `Режим сессии: ${label.toLowerCase()} навсегда` : `Режим сессии: ${label.toLowerCase()}` : `Режим сессии: ${label.toLowerCase()}`;
-      return h("span", { style: { display: "inline-flex", alignItems: "center", minWidth: 0 } }, [
+      return h("span", { style: { display: "inline-flex", alignItems: "center", flexWrap: "wrap", gap: 6, minWidth: 0, maxWidth: "100%" } }, [
         h("button", {
           key: "toggle",
           type: "button",
@@ -6381,7 +6423,11 @@
       return h(
         "header",
         { className: "dshs-sync-header", style: S.header },
-        h("span", { style: S.headerIcon, "aria-hidden": "true" }, h(SyncArrows, { size: 24 })),
+        h(
+          "span",
+          { style: S.headerIcon, "aria-hidden": "true" },
+          h("span", { style: S.headerIconInner }, h(SyncArrows, { size: 22 }))
+        ),
         h(
           "div",
           { style: S.headerText },
@@ -6393,14 +6439,20 @@
           { style: S.headerSide },
           h(
             "span",
-            { className: "dshs-sync-chip", style: S.chip },
+            { className: "dshs-sync-chip", style: S.chip, title: lastText },
             h("span", { style: { ...S.chipDot, background: chipColor } }),
             chipText
           ),
           h("span", { style: S.meta }, lastText),
           h(
             "button",
-            { type: "button", style: S.buttonSmall, disabled: loading, onClick: () => void refresh() },
+            {
+              type: "button",
+              style: S.buttonSmall,
+              disabled: loading,
+              title: t("actionRefresh"),
+              onClick: () => void refresh()
+            },
             t("actionRefresh")
           )
         )
@@ -7297,6 +7349,32 @@
   }
 
   // src/client/index.mjs
+  var PANEL_ID = "plugin-dsh-sessions";
+  var PANEL_SHORT_ID = "dsh-sessions";
+  var PANEL_ORDER = 6;
+  var LEGACY_PANEL_KEYS = ["dsh-sessions", "dsh-sync"];
+  var PANEL_VISIBILITY_KEY = "dsh-polish:panel-visibility";
+  var PANELS_CHANGED_EVENT = "dsh-polish:panels-changed";
+  function readPanelState() {
+    try {
+      const raw = globalThis.localStorage?.getItem(PANEL_VISIBILITY_KEY);
+      if (raw === null || raw === void 0 || raw === "") return null;
+      const parsed = JSON.parse(raw);
+      if (parsed === null || typeof parsed !== "object") return null;
+      const ids = (value) => Array.isArray(value) ? value.filter((id) => typeof id === "string") : [];
+      return { visible: ids(parsed.visible), pinned: ids(parsed.pinned), known: ids(parsed.known) };
+    } catch {
+      return null;
+    }
+  }
+  function isPanelPinned() {
+    const state = readPanelState();
+    if (state === null) return true;
+    const known = state.known.length > 0 ? state.known : [...state.visible, ...state.pinned];
+    if (!known.includes(PANEL_SHORT_ID)) return true;
+    if (!state.pinned.includes(PANEL_SHORT_ID)) return false;
+    return state.visible.length === 0 || state.visible.includes(PANEL_SHORT_ID);
+  }
   window.__ModuleLoader__.load({
     id: "dsh-sessions",
     factory: (require2) => {
@@ -7413,18 +7491,55 @@
         try {
           ctx.slots.inject("main", () => {
             const SafePanel = () => h(ErrorBoundary, null, h(SyncPanel));
-            ctx.slots.register({ name: "main", key: "dsh-sessions" }, SafePanel);
-            ctx.slots.register({ name: "main", key: "dsh-sync" }, SafePanel);
+            ctx.slots.register({ name: "main", key: PANEL_ID }, SafePanel);
+            for (const key of LEGACY_PANEL_KEYS) ctx.slots.register({ name: "main", key }, SafePanel);
           });
-          ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
-            name: "sidebar.panellist",
-            id: "dsh-sessions",
-            order: 6,
-            label: () => "Синхронизация сессий",
-            locale: NS
-          }, SyncSidebarIcon));
         } catch (error) {
-          console.error("[dsh-sync] пункт в левой панели недоступен:", error);
+          console.error("[dsh-sync] страница панели недоступна:", error);
+        }
+        let disposePanelRow = null;
+        const unregisterPanelRow = () => {
+          const dispose = disposePanelRow;
+          disposePanelRow = null;
+          if (typeof dispose !== "function") return;
+          try {
+            dispose();
+          } catch (error) {
+            console.error("[dsh-sync] не удалось снять строку левой панели:", error);
+          }
+        };
+        const registerPanelRow = () => {
+          if (disposePanelRow !== null) return;
+          try {
+            const dispose = ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
+              name: "sidebar.panellist",
+              id: PANEL_ID,
+              order: PANEL_ORDER,
+              label: () => "Синхронизация сессий",
+              locale: NS
+            }, SyncSidebarIcon));
+            disposePanelRow = typeof dispose === "function" ? dispose : () => {
+            };
+          } catch (error) {
+            console.error("[dsh-sync] пункт в левой панели недоступен:", error);
+          }
+        };
+        const syncPanelRow = () => {
+          if (isPanelPinned()) registerPanelRow();
+          else unregisterPanelRow();
+        };
+        syncPanelRow();
+        const onPanelsChanged = () => syncPanelRow();
+        if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+          window.addEventListener(PANELS_CHANGED_EVENT, onPanelsChanged);
+        }
+        if (typeof ctx.effect === "function") {
+          ctx.effect(() => () => {
+            if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+              window.removeEventListener(PANELS_CHANGED_EVENT, onPanelsChanged);
+            }
+            unregisterPanelRow();
+          }, "dsh-sync: panel row");
         }
         try {
           ctx.slots.inject("sidebar.session.row.leading", () => ctx.slots.register({

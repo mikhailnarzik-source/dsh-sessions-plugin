@@ -71,11 +71,12 @@ const ctx = {
 exported.apply(ctx)
 
 assert.ok(['dshSync', 'sessionDelete'].includes(boundNs), 'пространство имён клиента зарегистрировано')
-// 6 регистраций карточки синхронизации (main — две, по старому и новому ключу)
-// плюс 2 пункта удаления сессии и пункт меню режима сессии.
-assert.equal(registrations.length, 10, 'все слоты зарегистрированы')
+// 7 регистраций карточки синхронизации (main — три: канонический ключ
+// plugin-dsh-sessions и два старых ради совместимости) плюс 2 пункта удаления
+// сессии и пункт меню режима сессии.
+assert.equal(registrations.length, 11, 'все слоты зарегистрированы')
 const mainEntries = registrations.filter((entry) => entry.options.name === 'main')
-assert.deepEqual(mainEntries.map((entry) => entry.options.key).sort(), ['dsh-sessions', 'dsh-sync'])
+assert.deepEqual(mainEntries.map((entry) => entry.options.key).sort(), ['dsh-sessions', 'dsh-sync', 'plugin-dsh-sessions'])
 assert.ok(registrations.some((entry) => entry.options.name === 'sidebar.panellist'), 'пункт в левой панели')
 assert.ok(registrations.some((entry) => entry.options.name === 'sidebar.session.row.leading'), 'индикатор в строке сессии')
 assert.ok(registrations.some((entry) => entry.options.name === 'sidebar.workspaces.session.menu.item'), 'пункт меню режима сессии')

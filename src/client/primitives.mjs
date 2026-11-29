@@ -92,7 +92,7 @@ function CollapsedItem({ title, summary, badge, children }) {
                   style: {
                     fontSize: 10.5,
                     padding: '1px 7px',
-                    borderRadius: 999,
+                    borderRadius: 8,
                     background: 'rgba(106,139,208,0.22)',
                     opacity: 0.9,
                     flex: '0 0 auto',

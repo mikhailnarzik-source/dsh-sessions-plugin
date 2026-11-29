@@ -218,7 +218,7 @@ test('контент страницы в центрированном конте
   assert.match(pageCss, /--dsw-alias-/, 'цвета берутся из токенов темы')
 })
 
-test('шапка: иконка в круге, заголовок, подзаголовок, чип и «Обновить»', () => {
+test('шапка: иконка-квадрат 52/14 с градиентом, заголовок, подзаголовок, чип и «Обновить»', () => {
   const header = nodes.find((node) => node.type === 'header')
   assert.ok(header, 'шапка страницы есть')
   assert.equal(header.props.className, 'dshs-sync-header')
@@ -226,17 +226,22 @@ test('шапка: иконка в круге, заголовок, подзаго
   const headerNodes = walk(header)
   const title = headerNodes.find((node) => node.type === 'h1')
   assert.equal(textOf(title), 'Синхронизация сессий')
+  assert.equal(title.props.style.fontSize, 20, 'заголовок страницы — 20 px')
   assert.ok(headerNodes.some((node) => node.type === 'p' && textOf(node).includes('между устройствами')), 'подзаголовок на месте')
 
-  // Иконка — svg внутри круглого бейджа.
-  const icon = headerNodes.find(
-    (node) => typeof node.props?.style?.borderRadius === 'number' && node.props.style.borderRadius >= 50 && walk(node).some((child) => child.type === 'svg'),
-  )
-  assert.ok(icon, 'иконка синхронизации в круге')
+  // Иконка — квадрат 52×52 radius 14: градиент + тёмная подложка, не белый круг.
+  const icon = headerNodes.find((node) => node.props?.style?.width === 52 && node.props?.style?.height === 52)
+  assert.ok(icon, 'иконка синхронизации 52×52')
+  assert.equal(icon.props.style.borderRadius, 14, 'иконка — квадрат radius 14')
+  assert.match(String(icon.props.style.background), /linear-gradient/, 'у иконки градиент')
+  const backing = walk(icon).find((node) => node !== icon && String(node.props?.style?.background ?? '').startsWith('rgba(8,13,24'))
+  assert.ok(backing, 'под белым символом тёмная подложка')
 
   // Чип состояния и время последней синхронизации.
   const chip = headerNodes.find((node) => String(node.props?.className ?? '').includes('dshs-sync-chip'))
   assert.ok(chip, 'статус-чип найден')
+  assert.equal(chip.props.style.height, 32, 'чип — 32 px, а не пилюля')
+  assert.equal(chip.props.style.borderRadius, 10, 'чип — radius 10')
   assert.match(textOf(chip), /настроено/, 'в настроенном состоянии чип говорит «настроено»')
   assert.match(textOf(header), /Последняя синхронизация/, 'чип показывает последнюю синхронизацию')
 

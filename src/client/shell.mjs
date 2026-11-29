@@ -151,7 +151,11 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
         return h(
           'header',
           { className: 'dshs-sync-header', style: S.header },
-          h('span', { style: S.headerIcon, 'aria-hidden': 'true' }, h(SyncArrows, { size: 24 })),
+          h(
+            'span',
+            { style: S.headerIcon, 'aria-hidden': 'true' },
+            h('span', { style: S.headerIconInner }, h(SyncArrows, { size: 22 })),
+          ),
           h(
             'div',
             { style: S.headerText },
@@ -163,14 +167,20 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
             { style: S.headerSide },
             h(
               'span',
-              { className: 'dshs-sync-chip', style: S.chip },
+              { className: 'dshs-sync-chip', style: S.chip, title: lastText },
               h('span', { style: { ...S.chipDot, background: chipColor } }),
               chipText,
             ),
             h('span', { style: S.meta }, lastText),
             h(
               'button',
-              { type: 'button', style: S.buttonSmall, disabled: loading, onClick: () => void refresh() },
+              {
+                type: 'button',
+                style: S.buttonSmall,
+                disabled: loading,
+                title: t('actionRefresh'),
+                onClick: () => void refresh(),
+              },
               t('actionRefresh'),
             ),
           ),
