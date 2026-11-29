@@ -602,7 +602,7 @@ test('операция меняет режим: снапшот инвалиди�
 // --- 4. формат ответов прежний --------------------------------------------
 
 const STATE_KEYS = [
-  'automation', 'checks', 'config', 'debug', 'deviceId', 'external', 'history', 'lastRun',
+  'automation', 'checks', 'config', 'debug', 'deviceId', 'external', 'history', 'labels', 'lastRun',
   'mode', 'modes', 'ok', 'onboarding', 'outbox', 'outboxCount', 'pending', 'preferExternal',
   'profile', 'ready', 'secondary', 'secondaryBackend', 'secondaryPasswordStored', 'status',
   'suggestedFolder', 'suggestedSecondaryFolder', 'version', 'workspace',

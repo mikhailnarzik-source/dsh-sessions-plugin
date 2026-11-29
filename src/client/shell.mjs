@@ -9,19 +9,12 @@
  */
 import { shortSessionId } from './format.mjs';
 
-/** Подпись хранилища по его типу. */
-export const BACKEND_LABELS = {
-  git: 'GitHub',
-  webdav: 'Яндекс.Диск',
-  yandex: 'Яндекс.Диск',
-  folder: 'Папка',
-};
-
 /**
  * Фабрика каркаса: секции-карточки, аккордеоны, полосы прогресса и шапка
  * страницы. Зависимости — из замыкания apply(ctx), поведение прежнее.
+ * Подписи хранилищ — из host-словаря labels.backends (своих реестров нет).
  */
-export function makeShell({ h, React, S, t, refresh, CollapsedItem }) {
+export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
       /** Полоса готовности одного хранилища: подпись, процент, объём, шкала. */
       function ProgressRow({ label, percent, caption, note, done }) {
         const value = Math.min(100, Math.max(0, Math.round(Number(percent) || 0)));
@@ -77,7 +70,7 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem }) {
         const rows = [
           h(ProgressRow, {
             key: 'primary',
-            label: BACKEND_LABELS[backend] ?? 'Основное хранилище',
+            label: labels.labelOf('backends', backend),
             percent: primaryPercent,
             done: primaryPercent >= 100,
             note: primaryNote,
@@ -88,7 +81,7 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem }) {
           rows.push(
             h(ProgressRow, {
               key: 'secondary',
-              label: BACKEND_LABELS[secondaryBackend] ?? 'Резервное хранилище',
+              label: labels.labelOf('backends', secondaryBackend),
               percent: backup?.percent ?? 0,
               done: (backup?.percent ?? 0) >= 100,
               note: backup

@@ -13,6 +13,7 @@ import { makeStyles } from './styles.mjs';
 import { makeIcons } from './icons.mjs';
 import { makePrimitives } from './primitives.mjs';
 import { makeStore } from './store.mjs';
+import { makeLabels } from './labels.mjs';
 import { makeSessions } from './sessions.mjs';
 import { makeProfile } from './profile.mjs';
 import { makeRules } from './rules.mjs';
@@ -217,8 +218,11 @@ export function makeRuntime({ h, React, createPortal, require }) {
     // store.mjs: снимок /state и подписки (React — через фабрику).
     const store = makeStore({ React });
     const useSnapshot = store.useSnapshot;
+    // labels.mjs: словари подписей «код → подпись/тон» из /state. Один слой на
+    // все карточки: локальных реестров подписей в клиенте больше нет.
+    const labels = makeLabels({ getSnapshot: store.getSnapshot });
     // sessions.mjs: индикатор, «Удалённые», бейджи и группы сессий.
-    const sessions = makeSessions({ h, React });
+    const sessions = makeSessions({ h, React, labels });
     const {
       sessionStates,
       tombstonesState,
@@ -227,10 +231,7 @@ export function makeRuntime({ h, React, createPortal, require }) {
       useSessionStates,
       useTombstones,
       requestSessionStatesRefresh,
-      DELETED_REASON_LABELS,
-      DELETED_BY_LABELS,
       quarantineLabel,
-      SESSION_BADGES,
       badgeOf,
       sessionLabel,
       sessionGroupSummary,
@@ -238,6 +239,7 @@ export function makeRuntime({ h, React, createPortal, require }) {
       SessionGroupsCounter,
       INDICATOR_COLORS,
       INDICATOR_STATES,
+      indicatorTitleOf,
       indicatorStateOf,
       outboxCount,
       lastErrorLine,
@@ -259,6 +261,7 @@ export function makeRuntime({ h, React, createPortal, require }) {
       ShieldIcon,
       createPortal,
       getSessionSyncMenuItem: () => sessionSyncMenuItem,
+      labels,
     });
     const {
       SessionRulesPanel,
@@ -280,10 +283,12 @@ export function makeRuntime({ h, React, createPortal, require }) {
       buildRulePayload,
       openRulesDialog,
       closeRulesDialog,
-      RULE_PRESETS,
+      RULE_PRESET_FIELDS,
       RULE_PRESET_ORDER,
       RULE_FILTERS,
-      RULE_SOURCE_LABELS,
+      rulePresetLabel,
+      rulePresetHint,
+      ruleSourceLabel,
       RULES_VERIFY_BUCKETS,
     } = rules;
     // deleted.mjs: секция «Удалённые» — надгробия, карантин, восстановление.
@@ -294,8 +299,7 @@ export function makeRuntime({ h, React, createPortal, require }) {
       useTombstones,
       refreshTombstones,
       refreshSessionStates,
-      DELETED_REASON_LABELS,
-      DELETED_BY_LABELS,
+      labels,
       quarantineLabel,
       sessionLabel,
     });
@@ -321,6 +325,7 @@ export function makeRuntime({ h, React, createPortal, require }) {
       rulesIdsOf,
       useSessionRules,
       SessionRulesMenuItem,
+      labels,
     });
     const {
       SessionSyncMenuItem,
@@ -347,6 +352,7 @@ export function makeRuntime({ h, React, createPortal, require }) {
       themeScheme,
       store,
       useSnapshot,
+      labels,
       sessions,
       profile,
       rules,

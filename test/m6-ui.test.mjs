@@ -29,6 +29,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { defaultConfig, saveConfig } from '../lib/config.mjs'
+import { buildLabels } from '../lib/labels.mjs'
 import { readSessionRules, writeRulesProfile } from '../lib/session-rules.mjs'
 
 const PROJECT_PATH = process.platform === 'win32' ? 'C:\\work\\rules' : '/work/rules'
@@ -560,6 +561,8 @@ function hostState() {
     ok: true,
     ready: true,
     mode: 'builtin',
+    // Словари подписей (пресеты правил, источники) — от host-части.
+    labels: buildLabels(),
     config: {
       backend: 'git',
       branch: 'main',
@@ -1059,9 +1062,9 @@ test('чистые помощники правил: Mb, источник, щит
   const row = api.rulesRowOf(rulesFixture(), 'session-beta')
   assert.equal(row?.id, 'session-beta')
   assert.equal(api.rulesRowOf(rulesFixture(), 'session-unknown'), undefined)
-  assert.equal(api.RULE_PRESETS.control.label, 'Контрольная')
+  assert.equal(api.labelOf('rulePresets', 'control'), 'Контрольная')
   assert.deepEqual(api.RULE_PRESET_ORDER, ['control', 'keep', 'archive', 'none'])
   assert.deepEqual(api.RULE_FILTERS.map(([key]) => key), ['all', 'protected', 'control', 'archive'])
-  assert.equal(api.RULE_SOURCE_LABELS.parent, 'унаследовано от родителя')
+  assert.equal(api.labelOf('ruleSources', 'parent'), 'унаследовано от родителя')
   assert.equal(api.RULES_VERIFY_BUCKETS.length, 6)
 })

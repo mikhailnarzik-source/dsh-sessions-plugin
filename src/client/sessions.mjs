@@ -12,7 +12,7 @@ import { post } from './api.mjs';
 import { TOMBSTONES_PATH } from './constants.mjs';
 import { formatBytesShort, formatMoment } from './format.mjs';
 
-export function makeSessions({ h, React }) {
+export function makeSessions({ h, React, labels }) {
     // --- индикатор синхронизации в списке сессий --------------------------
     // Один общий запрос на все строки: список перерисовывается часто, а
     // состояние меняется редко, поэтому кэш на 20 секунд.
@@ -87,53 +87,48 @@ export function makeSessions({ h, React }) {
       return tombstonesState.data;
     }
 
-    // Причины и авторы удаления: коды приходят от host-части, подписи — здесь.
-    const DELETED_REASON_LABELS = {
-      manual: 'вручную',
-      prune: 'автоочистка',
-      expired: 'срок истёк',
-      replaced: 'заменено',
-      restored: 'восстановлено',
-      children: 'вместе с родителем',
-      duplicate: 'копия уже в зеркале',
-      'made-local': 'переведена в локальные',
-      superseded: 'заменена новой копией',
-    };
-    const DELETED_BY_LABELS = {
-      owner: 'пользователь',
-      sync: 'синхронизация',
-    };
-
-    /** «Осталось N дн.» и дата конца карантина. */
+    /**
+     * «Осталось N дн.» и дата конца карантина.
+     * Тексты — из host-словаря `labels.quarantine` (lib/labels.mjs); клиент
+     * только подставляет число дней. Неизвестный код показывается как есть.
+     */
     function quarantineLabel(entry) {
-      if (entry?.expired === true) return 'карантин истёк';
+      if (entry?.expired === true) return labels.labelOf('quarantine', 'expired');
       const days = Number(entry?.remainingDays);
-      if (!Number.isFinite(days)) return 'карантин 30 дней';
-      if (days <= 0) return 'карантин истекает сегодня';
-      return `в карантине ещё ${days} дн.`;
+      if (!Number.isFinite(days)) return labels.labelOf('quarantine', 'unknown');
+      if (days <= 0) return labels.labelOf('quarantine', 'today');
+      return labels.templateOf('quarantine', 'remaining', { days });
     }
 
-    // Значки состояния сессии: подпись и цвет точки для старых мест списка.
-    // Коды приходят от host-части (session-modes.mjs → sessionBadge).
-    const SESSION_BADGES = {
-      synced: { color: 'var(--dsw-alias-state-success-primary, #2f9e44)', title: 'Синхронизирована' },
-      pending: { color: '#e8590c', title: 'Есть неотправленные изменения' },
-      never: { color: 'var(--dsw-alias-state-error-primary, #d1242f)', title: 'Ещё не уходила в зеркало' },
-      local: { color: 'rgba(128,128,128,0.85)', title: 'Локальная сессия: не синхронизируется' },
-      conflict: { color: 'var(--dsw-alias-state-error-primary, #d1242f)', title: 'Конфликт: правки на двух устройствах' },
-      offline: { color: '#b58900', title: 'Облако недоступно: последняя синхронизация не удалась' },
-      unattached: { color: '#7048e8', title: 'Сессия не привязана к рабочему пространству' },
-      exchanging: { color: '#4882FF', title: 'Идёт обмен с облаком' },
+    // Цвета значков по тону: код и подпись приходят от host-части, а цвета —
+    // оформление клиента (как и проценты/анимации индикатора).
+    const BADGE_TONE_COLORS = {
+      ok: 'var(--dsw-alias-state-success-primary, #2f9e44)',
+      warn: '#e8590c',
+      error: 'var(--dsw-alias-state-error-primary, #d1242f)',
+      muted: 'rgba(128,128,128,0.85)',
+      owner: '#7048e8',
+      info: '#4882FF',
     };
 
+    /**
+     * Значок состояния сессии: подпись и цвет по коду от host-части.
+     * Локального реестра кодов нет: `labels.badges` — единственный источник;
+     * неизвестный код показывается как есть (не пустая строка).
+     */
     function badgeOf(code) {
-      return SESSION_BADGES[code] ?? (code === 'green' ? SESSION_BADGES.synced : code === 'red' ? SESSION_BADGES.never : SESSION_BADGES.pending);
+      const tone = labels.toneOf('badges', code);
+      return {
+        color: BADGE_TONE_COLORS[tone] ?? BADGE_TONE_COLORS.muted,
+        title: labels.labelOf('badges', code),
+      };
     }
 
 
     /**
-     * Подпись сессии: в тексте — название, для безымянной — «Без названия».
-     * Короткий id живёт только в tooltip (title-атрибут строки).
+     * Подпись сессии: в тексте — название, для безымянной — «Без названия» из
+     * host-словаря (fallback — та же строка, чтобы до ответа /state не было
+     * пустого места). Короткий id живёт только в tooltip.
      * `titleSource` от host-части не меняет подпись: показываем, что пришло.
      */
     function sessionLabel(session) {
@@ -142,7 +137,7 @@ export function makeSessions({ h, React }) {
       const title = String(session?.title ?? '').replace(/\s+/g, ' ').trim();
       const given = String(session?.shortId ?? '').replace(/\s+/g, ' ').trim();
       const shortId = given !== '' ? given : (id.length > 14 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id);
-      const display = title === '' ? 'Без названия' : title.slice(0, 80);
+      const display = title === '' ? labels.labelOr('sessionTitles', 'untitled', 'Без названия') : title.slice(0, 80);
       return { id: display, title: display, shortId, folder };
     }
 
@@ -275,15 +270,23 @@ export function makeSessions({ h, React }) {
      * Состояния индикатора: вид, заполнение полосы, цвет и анимация.
      * `dot`: 'pulse' — пульсирующая точка у облака, 'run' — бегущая по полосе.
      * `breathe` — «дыхание» свечения у конфликта, `crossed` — облако перечёркнуто.
+     * `badge` — код host-словаря `labels.badges`, из которого берётся подпись
+     * состояния; своих подписей здесь нет.
      */
     const INDICATOR_STATES = {
-      synced: { kind: 'cloud', percent: 100, fill: 'gradient', color: INDICATOR_COLORS.brandTo, glow: true, title: 'Синхронизирована' },
-      pending: { kind: 'cloud', percent: 55, fill: 'amber', color: INDICATOR_COLORS.amber, dot: 'pulse', title: 'Ждёт синхронизации' },
-      exchanging: { kind: 'cloud', percent: 70, fill: 'gradient', color: INDICATOR_COLORS.brandTo, dot: 'run', title: 'Обмен с облаком' },
-      conflict: { kind: 'cloud', percent: 100, fill: 'red', color: INDICATOR_COLORS.red, breathe: true, bang: true, title: 'Конфликт: правки на двух устройствах' },
-      offline: { kind: 'cloud', percent: 25, fill: 'gray', color: INDICATOR_COLORS.gray, crossed: true, title: 'Облако недоступно' },
-      local: { kind: 'monitor', percent: 0, color: INDICATOR_COLORS.gray, title: 'Локальная сессия: не синхронизируется' },
+      synced: { kind: 'cloud', percent: 100, fill: 'gradient', color: INDICATOR_COLORS.brandTo, glow: true, badge: 'synced' },
+      pending: { kind: 'cloud', percent: 55, fill: 'amber', color: INDICATOR_COLORS.amber, dot: 'pulse', badge: 'pending' },
+      exchanging: { kind: 'cloud', percent: 70, fill: 'gradient', color: INDICATOR_COLORS.brandTo, dot: 'run', badge: 'exchanging' },
+      conflict: { kind: 'cloud', percent: 100, fill: 'red', color: INDICATOR_COLORS.red, breathe: true, bang: true, badge: 'conflict' },
+      offline: { kind: 'cloud', percent: 25, fill: 'gray', color: INDICATOR_COLORS.gray, crossed: true, badge: 'offline' },
+      local: { kind: 'monitor', percent: 0, color: INDICATOR_COLORS.gray, badge: 'local' },
     };
+
+    /** Подпись состояния индикатора — из того же словаря badges, что и значки. */
+    function indicatorTitleOf(code) {
+      const spec = INDICATOR_STATES[code] ?? INDICATOR_STATES.pending;
+      return labels.labelOf('badges', spec.badge ?? code);
+    }
 
     /**
      * Состояние индикатора строки сессии.
@@ -345,17 +348,19 @@ export function makeSessions({ h, React }) {
 
     /**
      * Подсказка индикатора (title/aria): режим, дата последней синхронизации,
-     * размер. Дополнительно — состояние и наличие облачной копии.
+     * размер. Подписи режима и состояния — из host-словарей (labels.modes,
+     * labels.badges); при совпадении кода состояния и значка дублирования нет.
      */
     function indicatorTip(session, data) {
       const code = indicatorStateOf(session, data);
       const spec = INDICATOR_STATES[code] ?? INDICATOR_STATES.pending;
       const badge = badgeOf(session?.badge);
-      const modeLabel = session?.mode === 'local' ? 'Локальная' : 'Облачная';
-      let stateLabel;
-      if (code === 'local') stateLabel = badge.title;
-      else if (badge.title.startsWith(spec.title)) stateLabel = badge.title;
-      else stateLabel = `${spec.title} (${badge.title})`;
+      const modeLabel = labels.labelOf('modes', session?.mode === 'local' ? 'local' : 'cloud');
+      const stateTitle = indicatorTitleOf(code);
+      const sameState = session?.badge === spec.badge;
+      const stateLabel = sameState || session?.badge === undefined
+        ? (stateTitle !== '' ? stateTitle : badge.title)
+        : `${stateTitle} (${badge.title})`;
       const size = formatBytesShort(session?.bytes);
       let sync = 'ещё не синхронизировалась';
       if (session?.mode === 'local') sync = 'синхронизация отключена, данные только здесь';
@@ -566,10 +571,7 @@ export function makeSessions({ h, React }) {
       useSessionStates,
       useTombstones,
       requestSessionStatesRefresh,
-      DELETED_REASON_LABELS,
-      DELETED_BY_LABELS,
       quarantineLabel,
-      SESSION_BADGES,
       badgeOf,
       sessionLabel,
       sessionGroupSummary,
@@ -577,6 +579,7 @@ export function makeSessions({ h, React }) {
       SessionGroupsCounter,
       INDICATOR_COLORS,
       INDICATOR_STATES,
+      indicatorTitleOf,
       indicatorStateOf,
       outboxCount,
       lastErrorLine,

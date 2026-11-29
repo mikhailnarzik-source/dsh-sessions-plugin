@@ -11,7 +11,7 @@ import { shortSessionId, formatBytesShort, formatMbValue } from './format.mjs';
 import { reserveStatusOf, reserveErrorText, storageDirtyOf } from './sync-card.mjs';
 
 /** Собрать объект exports.__test из ссылок модулей и hooks-подмен. */
-export function makeTestApi({ store, hooks, sessions, rules, modes, icons, deleteClient }) {
+export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icons, deleteClient }) {
   // Ссылки на состояние и компоненты сессий/правил/режимов.
   const {
     sessionStates,
@@ -19,15 +19,14 @@ export function makeTestApi({ store, hooks, sessions, rules, modes, icons, delet
     requestSessionStatesRefresh,
     sessionLabel,
     badgeOf,
-    SESSION_BADGES,
     INDICATOR_STATES,
     INDICATOR_COLORS,
+    indicatorTitleOf,
     indicatorStateOf,
     indicatorTip,
     lastErrorLine,
     outboxCount,
-    DELETED_REASON_LABELS,
-    DELETED_BY_LABELS,
+    quarantineLabel,
     sessionGroupSummary,
     sessionGroupRows,
     SessionGroupsCounter,
@@ -45,10 +44,12 @@ export function makeTestApi({ store, hooks, sessions, rules, modes, icons, delet
     SessionMenuItems,
     openRulesDialog,
     closeRulesDialog,
-    RULE_PRESETS,
+    RULE_PRESET_FIELDS,
     RULE_PRESET_ORDER,
     RULE_FILTERS,
-    RULE_SOURCE_LABELS,
+    rulePresetLabel,
+    rulePresetHint,
+    ruleSourceLabel,
     RULES_VERIFY_BUCKETS,
     rulesRowOf,
     rulesIdsOf,
@@ -119,9 +120,10 @@ export function makeTestApi({ store, hooks, sessions, rules, modes, icons, delet
       },
       readDraftOverride: () => hooks.draft,
       // Статусы резервного канала и человеческие тексты ошибок сверки.
-      reserveStatusOf,
+      // Подписи статусов — из словаря /state: биндим помощник к снимку store.
+      reserveStatusOf: (payload) => reserveStatusOf(payload, labels),
+      reserveStatusOfWith: (payload, customLabels) => reserveStatusOf(payload, customLabels),
       reserveErrorText,
-      reserveStatusLabel: (payload) => reserveStatusOf(payload).label,
       // Полоса прогресса полной сверки резерва: для headless-тестов рендера
       // (N из M файлов, X из Y МБ, текущий файл, кнопка «Отменить»).
       ReserveProgress: (props) => (typeof hooks.reserveProgress === 'function' ? hooks.reserveProgress(props ?? {}) : null),
@@ -154,13 +156,19 @@ export function makeTestApi({ store, hooks, sessions, rules, modes, icons, delet
       sessionLabel,
       shortSessionId,
       badgeOf,
-      SESSION_BADGES,
+      // Словари подписей «код → подпись/тон» из host-части (/state.labels).
+      // Тесты проверяют рендер из снимка и fallback на неизвестный код.
+      labels,
+      labelOf: (group, code, fallback) => labels.labelOf(group, code, fallback),
+      toneOf: (group, code) => labels.toneOf(group, code),
       INDICATOR_STATES,
       INDICATOR_COLORS,
+      indicatorTitleOf,
       indicatorStateOf,
       indicatorTip,
       lastErrorLine,
       outboxCount,
+      quarantineLabel,
       formatBytesShort,
       SessionSyncIndicator,
       SyncDot,
@@ -169,8 +177,6 @@ export function makeTestApi({ store, hooks, sessions, rules, modes, icons, delet
       SessionModeToggle,
       SessionModeMenu,
       LocalOnlyToast,
-      DELETED_REASON_LABELS,
-      DELETED_BY_LABELS,
       // Группы «родитель + субагенты»: сводка для шапки, строки с вложенностью,
       // счётчик и диалог удаления (подтверждение с числом субагентов).
       sessionGroupSummary,
@@ -199,10 +205,12 @@ export function makeTestApi({ store, hooks, sessions, rules, modes, icons, delet
       openRulesDialog,
       closeRulesDialog,
       ShieldIcon,
-      RULE_PRESETS,
+      RULE_PRESET_FIELDS,
       RULE_PRESET_ORDER,
       RULE_FILTERS,
-      RULE_SOURCE_LABELS,
+      rulePresetLabel,
+      rulePresetHint,
+      ruleSourceLabel,
       RULES_VERIFY_BUCKETS,
       formatMbValue,
       rulesRowOf,

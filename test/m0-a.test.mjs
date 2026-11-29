@@ -21,6 +21,8 @@ import {
   readTombstones,
   writeTombstones,
 } from '../lib/tombstones.mjs'
+// Словари подписей от host-части: клиент берёт их из /state, не из своего кода.
+import { buildLabels } from '../lib/labels.mjs'
 import {
   UPDATE_NAME,
   UPDATE_REPOSITORY,
@@ -82,6 +84,7 @@ const readyState = {
   ok: true,
   ready: true,
   mode: 'builtin',
+  labels: buildLabels(),
   version: '1.0.66',
   config: {
     backend: 'git',

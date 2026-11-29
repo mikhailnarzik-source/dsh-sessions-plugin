@@ -39,6 +39,7 @@ import {
   secondaryInitSnapshot,
 } from '../lib/secondary-init.mjs'
 import { defaultConfig, saveConfig } from '../lib/config.mjs'
+import { buildLabels } from '../lib/labels.mjs'
 import { pullReplicated, pushReplicated, secondaryConfig } from '../lib/replica.mjs'
 import { push } from '../lib/sync.mjs'
 import { localSessionDir } from '../lib/store.mjs'
@@ -944,6 +945,9 @@ function loadClientModule() {
   try {
     const exported = loaded.factory(requireStub)
     exported.apply(ctx)
+    // Словари подписей приходят из /state: кладём снимок, чтобы статусы
+    // резерва и фазы сверки рендерились так же, как в живом интерфейсе.
+    exported.__test.setHostState({ ok: true, ready: true, labels: buildLabels(), config: {}, checks: [], history: [] })
     clientModule = { exported, registrations, styles }
   } finally {
     globalThis.fetch = previousFetch

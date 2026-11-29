@@ -62,6 +62,7 @@ import {
   SECONDARY_STATUS_FILE,
 } from './lib/secondary-init.mjs'
 import { applyUpdate, checkForUpdate, describeUpdate, updateState } from './lib/update.js'
+import { buildLabels, rulePresetLabel } from './lib/labels.mjs'
 import {
   LOCAL_ONLY_FILE,
   MODE_LOCAL,
@@ -881,6 +882,9 @@ async function readState(ctx) {
       checks: [],
       config: null,
       status: null,
+      // Словари подписей отдаём и при ошибке конфигурации: клиенту нужны
+      // подписи для уже загруженных данных (удалённые, значки).
+      labels: buildLabels(),
     }
   }
 
@@ -1040,6 +1044,10 @@ async function readState(ctx) {
   return {
     ok: true,
     deviceId: config.deviceId,
+    // Аудит 23, п.9: единый контракт «коды → подписи». Клиент не держит своих
+    // реестров и рисует эти подписи; смена словаря здесь видна без релиза
+    // клиента. Поле аддитивное — старые клиенты его просто игнорируют.
+    labels: buildLabels(),
     mode,
     preferExternal,
     external: {
@@ -2961,9 +2969,6 @@ export function invalidateSessionStates() {
 
 // --- правила сессий (M6): сводки и маршруты для UI ---------------------------
 
-/** Подписи встроенных пресетов: имена полей остаются в файле правил. */
-const RULE_PRESET_LABELS = { control: 'Контрольная', keep: 'Неприкосновенная', archive: 'Архив' }
-
 /** Группы «родитель + субагенты» по локальным сессиям: для наследования правил. */
 function ruleGroupsOf(sessions) {
   const list = Array.isArray(sessions) ? sessions : []
@@ -3022,7 +3027,7 @@ function ruleRowOf({ rules, session, groups, deviceId }) {
     parentSession: session.parentSession ?? '',
     bytes: Number.isFinite(session.bytes) ? session.bytes : undefined,
     preset: fields.preset,
-    presetLabel: fields.preset === undefined ? '' : (RULE_PRESET_LABELS[fields.preset] ?? fields.preset),
+    presetLabel: fields.preset === undefined ? '' : rulePresetLabel(fields.preset),
     protect: fields.protected,
     ownerDevice: fields.ownerDevice ?? '',
     ownerBlocked: fields.ownerBlocked,

@@ -13,7 +13,7 @@ import { formatMbValue, shortSessionId } from './format.mjs';
  * loader-require доступен только внутри factory в index.mjs. Пункт меню
  * «Режим» создаёт makeModes позже, поэтому он приходит ленивым геттером.
  */
-export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyncMenuItem }) {
+export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyncMenuItem, labels }) {
     // Модалка правил рисуется порталом в body — тот же приём, что в modes.mjs.
     function portalToBody(node) {
       try {
@@ -28,23 +28,21 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
     // копия — в зеркале профиля. Клиент читает сводку GET /session-rules и
     // показывает: карточку «Правила», щиты и лимиты в списке сессий, пункт
     // «Правила сессии…» в меню сессии и модалку с пресетами и полями.
-    const RULE_PRESETS = {
-      control: {
-        label: 'Контрольная',
-        hint: 'не удалять, лимит 15 МБ, запрет развилки, уведомлять',
-        fields: { protect: true, maxMb: 15, forbidFork: true, notifyForeignAppend: true },
-      },
-      keep: { label: 'Неприкосновенная', hint: 'не удалять из зеркала', fields: { protect: true } },
-      archive: { label: 'Архив', hint: 'локальная навсегда и не удалять', fields: { syncMode: 'local', protect: true } },
-      none: { label: 'Обычная', hint: 'снять правило: сессия как все', fields: {} },
+    // Подписи и подсказки пресетов приходят из host-словаря (labels.rulePresets),
+    // здесь остаются только поля формы — они не подписи, а модель правила.
+    const RULE_PRESET_FIELDS = {
+      control: { protect: true, maxMb: 15, forbidFork: true, notifyForeignAppend: true },
+      keep: { protect: true },
+      archive: { syncMode: 'local', protect: true },
+      none: {},
     };
     const RULE_PRESET_ORDER = ['control', 'keep', 'archive', 'none'];
-    const RULE_SOURCE_LABELS = {
-      session: 'правило сессии',
-      parent: 'унаследовано от родителя',
-      match: 'правило по шаблону',
-      default: 'без правила',
-    };
+    /** Подпись пресета: код → host-словарь; неизвестный код показываем как есть. */
+    const rulePresetLabel = (name) => labels.labelOf('rulePresets', name);
+    /** Подсказка пресета (для title чипа) — тоже от host-части. */
+    const rulePresetHint = (name) => labels.hintOf('rulePresets', name);
+    /** Подпись источника правила (session/parent/match/default) — от host-части. */
+    const ruleSourceLabel = (source) => labels.labelOf('ruleSources', source);
     const RULE_FILTERS = [
       ['all', 'Все'],
       ['protected', 'Защищённые'],
@@ -292,7 +290,7 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
                   h(
                     'span',
                     { style: S.meta },
-                    `${row.presetLabel !== '' && row.presetLabel !== undefined ? `пресет: ${row.presetLabel}` : 'своё правило'} · ${RULE_SOURCE_LABELS[row.ruleSource] ?? 'правило'}`,
+                    `${row.presetLabel !== '' && row.presetLabel !== undefined ? `пресет: ${row.presetLabel}` : 'своё правило'} · ${ruleSourceLabel(row.ruleSource)}`,
                   ),
                 ),
                 row.presetLabel !== '' && row.presetLabel !== undefined
@@ -427,7 +425,7 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
       // Пресет раскладывается в поля сразу: до сохранения видно, что попадёт в
       // правило, а «Обычная» снимает все галочки.
       const applyPreset = (name) => {
-        const fields = name !== 'none' ? (RULE_PRESETS[name]?.fields ?? {}) : {};
+        const fields = RULE_PRESET_FIELDS[name] ?? {};
         set({
           preset: name === 'none' ? '' : name,
           owner: typeof fields.ownerDevice === 'string' && fields.ownerDevice !== '',
@@ -470,7 +468,7 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
           'data-preset': name,
           'data-active': (name === 'none' ? draft.preset === '' && draft.protect !== true && draft.maxMb === '' : draft.preset === name) ? 'true' : 'false',
           'aria-pressed': (name === 'none' ? draft.preset === '' : draft.preset === name) ? 'true' : 'false',
-          title: RULE_PRESETS[name]?.hint ?? '',
+          title: rulePresetHint(name),
           style: {
             ...S.buttonSmall,
             ...(draft.preset === name || (name === 'none' && draft.preset === '' && draft.protect !== true && draft.maxMb === '')
@@ -482,7 +480,7 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
           },
           onClick: () => applyPreset(name),
         },
-        RULE_PRESETS[name]?.label ?? name,
+        rulePresetLabel(name),
       ));
 
       const verifyData = verify.data;
@@ -725,11 +723,13 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
     }
 
     return {
-      RULE_PRESETS,
+      RULE_PRESET_FIELDS,
       RULE_PRESET_ORDER,
-      RULE_SOURCE_LABELS,
       RULE_FILTERS,
       RULES_VERIFY_BUCKETS,
+      rulePresetLabel,
+      rulePresetHint,
+      ruleSourceLabel,
       rulesState,
       rulesVerify,
       useSessionRules,

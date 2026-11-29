@@ -43,6 +43,7 @@ import {
 } from '../lib/cloud-copy.mjs'
 import { DELETED_AT_FILE, quarantinePath, readTombstones } from '../lib/tombstones.mjs'
 import { LOG_NAME, localSessionDir } from '../lib/store.mjs'
+import { buildLabels } from '../lib/labels.mjs'
 import { pull, push } from '../lib/sync.mjs'
 import { outboxSummary, readOutbox } from '../lib/outbox.mjs'
 import { __setRunnerForTest } from '../lib/git.mjs'
@@ -622,7 +623,7 @@ function renderClient() {
   globalThis.fetch = async () => ({
     ok: true,
     status: 200,
-    text: async () => JSON.stringify({ ok: true, ready: true, config: {}, checks: [], history: [] }),
+    text: async () => JSON.stringify({ ok: true, ready: true, labels: buildLabels(), config: {}, checks: [], history: [] }),
   })
   const exported = clientEntry.factory((id) => {
     if (id === 'react') return MiniReact
@@ -630,6 +631,9 @@ function renderClient() {
     throw new Error(`неожиданный require: ${id}`)
   })
   exported.apply(ctx)
+  // Словари подписей кладём в снимок сразу: в живом интерфейсе их приносит
+  // опрос /state, а headless-тесту ждать таймер незачем.
+  exported.__test.setHostState({ ok: true, ready: true, labels: buildLabels(), config: {}, checks: [], history: [] })
   const main = registrations.find(entry => entry.options.name === 'main' && entry.options.key === 'dsh-sessions')
   assert.ok(main, 'страница синхронизации зарегистрирована')
   const toggle = registrations.find(entry => entry.options.name === 'conversation.session.header.actions' && entry.options.id === 'dsh-sync.mode')

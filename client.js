@@ -673,13 +673,18 @@
   };
 
   // src/client/sync-card.mjs
-  function reserveStatusOf({ secondary, activeBackend, dirty, probe, init } = {}) {
+  function reserveStatusOf({ secondary, activeBackend, dirty, probe, init } = {}, labels) {
+    const entry = (key) => ({
+      key,
+      label: labels === void 0 || labels === null ? key : labels.labelOf("reserveStatuses", key),
+      tone: labels === void 0 || labels === null ? "" : labels.toneOf("reserveStatuses", key)
+    });
     const backend = activeBackend ?? secondary?.backend ?? "none";
     if (backend === "none") {
-      return { key: "off", label: "не включён", tone: "muted", hint: "Резерв выключен: сессии хранятся только в основном хранилище." };
+      return { ...entry("off"), hint: "Резерв выключен: сессии хранятся только в основном хранилище." };
     }
     if (dirty === true) {
-      return { key: "dirty", label: "не сохранён", tone: "warn", hint: "Настройки резерва ещё не сохранены — сначала «Сохранить», потом «Сверить»." };
+      return { ...entry("dirty"), hint: "Настройки резерва ещё не сохранены — сначала «Сохранить», потом «Сверить»." };
     }
     const comparing = init?.running === true || secondary?.init?.running === true || secondary?.status?.running === true;
     if (comparing) {
@@ -687,9 +692,7 @@
       const done = Number(progress?.filesDone ?? 0);
       const total = Number(progress?.filesTotal ?? 0);
       return {
-        key: "comparing",
-        label: "сверяется",
-        tone: "info",
+        ...entry("comparing"),
         hint: total > 0 ? `Полная сверка идёт: ${done} из ${total} файлов. Уже скачанное сохраняется — сверку можно отменить.` : "Полная сверка идёт: читаем состав облака. Уже скачанное сохраняется — сверку можно отменить."
       };
     }
@@ -697,12 +700,12 @@
     const statusFailed = status !== void 0 && status !== null && status.ok === false && status.cancelled !== true && !/needs-compare|cancelled|отмен/i.test(String(status.code ?? ""));
     if (probe !== null && probe !== void 0 && probe.ok === false || statusFailed) {
       const source = probe !== null && probe !== void 0 && probe.ok === false ? probe : status;
-      return { key: "error", label: "ошибка", tone: "error", hint: reserveErrorText(source) };
+      return { ...entry("error"), hint: reserveErrorText(source) };
     }
     if (secondary?.initialized === true) {
-      return { key: "synced", label: "сверен", tone: "ok", hint: "Состав облака сверен: отправка в резерв разрешена." };
+      return { ...entry("compared"), hint: "Состав облака сверен: отправка в резерв разрешена." };
     }
-    return { key: "not-synced", label: "не сверен", tone: "warn", hint: "Сначала сверка: отправка в резерв заблокирована, пока состав облака не проверен." };
+    return { ...entry("not-compared"), hint: "Сначала сверка: отправка в резерв заблокирована, пока состав облака не проверен." };
   }
   function reserveErrorText(result) {
     const code = String(result?.code ?? "");
@@ -745,16 +748,6 @@
     const same = (left, right) => String(left ?? "") === String(right ?? "");
     return !(same(current.backend ?? "git", stored.backend ?? "git") && same(current.branch ?? "main", stored.branch ?? "main") && same(current.remote, stored.remote) && same(current.repoDir, stored.repoDir) && same(current.projectPath, stored.projectPath) && same(current.projectId, stored.projectId) && current.attachments === true === (stored.attachments === true));
   }
-  var RESERVE_PHASES = {
-    starting: "подготовка",
-    listing: "читаем состав облака",
-    download: "скачиваем файлы",
-    plan: "считаем расхождения",
-    pull: "принимаем данные из облака",
-    done: "готово",
-    error: "ошибка",
-    cancelled: "отменено"
-  };
   function megabytesText(bytes) {
     return `${(Number(bytes ?? 0) / 1024 / 1024).toFixed(1).replace(".", ",")} МБ`;
   }
@@ -764,7 +757,7 @@
     if (parts.length <= 2) return text;
     return `…/${parts.slice(-2).join("/")}`;
   }
-  function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, refreshTombstones, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, DeletedSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, t, publish, refresh, run, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks }) {
+  function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, refreshTombstones, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, DeletedSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, t, publish, refresh, run, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
     function ReserveProgress({ init, status, busy, onCancel }) {
       const progress = init?.progress ?? null;
       const running = init?.running === true || status?.running === true;
@@ -780,6 +773,7 @@
         progress?.percent ?? status?.percent ?? (running === true ? 0 : 100)
       ))));
       const phase = String(progress?.phase ?? status?.phase ?? (running === true ? "download" : "done"));
+      const phaseLabel = labels.labelOf("reservePhases", phase);
       const currentFile = typeof progress?.currentFile === "string" ? progress.currentFile : "";
       const cancelRequested = init?.cancelRequested === true;
       const file = typeof status?.file === "string" ? status.file : "";
@@ -813,7 +807,7 @@
         h(
           "span",
           { className: "dshs-reserve-progress-meta" },
-          `${megabytesText(bytesDone)} из ${megabytesText(bytesTotal)} · ${percent}%${RESERVE_PHASES[phase] !== void 0 ? ` · ${RESERVE_PHASES[phase]}` : ""}`
+          `${megabytesText(bytesDone)} из ${megabytesText(bytesTotal)} · ${percent}%${phaseLabel !== "" ? ` · ${phaseLabel}` : ""}`
         ),
         running === true && currentFile !== "" ? h("span", { className: "dshs-reserve-progress-file", title: currentFile }, `сейчас: ${shortReserveFile(currentFile)}`) : null,
         running !== true && counts !== "" ? h("span", { className: "dshs-reserve-progress-file" }, counts) : null,
@@ -838,17 +832,11 @@
         ) : null
       );
     }
-    const ONBOARDING_STATUS_LABELS = {
-      ok: "в порядке",
-      warn: "внимание",
-      fail: "ошибка",
-      todo: "не настроено"
-    };
-    const ONBOARDING_STATUS_TONES = {
+    const ONBOARDING_TONE_STYLES = {
       ok: { background: "rgba(47,158,68,0.14)", border: "1px solid rgba(47,158,68,0.45)", color: "var(--dsw-alias-state-success-primary, #2f9e44)" },
       warn: { background: "rgba(247,190,76,0.16)", border: "1px solid rgba(247,190,76,0.5)", color: "var(--dsw-alias-state-warn-primary, #b36b00)" },
-      fail: { background: "rgba(209,36,47,0.14)", border: "1px solid rgba(209,36,47,0.5)", color: "var(--dsw-alias-state-error-primary, #d1242f)" },
-      todo: { background: "rgba(128,128,128,0.14)", border: "1px solid rgba(128,128,128,0.4)", color: "inherit" }
+      error: { background: "rgba(209,36,47,0.14)", border: "1px solid rgba(209,36,47,0.5)", color: "var(--dsw-alias-state-error-primary, #d1242f)" },
+      muted: { background: "rgba(128,128,128,0.14)", border: "1px solid rgba(128,128,128,0.4)", color: "inherit" }
     };
     const stepsWord = (count) => {
       const value = Math.abs(Number(count) || 0) % 100;
@@ -858,13 +846,14 @@
       if (last >= 2 && last <= 4) return "шага";
       return "шагов";
     };
+    const onboardingToneStyle = (status) => ONBOARDING_TONE_STYLES[labels.toneOf("onboardingStatuses", status) || "muted"] ?? ONBOARDING_TONE_STYLES.muted;
     function OnboardingBadge({ status }) {
-      const key = typeof status === "string" && ONBOARDING_STATUS_LABELS[status] !== void 0 ? status : "todo";
+      const code = typeof status === "string" && status !== "" ? status : "todo";
       return h("span", {
         className: "dshs-onboarding-badge",
-        "data-status": key,
-        style: ONBOARDING_STATUS_TONES[key]
-      }, ONBOARDING_STATUS_LABELS[key]);
+        "data-status": code,
+        style: onboardingToneStyle(code)
+      }, labels.labelOf("onboardingStatuses", code));
     }
     function OnboardingChip({ open, summary }) {
       const data = summary ?? null;
@@ -1060,7 +1049,7 @@
             { style: S.buttons },
             ...counts.map(([status, value, label]) => h(
               "span",
-              { key: status, className: "dshs-onboarding-badge", "data-status": status, style: ONBOARDING_STATUS_TONES[status] },
+              { key: status, className: "dshs-onboarding-badge", "data-status": status, style: onboardingToneStyle(status) },
               `${label}: ${value}`
             ))
           ) : h("span", { style: S.ok }, report.ready === true ? "Все обязательные шаги выполнены." : "Шаги требуют внимания."),
@@ -1384,7 +1373,7 @@
         dirty: secondaryDirty,
         probe: secondaryProbe,
         init: secondary?.init
-      });
+      }, labels);
       const saveCard = async () => {
         if (data === null) {
           publish({ error: "Настройки ещё загружаются — подождите пару секунд." });
@@ -2741,8 +2730,50 @@
     return { listeners, getSnapshot, publish, notify, useSnapshot };
   }
 
+  // src/client/labels.mjs
+  var EMPTY = Object.freeze({});
+  function makeLabels({ getSnapshot }) {
+    const dictionaries = () => {
+      const data = typeof getSnapshot === "function" ? getSnapshot()?.data : void 0;
+      const labels = data?.labels;
+      return labels !== null && typeof labels === "object" ? labels : EMPTY;
+    };
+    const entryOf = (group, code) => {
+      const key = typeof code === "string" ? code : "";
+      if (key === "") return void 0;
+      const dictionary = dictionaries()[group];
+      if (dictionary === null || typeof dictionary !== "object") return void 0;
+      const entry = dictionary[key];
+      if (typeof entry === "string") return { label: entry };
+      return entry !== null && typeof entry === "object" ? entry : void 0;
+    };
+    const labelOf = (group, code, fallback = "") => {
+      const entry = entryOf(group, code);
+      if (typeof entry?.label === "string" && entry.label !== "") return entry.label;
+      const key = typeof code === "string" ? code : "";
+      return key !== "" ? key : fallback;
+    };
+    const labelOr = (group, code, fallback = "") => {
+      const entry = entryOf(group, code);
+      return typeof entry?.label === "string" && entry.label !== "" ? entry.label : fallback;
+    };
+    const toneOf = (group, code) => {
+      const tone = entryOf(group, code)?.tone;
+      return typeof tone === "string" ? tone : "";
+    };
+    const hintOf = (group, code) => {
+      const hint = entryOf(group, code)?.hint;
+      return typeof hint === "string" ? hint : "";
+    };
+    const templateOf = (group, code, params = {}, fallback = "") => {
+      const template = labelOf(group, code, fallback);
+      return String(template).replace(/\{(\w+)\}/g, (match, name) => params[name] === void 0 ? match : String(params[name]));
+    };
+    return { dictionaries, entryOf, labelOf, labelOr, toneOf, hintOf, templateOf };
+  }
+
   // src/client/sessions.mjs
-  function makeSessions({ h, React }) {
+  function makeSessions({ h, React, labels }) {
     const SESSIONS_PATH = "/api/dsh-sync/sessions";
     const sessionStates = { data: {}, at: 0, listeners: /* @__PURE__ */ new Set() };
     async function refreshSessionStates(force) {
@@ -2798,40 +2829,27 @@
       }, []);
       return tombstonesState.data;
     }
-    const DELETED_REASON_LABELS = {
-      manual: "вручную",
-      prune: "автоочистка",
-      expired: "срок истёк",
-      replaced: "заменено",
-      restored: "восстановлено",
-      children: "вместе с родителем",
-      duplicate: "копия уже в зеркале",
-      "made-local": "переведена в локальные",
-      superseded: "заменена новой копией"
-    };
-    const DELETED_BY_LABELS = {
-      owner: "пользователь",
-      sync: "синхронизация"
-    };
     function quarantineLabel(entry) {
-      if (entry?.expired === true) return "карантин истёк";
+      if (entry?.expired === true) return labels.labelOf("quarantine", "expired");
       const days = Number(entry?.remainingDays);
-      if (!Number.isFinite(days)) return "карантин 30 дней";
-      if (days <= 0) return "карантин истекает сегодня";
-      return `в карантине ещё ${days} дн.`;
+      if (!Number.isFinite(days)) return labels.labelOf("quarantine", "unknown");
+      if (days <= 0) return labels.labelOf("quarantine", "today");
+      return labels.templateOf("quarantine", "remaining", { days });
     }
-    const SESSION_BADGES = {
-      synced: { color: "var(--dsw-alias-state-success-primary, #2f9e44)", title: "Синхронизирована" },
-      pending: { color: "#e8590c", title: "Есть неотправленные изменения" },
-      never: { color: "var(--dsw-alias-state-error-primary, #d1242f)", title: "Ещё не уходила в зеркало" },
-      local: { color: "rgba(128,128,128,0.85)", title: "Локальная сессия: не синхронизируется" },
-      conflict: { color: "var(--dsw-alias-state-error-primary, #d1242f)", title: "Конфликт: правки на двух устройствах" },
-      offline: { color: "#b58900", title: "Облако недоступно: последняя синхронизация не удалась" },
-      unattached: { color: "#7048e8", title: "Сессия не привязана к рабочему пространству" },
-      exchanging: { color: "#4882FF", title: "Идёт обмен с облаком" }
+    const BADGE_TONE_COLORS = {
+      ok: "var(--dsw-alias-state-success-primary, #2f9e44)",
+      warn: "#e8590c",
+      error: "var(--dsw-alias-state-error-primary, #d1242f)",
+      muted: "rgba(128,128,128,0.85)",
+      owner: "#7048e8",
+      info: "#4882FF"
     };
     function badgeOf(code) {
-      return SESSION_BADGES[code] ?? (code === "green" ? SESSION_BADGES.synced : code === "red" ? SESSION_BADGES.never : SESSION_BADGES.pending);
+      const tone = labels.toneOf("badges", code);
+      return {
+        color: BADGE_TONE_COLORS[tone] ?? BADGE_TONE_COLORS.muted,
+        title: labels.labelOf("badges", code)
+      };
     }
     function sessionLabel(session) {
       const id = String(session?.id ?? "").replace(/^session-/, "");
@@ -2839,7 +2857,7 @@
       const title = String(session?.title ?? "").replace(/\s+/g, " ").trim();
       const given = String(session?.shortId ?? "").replace(/\s+/g, " ").trim();
       const shortId = given !== "" ? given : id.length > 14 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id;
-      const display = title === "" ? "Без названия" : title.slice(0, 80);
+      const display = title === "" ? labels.labelOr("sessionTitles", "untitled", "Без названия") : title.slice(0, 80);
       return { id: display, title: display, shortId, folder };
     }
     function sessionGroupSummary(sessions = [], groups = void 0) {
@@ -2938,13 +2956,17 @@
       gray: "#7E8694"
     };
     const INDICATOR_STATES = {
-      synced: { kind: "cloud", percent: 100, fill: "gradient", color: INDICATOR_COLORS.brandTo, glow: true, title: "Синхронизирована" },
-      pending: { kind: "cloud", percent: 55, fill: "amber", color: INDICATOR_COLORS.amber, dot: "pulse", title: "Ждёт синхронизации" },
-      exchanging: { kind: "cloud", percent: 70, fill: "gradient", color: INDICATOR_COLORS.brandTo, dot: "run", title: "Обмен с облаком" },
-      conflict: { kind: "cloud", percent: 100, fill: "red", color: INDICATOR_COLORS.red, breathe: true, bang: true, title: "Конфликт: правки на двух устройствах" },
-      offline: { kind: "cloud", percent: 25, fill: "gray", color: INDICATOR_COLORS.gray, crossed: true, title: "Облако недоступно" },
-      local: { kind: "monitor", percent: 0, color: INDICATOR_COLORS.gray, title: "Локальная сессия: не синхронизируется" }
+      synced: { kind: "cloud", percent: 100, fill: "gradient", color: INDICATOR_COLORS.brandTo, glow: true, badge: "synced" },
+      pending: { kind: "cloud", percent: 55, fill: "amber", color: INDICATOR_COLORS.amber, dot: "pulse", badge: "pending" },
+      exchanging: { kind: "cloud", percent: 70, fill: "gradient", color: INDICATOR_COLORS.brandTo, dot: "run", badge: "exchanging" },
+      conflict: { kind: "cloud", percent: 100, fill: "red", color: INDICATOR_COLORS.red, breathe: true, bang: true, badge: "conflict" },
+      offline: { kind: "cloud", percent: 25, fill: "gray", color: INDICATOR_COLORS.gray, crossed: true, badge: "offline" },
+      local: { kind: "monitor", percent: 0, color: INDICATOR_COLORS.gray, badge: "local" }
     };
+    function indicatorTitleOf(code) {
+      const spec = INDICATOR_STATES[code] ?? INDICATOR_STATES.pending;
+      return labels.labelOf("badges", spec.badge ?? code);
+    }
     function indicatorStateOf(session, data) {
       if (session === null || session === void 0) return "pending";
       if (session.mode === "local") return "local";
@@ -2983,11 +3005,10 @@
       const code = indicatorStateOf(session, data);
       const spec = INDICATOR_STATES[code] ?? INDICATOR_STATES.pending;
       const badge = badgeOf(session?.badge);
-      const modeLabel = session?.mode === "local" ? "Локальная" : "Облачная";
-      let stateLabel;
-      if (code === "local") stateLabel = badge.title;
-      else if (badge.title.startsWith(spec.title)) stateLabel = badge.title;
-      else stateLabel = `${spec.title} (${badge.title})`;
+      const modeLabel = labels.labelOf("modes", session?.mode === "local" ? "local" : "cloud");
+      const stateTitle = indicatorTitleOf(code);
+      const sameState = session?.badge === spec.badge;
+      const stateLabel = sameState || session?.badge === void 0 ? stateTitle !== "" ? stateTitle : badge.title : `${stateTitle} (${badge.title})`;
       const size = formatBytesShort(session?.bytes);
       let sync = "ещё не синхронизировалась";
       if (session?.mode === "local") sync = "синхронизация отключена, данные только здесь";
@@ -3160,10 +3181,7 @@
       useSessionStates,
       useTombstones,
       requestSessionStatesRefresh,
-      DELETED_REASON_LABELS,
-      DELETED_BY_LABELS,
       quarantineLabel,
-      SESSION_BADGES,
       badgeOf,
       sessionLabel,
       sessionGroupSummary,
@@ -3171,6 +3189,7 @@
       SessionGroupsCounter,
       INDICATOR_COLORS,
       INDICATOR_STATES,
+      indicatorTitleOf,
       indicatorStateOf,
       outboxCount,
       lastErrorLine,
@@ -3514,7 +3533,7 @@
   }
 
   // src/client/rules.mjs
-  function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyncMenuItem }) {
+  function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyncMenuItem, labels }) {
     function portalToBody(node) {
       try {
         return createPortal(node, document.body);
@@ -3522,23 +3541,16 @@
         return node;
       }
     }
-    const RULE_PRESETS = {
-      control: {
-        label: "Контрольная",
-        hint: "не удалять, лимит 15 МБ, запрет развилки, уведомлять",
-        fields: { protect: true, maxMb: 15, forbidFork: true, notifyForeignAppend: true }
-      },
-      keep: { label: "Неприкосновенная", hint: "не удалять из зеркала", fields: { protect: true } },
-      archive: { label: "Архив", hint: "локальная навсегда и не удалять", fields: { syncMode: "local", protect: true } },
-      none: { label: "Обычная", hint: "снять правило: сессия как все", fields: {} }
+    const RULE_PRESET_FIELDS = {
+      control: { protect: true, maxMb: 15, forbidFork: true, notifyForeignAppend: true },
+      keep: { protect: true },
+      archive: { syncMode: "local", protect: true },
+      none: {}
     };
     const RULE_PRESET_ORDER = ["control", "keep", "archive", "none"];
-    const RULE_SOURCE_LABELS = {
-      session: "правило сессии",
-      parent: "унаследовано от родителя",
-      match: "правило по шаблону",
-      default: "без правила"
-    };
+    const rulePresetLabel = (name) => labels.labelOf("rulePresets", name);
+    const rulePresetHint = (name) => labels.hintOf("rulePresets", name);
+    const ruleSourceLabel = (source) => labels.labelOf("ruleSources", source);
     const RULE_FILTERS = [
       ["all", "Все"],
       ["protected", "Защищённые"],
@@ -3745,7 +3757,7 @@
               h(
                 "span",
                 { style: S.meta },
-                `${row.presetLabel !== "" && row.presetLabel !== void 0 ? `пресет: ${row.presetLabel}` : "своё правило"} · ${RULE_SOURCE_LABELS[row.ruleSource] ?? "правило"}`
+                `${row.presetLabel !== "" && row.presetLabel !== void 0 ? `пресет: ${row.presetLabel}` : "своё правило"} · ${ruleSourceLabel(row.ruleSource)}`
               )
             ),
             row.presetLabel !== "" && row.presetLabel !== void 0 ? h(RuleBadge, { key: "preset", tone: "preset" }, row.presetLabel) : null,
@@ -3842,7 +3854,7 @@
         setDraft((current) => ({ ...current, ...patch }));
       };
       const applyPreset = (name) => {
-        const fields = name !== "none" ? RULE_PRESETS[name]?.fields ?? {} : {};
+        const fields = RULE_PRESET_FIELDS[name] ?? {};
         set({
           preset: name === "none" ? "" : name,
           owner: typeof fields.ownerDevice === "string" && fields.ownerDevice !== "",
@@ -3883,7 +3895,7 @@
           "data-preset": name,
           "data-active": (name === "none" ? draft.preset === "" && draft.protect !== true && draft.maxMb === "" : draft.preset === name) ? "true" : "false",
           "aria-pressed": (name === "none" ? draft.preset === "" : draft.preset === name) ? "true" : "false",
-          title: RULE_PRESETS[name]?.hint ?? "",
+          title: rulePresetHint(name),
           style: {
             ...S.buttonSmall,
             ...draft.preset === name || name === "none" && draft.preset === "" && draft.protect !== true && draft.maxMb === "" ? {
@@ -3893,7 +3905,7 @@
           },
           onClick: () => applyPreset(name)
         },
-        RULE_PRESETS[name]?.label ?? name
+        rulePresetLabel(name)
       ));
       const verifyData = verify.data;
       return portalToBody(h(
@@ -4103,11 +4115,13 @@
       ]);
     }
     return {
-      RULE_PRESETS,
+      RULE_PRESET_FIELDS,
       RULE_PRESET_ORDER,
-      RULE_SOURCE_LABELS,
       RULE_FILTERS,
       RULES_VERIFY_BUCKETS,
+      rulePresetLabel,
+      rulePresetHint,
+      ruleSourceLabel,
       rulesState,
       rulesVerify,
       useSessionRules,
@@ -4136,7 +4150,7 @@
   }
 
   // src/client/deleted.mjs
-  function makeDeleted({ h, React, S, useTombstones, refreshTombstones, refreshSessionStates, DELETED_REASON_LABELS, DELETED_BY_LABELS, quarantineLabel, sessionLabel }) {
+  function makeDeleted({ h, React, S, useTombstones, refreshTombstones, refreshSessionStates, labels, quarantineLabel, sessionLabel }) {
     function DeletedSection(props) {
       const t = typeof props?.t === "function" ? props.t : (key) => key;
       const data = useTombstones();
@@ -4173,8 +4187,8 @@
         }
         void restore([entry.id], false);
       };
-      const reasonLabel = (reason) => DELETED_REASON_LABELS[reason] ?? "удалено";
-      const byLabel = (by) => DELETED_BY_LABELS[by] ?? "неизвестно";
+      const reasonLabel = (reason) => labels.labelOf("deletionReasons", reason);
+      const byLabel = (by) => labels.labelOf("deletionAuthors", by);
       const canRestoreAny = sessions.some((entry) => entry.canRestore !== false);
       if (data === null) {
         return h("span", { style: S.hint }, t("deletedLoading"));
@@ -4275,7 +4289,7 @@
 
   // src/client/modes.mjs
   var LOCAL_ONLY_CONFIRM_KEY = "dsh-sync.localOnlyConfirmed";
-  function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeIcon, ShieldIcon, useSessionStates, refreshSessionStates, requestSessionStatesRefresh, SessionSyncIndicator, badgeOf, sessionLabel, sessionGroupSummary, sessionGroupRows, rulesIdsOf, useSessionRules, SessionRulesMenuItem }) {
+  function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeIcon, ShieldIcon, useSessionStates, refreshSessionStates, requestSessionStatesRefresh, SessionSyncIndicator, badgeOf, sessionLabel, sessionGroupSummary, sessionGroupRows, rulesIdsOf, useSessionRules, SessionRulesMenuItem, labels }) {
     function SessionSyncMenuItem(props) {
       const sessionId = props.sessionId;
       const [, setMenuOpen] = typeof props.useMenuOpenState === "function" ? props.useMenuOpenState() : [false, () => {
@@ -4509,8 +4523,8 @@
         rememberLocalOnlyConfirmed();
         void apply("local");
       };
-      const label = isLocal ? "Локальная" : "Облачная";
-      const title = isLocal ? declared ? "Режим сессии: локальная навсегда" : "Режим сессии: локальная" : "Режим сессии: облачная";
+      const label = labels.labelOf("modes", isLocal ? "local" : "cloud");
+      const title = isLocal ? declared ? `Режим сессии: ${label.toLowerCase()} навсегда` : `Режим сессии: ${label.toLowerCase()}` : `Режим сессии: ${label.toLowerCase()}`;
       return h("span", { style: { display: "inline-flex", alignItems: "center", minWidth: 0 } }, [
         h("button", {
           key: "toggle",
@@ -4873,8 +4887,8 @@
                   onChange: (event) => void setWorkspaceDefault(workspace.id, event.target.value),
                   style: { ...S.input, width: "auto", height: 32, flex: "0 0 auto" }
                 },
-                h("option", { value: "cloud" }, "Облачная"),
-                h("option", { value: "local" }, "Локальная")
+                h("option", { value: "cloud" }, labels.labelOf("modes", "cloud")),
+                h("option", { value: "local" }, labels.labelOf("modes", "local"))
               )
             )
           )
@@ -5080,7 +5094,7 @@
                     background: isLocal ? "rgba(128,128,128,0.16)" : "rgba(70,130,220,0.16)"
                   }
                 },
-                isLocal ? "локальная" : "облачная"
+                labels.labelOf("modes", isLocal ? "local" : "cloud").toLowerCase()
               ),
               h(
                 "button",
@@ -6025,7 +6039,8 @@
     const S = makeStyles(themeScheme);
     const store = makeStore({ React });
     const useSnapshot = store.useSnapshot;
-    const sessions = makeSessions({ h, React });
+    const labels = makeLabels({ getSnapshot: store.getSnapshot });
+    const sessions = makeSessions({ h, React, labels });
     const {
       sessionStates,
       tombstonesState,
@@ -6034,10 +6049,7 @@
       useSessionStates,
       useTombstones,
       requestSessionStatesRefresh,
-      DELETED_REASON_LABELS,
-      DELETED_BY_LABELS,
       quarantineLabel,
-      SESSION_BADGES,
       badgeOf,
       sessionLabel,
       sessionGroupSummary,
@@ -6045,6 +6057,7 @@
       SessionGroupsCounter,
       INDICATOR_COLORS,
       INDICATOR_STATES,
+      indicatorTitleOf,
       indicatorStateOf,
       outboxCount,
       lastErrorLine,
@@ -6061,7 +6074,8 @@
       S,
       ShieldIcon,
       createPortal,
-      getSessionSyncMenuItem: () => sessionSyncMenuItem
+      getSessionSyncMenuItem: () => sessionSyncMenuItem,
+      labels
     });
     const {
       SessionRulesPanel,
@@ -6083,10 +6097,12 @@
       buildRulePayload,
       openRulesDialog,
       closeRulesDialog,
-      RULE_PRESETS,
+      RULE_PRESET_FIELDS,
       RULE_PRESET_ORDER,
       RULE_FILTERS,
-      RULE_SOURCE_LABELS,
+      rulePresetLabel,
+      rulePresetHint,
+      ruleSourceLabel,
       RULES_VERIFY_BUCKETS
     } = rules;
     const deleted = makeDeleted({
@@ -6096,8 +6112,7 @@
       useTombstones,
       refreshTombstones,
       refreshSessionStates,
-      DELETED_REASON_LABELS,
-      DELETED_BY_LABELS,
+      labels,
       quarantineLabel,
       sessionLabel
     });
@@ -6120,7 +6135,8 @@
       sessionGroupRows,
       rulesIdsOf,
       useSessionRules,
-      SessionRulesMenuItem
+      SessionRulesMenuItem,
+      labels
     });
     const {
       SessionSyncMenuItem,
@@ -6143,6 +6159,7 @@
       themeScheme,
       store,
       useSnapshot,
+      labels,
       sessions,
       profile,
       rules,
@@ -6157,13 +6174,7 @@
   }
 
   // src/client/shell.mjs
-  var BACKEND_LABELS = {
-    git: "GitHub",
-    webdav: "Яндекс.Диск",
-    yandex: "Яндекс.Диск",
-    folder: "Папка"
-  };
-  function makeShell({ h, React, S, t, refresh, CollapsedItem }) {
+  function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
     function ProgressRow({ label, percent, caption, note, done }) {
       const value = Math.min(100, Math.max(0, Math.round(Number(percent) || 0)));
       const color = done ? "#2f9e44" : "#e8590c";
@@ -6211,7 +6222,7 @@
       const rows = [
         h(ProgressRow, {
           key: "primary",
-          label: BACKEND_LABELS[backend] ?? "Основное хранилище",
+          label: labels.labelOf("backends", backend),
           percent: primaryPercent,
           done: primaryPercent >= 100,
           note: primaryNote
@@ -6221,7 +6232,7 @@
         rows.push(
           h(ProgressRow, {
             key: "secondary",
-            label: BACKEND_LABELS[secondaryBackend] ?? "Резервное хранилище",
+            label: labels.labelOf("backends", secondaryBackend),
             percent: backup?.percent ?? 0,
             done: (backup?.percent ?? 0) >= 100,
             note: backup ? `${megabytes(backup.doneBytes)} из ${megabytes(backup.totalBytes)} · ${backup.doneFiles} из ${backup.totalFiles} файлов` : "готовится к выгрузке"
@@ -6492,7 +6503,7 @@
   var NOTIFICATIONS_PATH = "/api/dsh-sync/notifications";
   var TOAST_LIFETIME_MS = 12e3;
   var TOAST_POLL_MS = 2e4;
-  function makeSections({ h, React, S, createPortal, t, useSnapshot, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost }) {
+  function makeSections({ h, React, S, createPortal, t, useSnapshot, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost, labels }) {
     function DetailSection(props) {
       const subject = props?.subject;
       const packageName = subject?.kind === "bundle" && typeof subject?.pkg?.name === "string" ? subject.pkg.name : typeof subject?.id === "string" ? subject.id : "";
@@ -6855,7 +6866,7 @@
       const rows = [
         h(ProgressRow, {
           key: "primary",
-          label: BACKEND_LABELS[backend] ?? "Основное",
+          label: labels.labelOf("backends", backend, "Основное"),
           percent: primaryPercent,
           done: primaryPercent >= 100,
           note: status ? `${status.mirror} из ${status.local} сессий` : ""
@@ -6865,7 +6876,7 @@
         rows.push(
           h(ProgressRow, {
             key: "secondary",
-            label: BACKEND_LABELS[secondaryBackend] ?? "Резерв",
+            label: labels.labelOf("backends", secondaryBackend, "Резерв"),
             percent: backup?.percent ?? 0,
             done: (backup?.percent ?? 0) >= 100,
             note: backup ? `${megabytes(backup.doneBytes)} из ${megabytes(backup.totalBytes)} · ${backup.doneFiles} из ${backup.totalFiles} файлов` : "готовится к выгрузке"
@@ -6961,22 +6972,21 @@
   }
 
   // src/client/test-api.mjs
-  function makeTestApi({ store, hooks, sessions, rules, modes, icons, deleteClient }) {
+  function makeTestApi({ store, hooks, labels, sessions, rules, modes, icons, deleteClient }) {
     const {
       sessionStates,
       tombstonesState,
       requestSessionStatesRefresh,
       sessionLabel,
       badgeOf,
-      SESSION_BADGES,
       INDICATOR_STATES,
       INDICATOR_COLORS,
+      indicatorTitleOf,
       indicatorStateOf,
       indicatorTip,
       lastErrorLine,
       outboxCount,
-      DELETED_REASON_LABELS,
-      DELETED_BY_LABELS,
+      quarantineLabel,
       sessionGroupSummary,
       sessionGroupRows,
       SessionGroupsCounter,
@@ -6994,10 +7004,12 @@
       SessionMenuItems,
       openRulesDialog,
       closeRulesDialog,
-      RULE_PRESETS,
+      RULE_PRESET_FIELDS,
       RULE_PRESET_ORDER,
       RULE_FILTERS,
-      RULE_SOURCE_LABELS,
+      rulePresetLabel,
+      rulePresetHint,
+      ruleSourceLabel,
       RULES_VERIFY_BUCKETS,
       rulesRowOf,
       rulesIdsOf,
@@ -7067,9 +7079,10 @@
       },
       readDraftOverride: () => hooks.draft,
       // Статусы резервного канала и человеческие тексты ошибок сверки.
-      reserveStatusOf,
+      // Подписи статусов — из словаря /state: биндим помощник к снимку store.
+      reserveStatusOf: (payload) => reserveStatusOf(payload, labels),
+      reserveStatusOfWith: (payload, customLabels) => reserveStatusOf(payload, customLabels),
       reserveErrorText,
-      reserveStatusLabel: (payload) => reserveStatusOf(payload).label,
       // Полоса прогресса полной сверки резерва: для headless-тестов рендера
       // (N из M файлов, X из Y МБ, текущий файл, кнопка «Отменить»).
       ReserveProgress: (props) => typeof hooks.reserveProgress === "function" ? hooks.reserveProgress(props ?? {}) : null,
@@ -7102,13 +7115,19 @@
       sessionLabel,
       shortSessionId,
       badgeOf,
-      SESSION_BADGES,
+      // Словари подписей «код → подпись/тон» из host-части (/state.labels).
+      // Тесты проверяют рендер из снимка и fallback на неизвестный код.
+      labels,
+      labelOf: (group, code, fallback) => labels.labelOf(group, code, fallback),
+      toneOf: (group, code) => labels.toneOf(group, code),
       INDICATOR_STATES,
       INDICATOR_COLORS,
+      indicatorTitleOf,
       indicatorStateOf,
       indicatorTip,
       lastErrorLine,
       outboxCount,
+      quarantineLabel,
       formatBytesShort,
       SessionSyncIndicator,
       SyncDot,
@@ -7117,8 +7136,6 @@
       SessionModeToggle,
       SessionModeMenu,
       LocalOnlyToast,
-      DELETED_REASON_LABELS,
-      DELETED_BY_LABELS,
       // Группы «родитель + субагенты»: сводка для шапки, строки с вложенностью,
       // счётчик и диалог удаления (подтверждение с числом субагентов).
       sessionGroupSummary,
@@ -7147,10 +7164,12 @@
       openRulesDialog,
       closeRulesDialog,
       ShieldIcon,
-      RULE_PRESETS,
+      RULE_PRESET_FIELDS,
       RULE_PRESET_ORDER,
       RULE_FILTERS,
-      RULE_SOURCE_LABELS,
+      rulePresetLabel,
+      rulePresetHint,
+      ruleSourceLabel,
       RULES_VERIFY_BUCKETS,
       formatMbValue,
       rulesRowOf,
@@ -7182,7 +7201,7 @@
         onboarding: null
       };
       const runtime = makeRuntime({ h, React, createPortal, require: require2 });
-      const { S, store, sessions, profile, rules, deleted, modes, deleteClient, icons, actions } = runtime;
+      const { S, store, labels, sessions, profile, rules, deleted, modes, deleteClient, icons, actions } = runtime;
       const { CollapsedItem } = runtime;
       function apply(ctx) {
         const t = ctx.locale.bind(NS);
@@ -7220,7 +7239,7 @@
         } catch (error) {
           console.error("[dsh-sync] опрос состояния недоступен:", error);
         }
-        const shell = makeShell({ h, React, S, t, refresh: actions.refresh, CollapsedItem });
+        const shell = makeShell({ h, React, S, t, refresh: actions.refresh, CollapsedItem, labels });
         const { SyncCard, ReserveProgress } = makeSyncCard({
           h,
           React,
@@ -7252,6 +7271,7 @@
           refreshOnboarding: actions.refreshOnboarding,
           runOnboardingAction: actions.runOnboardingAction,
           copyOnboardingCommand: actions.copyOnboardingCommand,
+          labels,
           cardHooks: {
             draft: () => hooks.draft,
             touched: () => hooks.touched,
@@ -7270,7 +7290,8 @@
           SyncPageHeader: shell.SyncPageHeader,
           ProgressRow: shell.ProgressRow,
           BrowserSettingsBridge: profile.BrowserSettingsBridge,
-          SessionRulesDialogHost: rules.SessionRulesDialogHost
+          SessionRulesDialogHost: rules.SessionRulesDialogHost,
+          labels
         });
         const { SyncPanel, SyncSidebarIcon, SyncHeaderBadge, DetailSection } = sections;
         const { ErrorBoundary } = shell;
@@ -7354,7 +7375,7 @@
       };
       exports.inject = ["slots", "locale"];
       exports.NS = NS;
-      exports.__test = makeTestApi({ store, hooks, sessions, rules, modes, icons, deleteClient });
+      exports.__test = makeTestApi({ store, hooks, labels, sessions, rules, modes, icons, deleteClient });
       return module.exports;
     }
   });

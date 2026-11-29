@@ -30,6 +30,7 @@ import { readHistory } from '../lib/history.mjs'
 import { collectDuplicateGroups, listQuarantineSessions, applyDeletions, pull, push } from '../lib/sync.mjs'
 import { readTombstones } from '../lib/tombstones.mjs'
 import { localSessionDir } from '../lib/store.mjs'
+import { buildLabels } from '../lib/labels.mjs'
 
 const LOG_NAME = 'session.v4.jsonl.zstd'
 const PROJECT = 'alpha'
@@ -496,7 +497,7 @@ function renderClient() {
   globalThis.fetch = async () => ({
     ok: true,
     status: 200,
-    text: async () => JSON.stringify({ ok: true, ready: true, config: {}, checks: [], history: [] }),
+    text: async () => JSON.stringify({ ok: true, ready: true, labels: buildLabels(), config: {}, checks: [], history: [] }),
   })
   const exported = clientEntry.factory((id) => {
     if (id === 'react') return MiniReact
@@ -504,6 +505,8 @@ function renderClient() {
     throw new Error(`неожиданный require: ${id}`)
   })
   exported.apply(ctx)
+  // Словари подписей — в снимке сразу: их приносит опрос /state.
+  exported.__test.setHostState({ ok: true, ready: true, labels: buildLabels(), config: {}, checks: [], history: [] })
   const main = registrations.find(entry => entry.options.name === 'main' && entry.options.key === 'dsh-sessions')
   assert.ok(main, 'страница синхронизации зарегистрирована')
   return { exported, main }
@@ -547,7 +550,7 @@ const textOf = (node) => {
 test('client: седьмая корзина «Дубли», кнопка «Найти дубли» и карточка карантина', async () => {
   const { exported, main } = renderClient()
   await new Promise((resolve) => setTimeout(resolve, 20))
-  exported.__test.setHostState({ ok: true, ready: true, config: {}, checks: [], history: [], status: { local: 3, mirror: 3 } })
+  exported.__test.setHostState({ ok: true, ready: true, labels: buildLabels(), config: {}, checks: [], history: [], status: { local: 3, mirror: 3 } })
 
   // Корзина «Дубли» в плане: счётчик и список лишних копий.
   exported.__test.setPlan({

@@ -18,14 +18,23 @@ import { shortSha, shortSessionId } from './format.mjs';
      * Статус резервного канала для бейджа карточки. Состояния из аудита:
      * не включён / не сохранён / не сверен / сверяется / сверен / ошибка.
      * `init` — живой прогресс полной сверки (`data.secondary.init`).
+     *
+     * Подписи и тон — из host-словаря `labels.reserveStatuses` (второй аргумент,
+     * помощник src/client/labels.mjs). Своих подписей статусов в клиенте нет;
+     * подсказки-действия остаются здесь: они зависят от живых счётчиков.
      */
-    export function reserveStatusOf({ secondary, activeBackend, dirty, probe, init } = {}) {
+    export function reserveStatusOf({ secondary, activeBackend, dirty, probe, init } = {}, labels) {
+      const entry = (key) => ({
+        key,
+        label: labels === undefined || labels === null ? key : labels.labelOf('reserveStatuses', key),
+        tone: labels === undefined || labels === null ? '' : labels.toneOf('reserveStatuses', key),
+      });
       const backend = activeBackend ?? secondary?.backend ?? 'none';
       if (backend === 'none') {
-        return { key: 'off', label: 'не включён', tone: 'muted', hint: 'Резерв выключен: сессии хранятся только в основном хранилище.' };
+        return { ...entry('off'), hint: 'Резерв выключен: сессии хранятся только в основном хранилище.' };
       }
       if (dirty === true) {
-        return { key: 'dirty', label: 'не сохранён', tone: 'warn', hint: 'Настройки резерва ещё не сохранены — сначала «Сохранить», потом «Сверить».' };
+        return { ...entry('dirty'), hint: 'Настройки резерва ещё не сохранены — сначала «Сохранить», потом «Сверить».' };
       }
       // Полная сверка идёт прямо сейчас: это отдельное состояние, не ошибка.
       const comparing = init?.running === true
@@ -36,9 +45,7 @@ import { shortSha, shortSessionId } from './format.mjs';
         const done = Number(progress?.filesDone ?? 0);
         const total = Number(progress?.filesTotal ?? 0);
         return {
-          key: 'comparing',
-          label: 'сверяется',
-          tone: 'info',
+          ...entry('comparing'),
           hint: total > 0
             ? `Полная сверка идёт: ${done} из ${total} файлов. Уже скачанное сохраняется — сверку можно отменить.`
             : 'Полная сверка идёт: читаем состав облака. Уже скачанное сохраняется — сверку можно отменить.',
@@ -52,12 +59,12 @@ import { shortSha, shortSessionId } from './format.mjs';
         && !/needs-compare|cancelled|отмен/i.test(String(status.code ?? ''));
       if ((probe !== null && probe !== undefined && probe.ok === false) || statusFailed) {
         const source = probe !== null && probe !== undefined && probe.ok === false ? probe : status;
-        return { key: 'error', label: 'ошибка', tone: 'error', hint: reserveErrorText(source) };
+        return { ...entry('error'), hint: reserveErrorText(source) };
       }
       if (secondary?.initialized === true) {
-        return { key: 'synced', label: 'сверен', tone: 'ok', hint: 'Состав облака сверен: отправка в резерв разрешена.' };
+        return { ...entry('compared'), hint: 'Состав облака сверен: отправка в резерв разрешена.' };
       }
-      return { key: 'not-synced', label: 'не сверен', tone: 'warn', hint: 'Сначала сверка: отправка в резерв заблокирована, пока состав облака не проверен.' };
+      return { ...entry('not-compared'), hint: 'Сначала сверка: отправка в резерв заблокирована, пока состав облака не проверен.' };
     }
 
     /**
@@ -117,18 +124,6 @@ import { shortSha, shortSessionId } from './format.mjs';
       );
     }
 
-      /** Фазы полной сверки — те же слова, что в статусе host-части. */
-      const RESERVE_PHASES = {
-        starting: 'подготовка',
-        listing: 'читаем состав облака',
-        download: 'скачиваем файлы',
-        plan: 'считаем расхождения',
-        pull: 'принимаем данные из облака',
-        done: 'готово',
-        error: 'ошибка',
-        cancelled: 'отменено',
-      };
-
       /** «1,4 МБ» из байт — как в остальных подписях страницы. */
       function megabytesText(bytes) {
         return `${(Number(bytes ?? 0) / 1024 / 1024).toFixed(1).replace('.', ',')} МБ`;
@@ -147,7 +142,7 @@ import { shortSha, shortSessionId } from './format.mjs';
  * Зависимости apply(ctx) (t/publish/refresh/run/save и действия онбординга) и
  * компоненты страницы приходят аргументами, поэтому поведение остаётся прежним.
  */
-export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, refreshTombstones, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, DeletedSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, t, publish, refresh, run, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks }) {
+export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, refreshTombstones, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, DeletedSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, t, publish, refresh, run, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
       /**
        * Полоса прогресса полной сверки резерва (П6/П7).
        *
@@ -172,6 +167,9 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
           progress?.percent ?? status?.percent ?? (running === true ? 0 : 100),
         ))));
         const phase = String(progress?.phase ?? status?.phase ?? (running === true ? 'download' : 'done'));
+        // Подпись фазы — из host-словаря labels.reservePhases; неизвестная фаза
+        // показывается кодом, а не исчезает из строки прогресса.
+        const phaseLabel = labels.labelOf('reservePhases', phase);
         const currentFile = typeof progress?.currentFile === 'string' ? progress.currentFile : '';
         const cancelRequested = init?.cancelRequested === true;
         const file = typeof status?.file === 'string' ? status.file : '';
@@ -209,7 +207,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
           h(
             'span',
             { className: 'dshs-reserve-progress-meta' },
-            `${megabytesText(bytesDone)} из ${megabytesText(bytesTotal)} · ${percent}%${RESERVE_PHASES[phase] !== undefined ? ` · ${RESERVE_PHASES[phase]}` : ''}`,
+            `${megabytesText(bytesDone)} из ${megabytesText(bytesTotal)} · ${percent}%${phaseLabel !== '' ? ` · ${phaseLabel}` : ''}`,
           ),
           running === true && currentFile !== ''
             ? h('span', { className: 'dshs-reserve-progress-file', title: currentFile }, `сейчас: ${shortReserveFile(currentFile)}`)
@@ -246,18 +244,13 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
       // Данные приходят только из host-маршрута /api/dsh-sync/onboarding: ни
       // значения секретов, ни их маски в браузер не передаются.
 
-      const ONBOARDING_STATUS_LABELS = {
-        ok: 'в порядке',
-        warn: 'внимание',
-        fail: 'ошибка',
-        todo: 'не настроено',
-      };
-
-      const ONBOARDING_STATUS_TONES = {
+      // Подписи и тон статусов онбординга — из host-словаря
+      // labels.onboardingStatuses; здесь остаётся только оформление по тону.
+      const ONBOARDING_TONE_STYLES = {
         ok: { background: 'rgba(47,158,68,0.14)', border: '1px solid rgba(47,158,68,0.45)', color: 'var(--dsw-alias-state-success-primary, #2f9e44)' },
         warn: { background: 'rgba(247,190,76,0.16)', border: '1px solid rgba(247,190,76,0.5)', color: 'var(--dsw-alias-state-warn-primary, #b36b00)' },
-        fail: { background: 'rgba(209,36,47,0.14)', border: '1px solid rgba(209,36,47,0.5)', color: 'var(--dsw-alias-state-error-primary, #d1242f)' },
-        todo: { background: 'rgba(128,128,128,0.14)', border: '1px solid rgba(128,128,128,0.4)', color: 'inherit' },
+        error: { background: 'rgba(209,36,47,0.14)', border: '1px solid rgba(209,36,47,0.5)', color: 'var(--dsw-alias-state-error-primary, #d1242f)' },
+        muted: { background: 'rgba(128,128,128,0.14)', border: '1px solid rgba(128,128,128,0.4)', color: 'inherit' },
       };
 
       /** Русская форма «1 шаг / 2 шага / 5 шагов». */
@@ -270,13 +263,19 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         return 'шагов';
       };
 
+      /** Оформление бейджа статуса: тон приходит от host-части. */
+      const onboardingToneStyle = (status) => ONBOARDING_TONE_STYLES[labels.toneOf('onboardingStatuses', status) || 'muted']
+        ?? ONBOARDING_TONE_STYLES.muted;
+
       function OnboardingBadge({ status }) {
-        const key = typeof status === 'string' && ONBOARDING_STATUS_LABELS[status] !== undefined ? status : 'todo';
+        // Код статуса приходит от host-части; неизвестный показываем как есть,
+        // оформление — по тону из того же словаря (fallback — приглушённый).
+        const code = typeof status === 'string' && status !== '' ? status : 'todo';
         return h('span', {
           className: 'dshs-onboarding-badge',
-          'data-status': key,
-          style: ONBOARDING_STATUS_TONES[key],
-        }, ONBOARDING_STATUS_LABELS[key]);
+          'data-status': code,
+          style: onboardingToneStyle(code),
+        }, labels.labelOf('onboardingStatuses', code));
       }
 
       /** Компактный чип «Это новое устройство? N шагов» в шапке карточки «Сессии». */
@@ -506,7 +505,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                       { style: S.buttons },
                       ...counts.map(([status, value, label]) => h(
                         'span',
-                        { key: status, className: 'dshs-onboarding-badge', 'data-status': status, style: ONBOARDING_STATUS_TONES[status] },
+                        { key: status, className: 'dshs-onboarding-badge', 'data-status': status, style: onboardingToneStyle(status) },
                         `${label}: ${value}`,
                       )),
                     )
@@ -914,7 +913,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
           dirty: secondaryDirty,
           probe: secondaryProbe,
           init: secondary?.init,
-        });
+        }, labels);
 
         /**
          * «Сохранить» внутри карточки: тот же маршрут, что у глобальной кнопки,

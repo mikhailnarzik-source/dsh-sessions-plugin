@@ -26,7 +26,7 @@ const ENTRY = join(ROOT, 'src', 'client', 'index.mjs')
 const MODULES_DIR = join(ROOT, 'src', 'client')
 const BUILD = join(ROOT, 'tools', 'build-client.mjs')
 const NODE = process.execPath
-const CLIENT_MODULES = ['index', 'constants', 'api', 'format', 'locale', 'styles', 'icons', 'primitives', 'store', 'sessions', 'rules', 'deleted', 'delete-plugin', 'profile', 'sync-card', 'modes', 'shell', 'sections', 'runtime', 'test-api']
+const CLIENT_MODULES = ['index', 'constants', 'api', 'format', 'locale', 'styles', 'icons', 'primitives', 'labels', 'store', 'sessions', 'rules', 'deleted', 'delete-plugin', 'profile', 'sync-card', 'modes', 'shell', 'sections', 'runtime', 'test-api']
 
 const { sha256, textBytes, normalizeEol, artifactSizes, artifactProblems, readBaseline, buildOnce, EXTERNALS, BUILD_OPTIONS, ARTIFACT_BANNER } = await import('../tools/build-client.mjs')
 

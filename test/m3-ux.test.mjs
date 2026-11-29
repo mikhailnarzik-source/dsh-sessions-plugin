@@ -26,6 +26,7 @@ import { zstdCompressSync } from 'node:zlib'
 
 import { defaultConfig, saveConfig } from '../lib/config.mjs'
 import { localSessionDir } from '../lib/store.mjs'
+import { buildLabels } from '../lib/labels.mjs'
 import { reserveHint } from '../index.js'
 
 const LOG_NAME = 'session.v4.jsonl.zstd'
@@ -71,6 +72,8 @@ function hostState(patch = {}) {
     ok: true,
     ready: true,
     mode: 'builtin',
+    // Словари подписей от host-части: клиент рисует статусы резерва из них.
+    labels: buildLabels(),
     config: {
       backend: 'git',
       branch: 'main',

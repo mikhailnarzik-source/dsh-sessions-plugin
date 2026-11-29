@@ -15,7 +15,7 @@ import { formatBytesShort, formatMbValue } from './format.mjs';
 
 export const LOCAL_ONLY_CONFIRM_KEY = 'dsh-sync.localOnlyConfirmed';
 
-export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeIcon, ShieldIcon, useSessionStates, refreshSessionStates, requestSessionStatesRefresh, SessionSyncIndicator, badgeOf, sessionLabel, sessionGroupSummary, sessionGroupRows, rulesIdsOf, useSessionRules, SessionRulesMenuItem }) {
+export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeIcon, ShieldIcon, useSessionStates, refreshSessionStates, requestSessionStatesRefresh, SessionSyncIndicator, badgeOf, sessionLabel, sessionGroupSummary, sessionGroupRows, rulesIdsOf, useSessionRules, SessionRulesMenuItem, labels }) {
 
     /** Пункт меню сессии: переключить «локальная / облачная». */
     function SessionSyncMenuItem(props) {
@@ -311,10 +311,12 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
         void apply('local');
       };
 
-      const label = isLocal ? 'Локальная' : 'Облачная';
+      // Короткая подпись режима — из host-словаря labels.modes (не локальный
+      // реестр): неизвестный режим покажется кодом, а не пустым местом.
+      const label = labels.labelOf('modes', isLocal ? 'local' : 'cloud');
       const title = isLocal
-        ? (declared ? 'Режим сессии: локальная навсегда' : 'Режим сессии: локальная')
-        : 'Режим сессии: облачная';
+        ? (declared ? `Режим сессии: ${label.toLowerCase()} навсегда` : `Режим сессии: ${label.toLowerCase()}`)
+        : `Режим сессии: ${label.toLowerCase()}`;
       return h('span', { style: { display: 'inline-flex', alignItems: 'center', minWidth: 0 } }, [
         h('button', {
           key: 'toggle',
@@ -725,8 +727,8 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
                       onChange: (event) => void setWorkspaceDefault(workspace.id, event.target.value),
                       style: { ...S.input, width: 'auto', height: 32, flex: '0 0 auto' },
                     },
-                    h('option', { value: 'cloud' }, 'Облачная'),
-                    h('option', { value: 'local' }, 'Локальная'),
+                    h('option', { value: 'cloud' }, labels.labelOf('modes', 'cloud')),
+                    h('option', { value: 'local' }, labels.labelOf('modes', 'local')),
                   ),
                 ),
               ),
@@ -962,7 +964,7 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
                         background: isLocal ? 'rgba(128,128,128,0.16)' : 'rgba(70,130,220,0.16)',
                       },
                     },
-                    isLocal ? 'локальная' : 'облачная',
+                    labels.labelOf('modes', isLocal ? 'local' : 'cloud').toLowerCase(),
                   ),
                   h(
                     'button',

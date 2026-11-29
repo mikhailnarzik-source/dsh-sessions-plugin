@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { defaultConfig, saveConfig } from '../lib/config.mjs'
+import { buildLabels } from '../lib/labels.mjs'
 import {
   DSH_MIN_VERSION,
   collectOnboarding,
@@ -514,6 +515,8 @@ function hostState(patch = {}) {
     ok: true,
     ready: true,
     mode: 'builtin',
+    // Подписи статусов онбординга — от host-части (/state.labels).
+    labels: buildLabels(),
     config: {
       backend: 'git',
       branch: 'main',

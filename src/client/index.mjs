@@ -7,9 +7,9 @@
  * браузер не попадают.
  *
  * Исходники: src/client/{constants,api,format,locale,styles,icons,primitives,
- * store,sessions,rules,deleted,delete-plugin,profile,sync-card,modes,runtime,
- * shell,sections,test-api}.mjs. index.mjs — только loader, сборка фабрик,
- * регистрации слотов и экспорт __test; client.js не править вручную.
+ * labels,store,sessions,rules,deleted,delete-plugin,profile,sync-card,modes,
+ * runtime,shell,sections,test-api}.mjs. index.mjs — только loader, сборка
+ * фабрик, регистрации слотов и экспорт __test; client.js не править вручную.
  */
 import { NS } from './constants.mjs';
 import { en, ru } from './locale.mjs';
@@ -38,7 +38,7 @@ window.__ModuleLoader__.load({
     // Базовые слои: стили и тема, store, сессии, профиль, правила, «Удалённые»,
     // режимы, встроенный плагин удаления и действия страницы (вне ctx).
     const runtime = makeRuntime({ h, React, createPortal, require });
-    const { S, store, sessions, profile, rules, deleted, modes, deleteClient, icons, actions } = runtime;
+    const { S, store, labels, sessions, profile, rules, deleted, modes, deleteClient, icons, actions } = runtime;
     const { CollapsedItem } = runtime;
 
     function apply(ctx) {
@@ -87,7 +87,7 @@ window.__ModuleLoader__.load({
       }
 
       // Каркас страницы: секции-карточки, аккордеоны, шапка (shell.mjs).
-      const shell = makeShell({ h, React, S, t, refresh: actions.refresh, CollapsedItem });
+      const shell = makeShell({ h, React, S, t, refresh: actions.refresh, CollapsedItem, labels });
 
       // Карточка синхронизации, онбординг и строка подвала живут в
       // sync-card.mjs: фабрика получает React/h, стили и компоненты apply(ctx).
@@ -122,6 +122,7 @@ window.__ModuleLoader__.load({
         refreshOnboarding: actions.refreshOnboarding,
         runOnboardingAction: actions.runOnboardingAction,
         copyOnboardingCommand: actions.copyOnboardingCommand,
+        labels,
         cardHooks: {
           draft: () => hooks.draft,
           touched: () => hooks.touched,
@@ -143,6 +144,7 @@ window.__ModuleLoader__.load({
         ProgressRow: shell.ProgressRow,
         BrowserSettingsBridge: profile.BrowserSettingsBridge,
         SessionRulesDialogHost: rules.SessionRulesDialogHost,
+        labels,
       });
       const { SyncPanel, SyncSidebarIcon, SyncHeaderBadge, DetailSection } = sections;
       const { ErrorBoundary } = shell;
@@ -256,7 +258,7 @@ window.__ModuleLoader__.load({
     // Внутренний крючок для headless-тестов (`npm test`): позволяет отрисовать
     // список сессий с данными без настоящего React и сети. На поведение
     // интерфейса не влияет и ничего не регистрирует в DSH.
-    exports.__test = makeTestApi({ store, hooks, sessions, rules, modes, icons, deleteClient });
+    exports.__test = makeTestApi({ store, hooks, labels, sessions, rules, modes, icons, deleteClient });
     return module.exports;
   },
 });

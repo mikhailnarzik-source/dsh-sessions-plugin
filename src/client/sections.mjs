@@ -9,7 +9,6 @@
  */
 import { post, explain } from './api.mjs';
 import { STATE_PATH, RUN_PATH } from './constants.mjs';
-import { BACKEND_LABELS } from './shell.mjs';
 
 // Всплывающие карточки: боковая панель отрисована всегда, поэтому
 // уведомления видны с любой страницы и не требуют отдельного слота.
@@ -21,7 +20,7 @@ const TOAST_POLL_MS = 20_000;
  * Фабрика страницы и слоёв: экран пункта панели, секция на странице плагина,
  * всплывающие карточки и окно обновления.
  */
-export function makeSections({ h, React, S, createPortal, t, useSnapshot, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost }) {
+export function makeSections({ h, React, S, createPortal, t, useSnapshot, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost, labels }) {
       /**
        * Секция на странице плагина в панели «Плагины».
        *
@@ -462,7 +461,7 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, SyncCa
         const rows = [
           h(ProgressRow, {
             key: 'primary',
-            label: BACKEND_LABELS[backend] ?? 'Основное',
+            label: labels.labelOf('backends', backend, 'Основное'),
             percent: primaryPercent,
             done: primaryPercent >= 100,
             note: status ? `${status.mirror} из ${status.local} сессий` : '',
@@ -472,7 +471,7 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, SyncCa
           rows.push(
             h(ProgressRow, {
               key: 'secondary',
-              label: BACKEND_LABELS[secondaryBackend] ?? 'Резерв',
+              label: labels.labelOf('backends', secondaryBackend, 'Резерв'),
               percent: backup?.percent ?? 0,
               done: (backup?.percent ?? 0) >= 100,
               note: backup

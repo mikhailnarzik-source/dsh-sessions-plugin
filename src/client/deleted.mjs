@@ -8,10 +8,11 @@ import { RESTORE_PATH } from './constants.mjs';
 import { post, explain } from './api.mjs';
 
 /**
- * React/h/стили и состояние сессий передаются фабрикой: статический import
- * react запрещён — loader-require доступен только внутри factory.
+ * React/h/стили, состояние сессий и словарь подписей передаются фабрикой:
+ * статический import react запрещён — loader-require доступен только внутри
+ * factory. Причины/авторы удаления — из host-словаря (labels.*), не из клиента.
  */
-export function makeDeleted({ h, React, S, useTombstones, refreshTombstones, refreshSessionStates, DELETED_REASON_LABELS, DELETED_BY_LABELS, quarantineLabel, sessionLabel }) {
+export function makeDeleted({ h, React, S, useTombstones, refreshTombstones, refreshSessionStates, labels, quarantineLabel, sessionLabel }) {
     /**
      * Секция «Удалённые»: список надгробий зеркала с причиной, автором и сроком
      * карантина, кнопки «Восстановить» и «Восстановить всё».
@@ -58,8 +59,10 @@ export function makeDeleted({ h, React, S, useTombstones, refreshTombstones, ref
         void restore([entry.id], false);
       };
 
-      const reasonLabel = (reason) => DELETED_REASON_LABELS[reason] ?? 'удалено';
-      const byLabel = (by) => DELETED_BY_LABELS[by] ?? 'неизвестно';
+      // Коды причин/авторов приходят от host-части, подписи — из словаря /state.
+      // Неизвестный код показывается сам, а не пустой строкой.
+      const reasonLabel = (reason) => labels.labelOf('deletionReasons', reason);
+      const byLabel = (by) => labels.labelOf('deletionAuthors', by);
       const canRestoreAny = sessions.some((entry) => entry.canRestore !== false);
 
       if (data === null) {

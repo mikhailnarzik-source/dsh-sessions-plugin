@@ -27,6 +27,7 @@ import { zstdCompressSync } from 'node:zlib'
 
 import { defaultConfig, saveConfig } from '../lib/config.mjs'
 import { localSessionDir } from '../lib/store.mjs'
+import { buildLabels } from '../lib/labels.mjs'
 import {
   computeSessionGroupStats,
   decoratePruneChildren,
@@ -548,7 +549,7 @@ function renderClient() {
   globalThis.fetch = async () => ({
     ok: true,
     status: 200,
-    text: async () => JSON.stringify({ ok: true, ready: true, config: {}, checks: [], history: [] }),
+    text: async () => JSON.stringify({ ok: true, ready: true, labels: buildLabels(), config: {}, checks: [], history: [] }),
   })
   const exported = clientEntry.factory((id) => {
     if (id === 'react') return MiniReact
@@ -556,6 +557,9 @@ function renderClient() {
     throw new Error(`неожиданный require: ${id}`)
   })
   exported.apply(ctx)
+  // Словари подписей — в снимке сразу: их приносит опрос /state, в тесте ждать
+  // таймер незачем (причины удаления и значки рисуются из них).
+  exported.__test.setHostState({ ok: true, ready: true, labels: buildLabels(), config: {}, checks: [], history: [] })
   const main = registrations.find((entry) => entry.options.name === 'main' && entry.options.key === 'dsh-sessions')
   assert.ok(main, 'страница синхронизации зарегистрирована')
   return { exported, registrations, main, dictionaries }
