@@ -63,6 +63,26 @@
 Дальше — фаза 4: `rules` (SessionRulesPanel/Dialog/Host/MenuItem, RULE_*),
 `deleted` (DeletedSection, tombstones/restore) и встроенный delete-плагин.
 
+## Статус: фаза 4 выполнена (29.11.2026) — релиз 1.0.92
+
+- `src/client/rules.mjs` (757) — `makeRules()`: панель/диалог/меню правил, хуки
+  verify/dialog, RULE_*, rule-хелперы, SessionMenuItems.
+- `src/client/deleted.mjs` (180) — `makeDeleted()` → DeletedSection (UI
+  tombstones/карантина/восстановления; состояние — в sessions.mjs).
+- `src/client/delete-plugin.mjs` (831) — `createDeletePlugin(require)`: бывшая
+  IIFE целиком (собственные React/portal, примитивы/иконки, CSS, словари,
+  state/actions, inject/apply/__test), изоляция сохранена.
+- `index.mjs`: 3290 → 1670 строк (62 481 симв.); `client.js`: 354 008 →
+  352 411 байт, sha256 `ab1b5a9f…`; guard 9/9 (модули добавлены).
+- Паритет: пропало 0 строковых литералов, `dshsd-` 2=2, `dshs-` 447=447,
+  `session-delete` 14=14; exports/`__test`/`deleteDialog.__test` идентичны;
+  слоты/порядок эффектов/деревья рендера — побайтово.
+
+Дальше — фаза 5: вынести остающийся каркас (`DetailSection`, SyncPanel/PageHeader,
+UpdateDialog, ErrorBoundary, Card/SaveRow/…, слоты) в `shell.mjs`/`sections.mjs`,
+сократить `index.mjs` до каркаса, обновить README/DETAIL, финальный guard и
+живой прогон.
+
 ## 1. Факты
 
 | Что | Значение |
