@@ -58,7 +58,7 @@ async function waitFor(predicate, timeoutMs = 4000, stepMs = 10) {
   }
 }
 
-/** Ответ, как у fetch: текст, размер и заголовки (WebDAV-мок). */
+/** Ответ, как у fetch: текст, размер, заголовки и тело-поток (WebDAV-мок). */
 function responseLike({ status = 200, body = '', headers = {} } = {}) {
   const buffer = Buffer.isBuffer(body) ? body : Buffer.from(String(body ?? ''), 'utf8')
   return {
@@ -67,6 +67,14 @@ function responseLike({ status = 200, body = '', headers = {} } = {}) {
     headers: { get: (name) => headers[String(name ?? '').toLowerCase()] ?? null },
     text: async () => buffer.toString('utf8'),
     arrayBuffer: async () => buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength),
+    // Скачивание в webdav.mjs потоковое: мок отдаёт тело как ReadableStream,
+    // как настоящий fetch, а не только через arrayBuffer.
+    body: new ReadableStream({
+      start(controller) {
+        if (buffer.length > 0) controller.enqueue(new Uint8Array(buffer))
+        controller.close()
+      },
+    }),
   }
 }
 

@@ -43,7 +43,13 @@ function fakeWebdav() {
     }
 
     if (method === 'PUT') {
-      files.set(path, Buffer.from(init.body))
+      // Загрузка потоковая: тело может быть Readable, а не Buffer.
+      const chunks = []
+      if (init.body !== undefined && init.body !== null) {
+        if (typeof init.body === 'string' || Buffer.isBuffer(init.body)) chunks.push(Buffer.from(init.body))
+        else for await (const chunk of init.body) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      }
+      files.set(path, Buffer.concat(chunks))
       return new Response(null, { status: 201 })
     }
 
