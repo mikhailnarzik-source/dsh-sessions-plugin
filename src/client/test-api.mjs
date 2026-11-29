@@ -1,0 +1,218 @@
+/**
+ * exports.__test — внутренние крючки для headless-тестов (npm test).
+ *
+ * Часть браузерной половины dsh-sessions (Task 6, фаза 5). Крючки позволяют
+ * отрисовать компоненты и подменить состояние без настоящего React и сети; в
+ * живом интерфейсе ничего не регистрируют. Ссылки на состояние (store/сессии/
+ * правила/режимы) и hooks-подмены приходят из index.mjs аргументами.
+ * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
+ */
+import { shortSessionId, formatBytesShort, formatMbValue } from './format.mjs';
+import { reserveStatusOf, reserveErrorText, storageDirtyOf } from './sync-card.mjs';
+
+/** Собрать объект exports.__test из ссылок модулей и hooks-подмен. */
+export function makeTestApi({ store, hooks, sessions, rules, modes, icons, deleteClient }) {
+  // Ссылки на состояние и компоненты сессий/правил/режимов.
+  const {
+    sessionStates,
+    tombstonesState,
+    requestSessionStatesRefresh,
+    sessionLabel,
+    badgeOf,
+    SESSION_BADGES,
+    INDICATOR_STATES,
+    INDICATOR_COLORS,
+    indicatorStateOf,
+    indicatorTip,
+    lastErrorLine,
+    outboxCount,
+    DELETED_REASON_LABELS,
+    DELETED_BY_LABELS,
+    sessionGroupSummary,
+    sessionGroupRows,
+    SessionGroupsCounter,
+    SessionSyncIndicator,
+    SyncDot,
+  } = sessions;
+  const {
+    rulesState,
+    rulesVerify,
+    verifyRules,
+    SessionRulesPanel,
+    SessionRulesDialog,
+    SessionRulesDialogHost,
+    SessionRulesMenuItem,
+    SessionMenuItems,
+    openRulesDialog,
+    closeRulesDialog,
+    RULE_PRESETS,
+    RULE_PRESET_ORDER,
+    RULE_FILTERS,
+    RULE_SOURCE_LABELS,
+    RULES_VERIFY_BUCKETS,
+    rulesRowOf,
+    rulesIdsOf,
+    rulesFilterRows,
+    rulesVisibleRows,
+    rulesRowTitle,
+    emptyRuleDraft,
+    draftFromRule,
+    buildRulePayload,
+  } = rules;
+  const { SessionModeToggle, SessionModeMenu, LocalOnlyToast } = modes;
+  const { ShieldIcon } = icons;
+
+  return {
+      setSessionStates: (value) => {
+        sessionStates.data = value ?? null;
+        sessionStates.at = Date.now();
+        for (const listener of sessionStates.listeners) listener();
+      },
+      readSessionStates: () => sessionStates.data,
+      // Состояние host-части для тестов панели: в живом интерфейсе его
+      // приносит опрос STATE_PATH (раз в 30 секунд).
+      setHostState: (value) => {
+        store.publish({ loading: false, data: value ?? null, error: '' });
+      },
+      readHostState: () => store.getSnapshot().data,
+      // M4: отчёт онбординга и открытая карточка «Это новое устройство».
+      // В живом интерфейсе отчёт приносит GET /api/dsh-sync/onboarding.
+      setOnboarding: (value) => {
+        store.publish({ onboarding: value ?? null });
+      },
+      readOnboarding: () => store.getSnapshot().onboarding,
+      setOnboardingOpen: (value) => {
+        store.publish({
+          onboardingOpen: value === true,
+          onboardingBusy: false,
+          onboardingError: '',
+          onboardingNotice: '',
+          onboardingConfirm: '',
+        });
+      },
+      readOnboardingOpen: () => store.getSnapshot().onboardingOpen === true,
+      readOnboardingConfirm: () => store.getSnapshot().onboardingConfirm,
+      // Действия шагов онбординга: только существующие маршруты плагина.
+      runOnboardingAction: (route) => hooks.onboarding?.run?.(route),
+      refreshOnboarding: () => hooks.onboarding?.refresh?.(),
+      onboardingCounts: (report) => {
+        const steps = Array.isArray(report?.steps) ? report.steps : [];
+        return {
+          ready: report?.ready === true,
+          count: Number(report?.count ?? 0) || 0,
+          warn: steps.filter((step) => step.status === 'warn').length,
+          fail: steps.filter((step) => step.status === 'fail').length,
+          todo: steps.filter((step) => step.status === 'todo').length,
+        };
+      },
+      // Черновик настроек для headless-тестов перестроенной страницы: бейдж
+      // «есть изменения» и кнопка «Сохранить» рядом с полями.
+      setDraft: (patch) => {
+        hooks.draft = { ...(hooks.draft ?? {}), ...(patch ?? {}) };
+        hooks.touched = true;
+        store.notify();
+      },
+      resetDraft: () => {
+        hooks.draft = null;
+        hooks.touched = false;
+        store.notify();
+      },
+      readDraftOverride: () => hooks.draft,
+      // Статусы резервного канала и человеческие тексты ошибок сверки.
+      reserveStatusOf,
+      reserveErrorText,
+      reserveStatusLabel: (payload) => reserveStatusOf(payload).label,
+      // Полоса прогресса полной сверки резерва: для headless-тестов рендера
+      // (N из M файлов, X из Y МБ, текущий файл, кнопка «Отменить»).
+      ReserveProgress: (props) => (typeof hooks.reserveProgress === 'function' ? hooks.reserveProgress(props ?? {}) : null),
+      storageDirtyOf,
+      // План «Проверить» для тестов карточки: в живом интерфейсе его приносит
+      // маршрут /api/dsh-sync/plan по кнопке.
+      setPlan: (value) => {
+        store.publish({ plan: value ?? null });
+      },
+      readPlan: () => store.getSnapshot().plan,
+      // Состояние обновления для headless-тестов плашки: в живом интерфейсе его
+      // приносит маршрут /api/dsh-sync/update, значение null — «ещё не проверено».
+      setUpdateState: (value) => {
+        hooks.update = value ?? null;
+      },
+      readUpdateState: () => hooks.update,
+      // Отчёт «Найти дубли» для тестов карточки: в живом интерфейсе его
+      // приносит маршрут /api/dsh-sync/duplicates по кнопке.
+      setDuplicates: (value) => {
+        store.publish({ duplicates: value ?? null });
+      },
+      readDuplicates: () => store.getSnapshot().duplicates,
+      setTombstones: (value) => {
+        tombstonesState.data = value ?? null;
+        tombstonesState.at = Date.now();
+        for (const listener of tombstonesState.listeners) listener();
+      },
+      readTombstones: () => tombstonesState.data,
+      requestSessionStatesRefresh,
+      sessionLabel,
+      shortSessionId,
+      badgeOf,
+      SESSION_BADGES,
+      INDICATOR_STATES,
+      INDICATOR_COLORS,
+      indicatorStateOf,
+      indicatorTip,
+      lastErrorLine,
+      outboxCount,
+      formatBytesShort,
+      SessionSyncIndicator,
+      SyncDot,
+      // Переключатель режима в шапке сессии: для headless-тестов рендера
+      // (меню, подтверждение и тост «Отменить» без настоящего React).
+      SessionModeToggle,
+      SessionModeMenu,
+      LocalOnlyToast,
+      DELETED_REASON_LABELS,
+      DELETED_BY_LABELS,
+      // Группы «родитель + субагенты»: сводка для шапки, строки с вложенностью,
+      // счётчик и диалог удаления (подтверждение с числом субагентов).
+      sessionGroupSummary,
+      sessionGroupRows,
+      SessionGroupsCounter,
+      // M6: правила сессий — данные сводки и проверки, компоненты и чистые
+      // помощники для headless-тестов рендера и тела POST.
+      setSessionRules: (value) => {
+        rulesState.data = value ?? null;
+        rulesState.at = Date.now();
+        for (const listener of rulesState.listeners) listener();
+      },
+      readSessionRules: () => rulesState.data,
+      setRulesVerify: (value) => {
+        rulesVerify.data = value ?? null;
+        rulesVerify.at = Date.now();
+        for (const listener of rulesState.listeners) listener();
+      },
+      readRulesVerify: () => rulesVerify.data,
+      verifyRules,
+      SessionRulesPanel,
+      SessionRulesDialog,
+      SessionRulesDialogHost,
+      SessionRulesMenuItem,
+      SessionMenuItems,
+      openRulesDialog,
+      closeRulesDialog,
+      ShieldIcon,
+      RULE_PRESETS,
+      RULE_PRESET_ORDER,
+      RULE_FILTERS,
+      RULE_SOURCE_LABELS,
+      RULES_VERIFY_BUCKETS,
+      formatMbValue,
+      rulesRowOf,
+      rulesIdsOf,
+      rulesFilterRows,
+      rulesVisibleRows,
+      rulesRowTitle,
+      emptyRuleDraft,
+      draftFromRule,
+      buildRulePayload,
+      deleteDialog: deleteClient.__test,
+  };
+}

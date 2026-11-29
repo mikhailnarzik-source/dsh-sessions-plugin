@@ -681,6 +681,41 @@ N шагов» (32 px, как остальные чипы; при готовно
 - **Лок синхронизации** держит heartbeat (раз в минуту) и снимается сам,
   если процесс-владелец умер или молчит дольше 5 минут.
 
+## Структура клиента и сборка
+
+Браузерная половина плагина собирается из ES-модулей `src/client/*.mjs` в один
+файл `client.js` (esbuild 0.25.12, формат iife; `react`/`react-dom` — external,
+они приходят из таблицы модулей страницы). Контракт DSH требует ровно один
+browser-артефакт с `window.__ModuleLoader__.load({ id: 'dsh-sessions', factory })`,
+поэтому разбиение — только внутреннее:
+
+- листья: `constants`, `api`, `format`, `locale`, `styles`, `icons`, `primitives`;
+- данные и состояние: `store`, `sessions`, `profile`, `rules`, `deleted`;
+- крупные блоки: `sync-card` (карточка и онбординг), `modes` (режимы сессий),
+  `delete-plugin` (встроенное удаление);
+- фаза 5: `runtime` (базовые фабрики и действия), `shell` (каркас страницы),
+  `sections` (страница и всплывающие слои), `test-api` (`exports.__test`);
+- `index.mjs` (262 строки) — loader-шапка, сборка фабрик, регистрации слотов
+  `ctx.effect`/`ctx.slots` и экспорт `__test`.
+
+`client.js` коммитится (установка из GitHub не ставит devDependencies) и править
+его вручную нельзя: guard `test/client-build.test.mjs` сверяет SHA-256 и размер
+с `tools/client-artifact.json`. Как менять: правка `src/client/*.mjs` → сборка →
+`--check` → тесты.
+
+| Команда | Что делает |
+|---|---|
+| `npm run build:client` | пересобрать `client.js` (то же: `node tools/build-client.mjs`) |
+| `npm run check:client` | сверить артефакт с исходниками (`--check`) |
+| `npm run test:client` | guard: loader, хэш, список модулей, нет статического `import react` |
+| `npm test` | все тесты (487) |
+| `node test/client-smoke.mjs` | дымовой прогон: 10 регистраций слотов и рендер страницы |
+
+Статический `import 'react'` в модулях запрещён: `require('react')` доступен
+только внутри `factory`, а React/h/styles передаются в фабрики аргументами.
+В артефакте ровно один вызов loader и два `require("react")` — основной код и
+встроенный плагин удаления.
+
 ## Связанные плагины
 
 - **dsh-sync** и **dsh-session-delete** — те же возможности по отдельности.

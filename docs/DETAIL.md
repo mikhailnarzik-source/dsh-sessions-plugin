@@ -1152,6 +1152,117 @@ local + protect`; «Обычная» — снять правило. Пресет
   `secondary-status.json` — последний итог по резерву (код, сообщение, процент),
   его показывает карточка «Резервный канал».
 
+## Структура клиентской половины и сборка (M19, фаза 5)
+
+Браузерная половина плагина — 20 ES-модулей в `src/client/`, которые esbuild
+собирает в один артефакт `client.js`. Это требование контракта DSH: плагин
+отдаёт ровно один файл с `window.__ModuleLoader__.load({ id: 'dsh-sessions',
+factory })`, поэтому разбиение — только внутреннее (исходники + сборка), а не
+несколько файлов на странице.
+
+| Модуль | Строк | Роль |
+|---|---|---|
+| `index.mjs` | 262 | entry: loader, вызовы фабрик, регистрации `ctx.effect`/`ctx.slots`, `exports.apply/inject/NS/__test` |
+| `constants.mjs` | 45 | `NS`, маршруты `/api/dsh-sync/*`, лимиты, ключи localStorage |
+| `api.mjs` | 53 | `post`/`get`/`explain`, заголовки и таймауты |
+| `format.mjs` | 38 | `formatBytesShort`, `formatMbValue`, даты, `shortSessionId` |
+| `locale.mjs` | 64 | словари `en`/`ru` карточки (регистрируются эффектом в `apply`) |
+| `styles.mjs` | 523 | `makeStyles(themeScheme)` и `BASE_CSS` |
+| `icons.mjs` | 142 | `makeIcons(h)`: cloud/monitor/shield/trash/close/warning |
+| `primitives.mjs` | 288 | `makePrimitives`: Button, Modal, RelatedList, ToggleIcon, CollapsedItem |
+| `store.mjs` | 60 | `makeStore({ React })`: снимок, publish/notify, `useSnapshot` |
+| `sessions.mjs` | 587 | `makeSessions`: индикатор, бейджи, группы, надгробия |
+| `profile.mjs` | 410 | `makeProfile`: профильный слой и мост браузерных настроек |
+| `rules.mjs` | 758 | `makeRules`: панель/диалог/меню правил, `RULE_*` |
+| `deleted.mjs` | 181 | `makeDeleted`: секция «Удалённые» |
+| `modes.mjs` | 1020 | `makeModes`: режим сессии (меню/тост/переключатель/секция) |
+| `delete-plugin.mjs` | 832 | `createDeletePlugin(require)`: встроенный плагин удаления со своим React |
+| `sync-card.mjs` | 2037 | `makeSyncCard`: карточка синхронизации, онбординг, резерв, обновление |
+| `runtime.mjs` | 361 | `makeRuntime`: тема/стили, store, sessions, profile, rules, deleted, modes, delete-plugin и действия страницы (фаза 5) |
+| `shell.mjs` | 427 | `makeShell`: Card, SaveRow/SaveBadge, аккордеоны, PlanBucket, SyncProgress, шапка, ErrorBoundary (фаза 5) |
+| `sections.mjs` | 581 | `makeSections`: страница синхронизации, секция на странице плагина, плашка, тосты, окно обновления (фаза 5) |
+| `test-api.mjs` | 218 | `makeTestApi`: сборка `exports.__test` из готовых объектов фабрик (фаза 5) |
+
+Направление зависимостей: `constants`/`format`/`api` → листья; `store` → `api`;
+`runtime` собирает базовые фабрики и действия; `shell` — каркас; `sync-card` и
+`sections` — крупные блоки (`sections` берёт из `shell` `BACKEND_LABELS` и
+`ProgressRow`, обратной зависимости нет); `index` вызывает `makeRuntime` →
+`makeSyncCard` → `makeShell`/`makeSections` и регистрирует слоты. Циклических
+импортов нет.
+
+### Сборка
+
+`tools/build-client.mjs` (esbuild 0.25.12 из devDependencies):
+
+- `entryPoints: ['src/client/index.mjs']`, `bundle: true`, `format: 'iife'`,
+  `platform: 'browser'`, `target: 'es2022'`, `charset: 'utf8'`,
+  `legalComments: 'none'`, `external: ['react', 'react-dom']`, `write: false`;
+- в начало артефакта кладётся `banner` — иначе esbuild удалит комментарии, а
+  loader-контракт и guard ждут файл, начинающийся с `/**`;
+- сборка пишется во временный файл рядом с артефактом и переименовывается:
+  `tmpdir` на `C:` и проект на `E:` дают `EXDEV`, а `rename` атомарен;
+- `--check` собирает в память и сравнивает SHA-256 с `client.js`;
+  `--out <dir>` собирает в указанный каталог; без флагов пишет `client.js`;
+- хэш и размер в `tools/client-artifact.json` считаются по тексту с
+  LF-нормализацией (`core.autocrlf=true` на Windows отдаёт CRLF); `phase: 1` —
+  это версия схемы guard-а, а не номер фазы разбиения.
+
+Команды (запускать в каталоге плагина):
+
+| Команда | Что делает |
+|---|---|
+| `node tools/build-client.mjs` / `npm run build:client` | пересобрать `client.js` |
+| `node tools/build-client.mjs --check` / `npm run check:client` | сверить артефакт с исходниками |
+| `npm run test:client` | guard `test/client-build.test.mjs` |
+| `npm test` | все тесты (TAP, 487) |
+| `node test/client-smoke.mjs` | дымовой прогон слотов и рендера |
+| `node test/plugin-smoke.mjs` | дымовой прогон host-части |
+
+### Guard
+
+`test/client-build.test.mjs` (9 тестов, без skip) проверяет: файл без BOM и
+начинается с блока-комментария; ровно один `window.__ModuleLoader__.load(` с
+`id: 'dsh-sessions'` и `factory`; шапка артефакта — из `tools/build-client.mjs`;
+SHA-256 и `bytes` совпадают с `tools/client-artifact.json`; конфигурация
+esbuild (`external`, `iife`, `browser`, banner); все 20 модулей `src/client`
+на месте; ни один модуль не импортирует `react`/`react-dom` статически
+(`require` доступен только внутри `factory`); пересборка даёт байт-в-байт тот
+же `client.js`; `--check` завершается 0; esbuild работает. Если исходники
+изменили, а `client.js` не пересобрали — тест красный. Это заменяет ручное
+доверие к сгенерированному файлу, поэтому `client.js` править вручную нельзя.
+
+### Как менять клиент
+
+1. Правьте нужный `src/client/*.mjs`; новый компонент кладите в `shell.mjs`
+   (общий каркас) или `sections.mjs` (страница/слои) и передавайте зависимости
+   аргументами фабрики (`h`, `React`, `S`, `t`, `createPortal` и т. п.).
+2. Никаких статических `import 'react'` — React приходит из loader-фабрики.
+3. Тексты интерфейса и CSS-классы не переименовывайте без причины: тесты и
+   документация сверяют подписи и классы `dshs-*`.
+4. Регистрации слотов (10 штук: `main` с ключами `dsh-sessions`/`dsh-sync`,
+   `sidebar.panellist`, `sidebar.session.row.leading`,
+   `sidebar.workspaces.session.menu.item`, `conversation.session.header.actions`,
+   `conversation.composer.dock`, `plugins.detail.section` — восемь из `index.mjs`;
+   ещё `sidebar.workspaces.session.menu.item` и `shell.overlay` регистрирует
+   `delete-plugin.mjs`) живут в `index.mjs`/`delete-plugin.mjs` — порядок
+   `ctx.effect`/`ctx.slots` менять нельзя.
+5. `exports.__test` собирает `test-api.mjs`; крючки `deleteDialog` —
+   `deleteClient.__test`. Тестовые подмены (`draft`/`touched`/`update`/
+   `reserveProgress`/`onboarding`) — один объект `hooks` в `index.mjs`.
+6. Пересоберите артефакт, прогоните `--check`, guard, полные тесты и оба
+   smoke-скрипта. Живой DSH перезапускается вручную после установки версии.
+
+### Итог фазы 5
+
+`index.mjs`: 1671 → 262 строки. `client.js`: 352 411 → 352 724 байта
+(+0,09 %), 7 210 → 7 361 строка, sha256 `9981f4e2…`. Добавлены `runtime.mjs`,
+`shell.mjs`, `sections.mjs`, `test-api.mjs`. Паритет 1:1 по exports/`__test`/
+`deleteDialog.__test`, 10 регистрациям слотов, порядку эффектов, словарям
+`dshSync` en/ru, `BASE_CSS`, деревьям рендера и мультимножествам строковых
+литералов и CSS-классов; неявный `detailState` (совместимость с встроенным
+плагином удаления) сохранён. Проверки: guard 9/9, TAP 487/487, client-smoke,
+plugin-smoke.
+
 ## Связанные плагины
 
 - **dsh-sync** — отдельный плагин только для синхронизации, без удаления.

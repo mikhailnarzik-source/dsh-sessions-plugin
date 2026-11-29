@@ -3,7 +3,9 @@
  *
  * client.js — артефакт, а не место для ручных правок: исходники живут в
  * src/client/*.mjs (constants, api, format, locale, styles, icons, primitives,
- * store, sessions, rules, deleted, delete-plugin, profile, sync-card, modes, index). Guard пересобирает артефакт через esbuild и требует совпадения
+ * store, sessions, rules, deleted, delete-plugin, profile, sync-card, modes,
+ * runtime, shell, sections, test-api, index). Guard пересобирает артефакт
+ * через esbuild и требует совпадения
  * SHA-256 с tools/client-artifact.json; `--check` сверяет пересборку с
  * закоммиченным client.js. Skip в guard-е нет: без esbuild или без исходников
  * тест красный, потому что иначе расхождение артефакта пройдёт незамеченным.
@@ -24,7 +26,7 @@ const ENTRY = join(ROOT, 'src', 'client', 'index.mjs')
 const MODULES_DIR = join(ROOT, 'src', 'client')
 const BUILD = join(ROOT, 'tools', 'build-client.mjs')
 const NODE = process.execPath
-const CLIENT_MODULES = ['index', 'constants', 'api', 'format', 'locale', 'styles', 'icons', 'primitives', 'store', 'sessions', 'rules', 'deleted', 'delete-plugin', 'profile', 'sync-card', 'modes']
+const CLIENT_MODULES = ['index', 'constants', 'api', 'format', 'locale', 'styles', 'icons', 'primitives', 'store', 'sessions', 'rules', 'deleted', 'delete-plugin', 'profile', 'sync-card', 'modes', 'shell', 'sections', 'runtime', 'test-api']
 
 const { sha256, textBytes, normalizeEol, artifactProblems, readBaseline, buildOnce, EXTERNALS, BUILD_OPTIONS, ARTIFACT_BANNER } = await import('../tools/build-client.mjs')
 

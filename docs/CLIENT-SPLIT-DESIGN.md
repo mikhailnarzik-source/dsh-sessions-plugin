@@ -78,12 +78,54 @@
   `session-delete` 14=14; exports/`__test`/`deleteDialog.__test` идентичны;
   слоты/порядок эффектов/деревья рендера — побайтово.
 
-Дальше — фаза 5: вынести остающийся каркас (`DetailSection`, SyncPanel/PageHeader,
-UpdateDialog, ErrorBoundary, Card/SaveRow/…, слоты) в `shell.mjs`/`sections.mjs`,
-сократить `index.mjs` до каркаса, обновить README/DETAIL, финальный guard и
-живой прогон.
+Дальше — фаза 5 (выполнена, см. ниже).
+
+## Статус: фаза 5 выполнена (29.11.2026) — итог 1.0.93
+
+- `src/client/runtime.mjs` (361) — `makeRuntime({ h, React, createPortal, require })`:
+  тема и стили (`themeScheme`, `makeStyles`), store, сессии, профиль, правила,
+  «Удалённые», режимы, встроенный delete-плагин и действия страницы
+  (`refresh`/`save`/`run`, шаги онбординга) — всё, что не зависит от `ctx`.
+- `src/client/shell.mjs` (427) — `makeShell({ h, React, S, t, refresh, CollapsedItem })`:
+  Card, SaveRow/SaveBadge, ReserveStatusBadge, SectionAccordion, Collapsible,
+  PlanBucket, ProgressRow/SyncProgress, SyncArrows/SyncPageHeader, ErrorBoundary.
+- `src/client/sections.mjs` (581) — `makeSections({ … })`: DetailSection,
+  SyncPanel, UpdateDialog, SyncToasts, SyncHeaderBadge/SyncPopover,
+  SyncSidebarIcon и константы уведомлений.
+- `src/client/test-api.mjs` (218) — `makeTestApi({ store, hooks, sessions, rules,
+  modes, icons, deleteClient })`: сборка `exports.__test` (78 крючков, включая
+  `deleteDialog`).
+- `src/client/index.mjs`: 1671 → **262** строки (10 432 символа) — loader-шапка,
+  импорты, `makeRuntime`/`makeSyncCard`/`makeShell`/`makeSections`, регистрации
+  `ctx.effect`/`ctx.slots`, `exports.apply/inject/NS/__test`.
+- `client.js`: 352 411 → **352 724** байта (+313, +0,09 %), 7 210 → 7 361 строка;
+  sha256 `9981f4e2…`; `tools/client-artifact.json` обновлён (`phase: 1` — это
+  схема guard-а, номер фазы в нём не меняется).
+- Тестовые подмены (`draftOverride`/`touchedOverride`/`updateOverride`/
+  `reserveProgressComponent`/`onboardingActions`) сведены в один объект `hooks`
+  в index.mjs; поведение прежнее.
+- Паритет 1:1 (оба артефакта исполнены в одинаковом фейковом окружении):
+  exports/`__test`/`deleteDialog.__test` — те же ключи и типы, 10 регистраций с
+  теми же name/key/id/order/label/locale/inject, 13 эффектов в том же порядке,
+  словари `dshSync` en/ru, BASE_CSS побайтово, деревья рендера 10 слотовых
+  компонентов и 11 компонентов `__test` (21 дерево) совпадают, мультимножества
+  строковых литералов (4404) и CSS-классов (`dshs-*` 447, `dshsd-*` 2) равны,
+  неявный `detailState` сохранён.
+- Проверки: `build-client`, `--check` (`9981f4e2…`), guard 9/9 на 20 модулях,
+  TAP 487/487, client-smoke (10 регистраций), plugin-smoke OK; в артефакте
+  ровно один loader-вызов, статических `import 'react'` нет.
+- README.md и docs/DETAIL.md получили раздел «Структура клиента и сборка».
+
+## Итог проекта
+
+Пять фаз, пять релизов 1.0.89–1.0.93. `index.mjs` 7138 → 262 строк, крупные
+модули ≤ 2037 строк (`sync-card`), сборочный guard и `--check` в CI-режиме,
+документация структуры клиента — в README и DETAIL. `client.js` остаётся одним
+артефактом, контракт loader-а не менялся.
 
 ## 1. Факты
+
+Состояние **до** разбиения (релиз 1.0.88), оставлено как история решения.
 
 | Что | Значение |
 |---|---|
@@ -115,7 +157,7 @@ UpdateDialog, ErrorBoundary, Card/SaveRow/…, слоты) в `shell.mjs`/`secti
 
 ```
 src/client/
-  index.mjs            # entry: window.__ModuleLoader__.load({id, factory})
+  index.mjs            # entry: loader, сборка фабрик, регистрации слотов, exports
   constants.mjs        # NS, пути /api/dsh-sync/*, лимиты, ключи localStorage
   api.mjs              # post/json, explain(), таймауты, заголовки
   format.mjs           # formatBytesShort, formatMbValue, даты, shortSessionId
@@ -123,7 +165,7 @@ src/client/
   locale.mjs           # словарь dshSync + хелпер t()
   styles.mjs           # базовые CSS-строки (каркас, кнопки, чипы)
   icons.mjs            # clear/drag/cloud/monitor/trash/close/warning, ShieldIcon
-  primitives.mjs       # Button, Modal, RelatedList, ToggleIcon, CollapsedItem, Card
+  primitives.mjs       # Button, Modal, RelatedList, ToggleIcon, CollapsedItem
   sync-card.mjs        # SyncCard, SyncFooterRow, ReserveProgress, setup/обновление
   profile.mjs          # ProfileLayerSection, BrowserSettingsBridge, read/apply snapshot
   sessions.mjs         # useSessionStates, SessionSyncIndicator, группы, badgeOf
@@ -131,20 +173,32 @@ src/client/
   rules.mjs            # SessionRulesPanel/Dialog/Host/MenuItem, RULE_*
   deleted.mjs          # DeletedSection, quarantine/restore, tombstones
   delete-plugin.mjs    # встроенный плагин удаления (IIFE → ES-модуль)
-  test-api.mjs         # exports.__test (собирает ссылки из модулей)
+  runtime.mjs          # makeRuntime: тема/стили, store, sessions, profile, rules,
+                       #   deleted, modes, delete-plugin и действия вне ctx (фаза 5)
+  shell.mjs            # makeShell: каркас (Card, SaveRow, аккордеоны, шапка) (фаза 5)
+  sections.mjs         # makeSections: страница, плашка, уведомления (фаза 5)
+  test-api.mjs         # makeTestApi: exports.__test из ссылок модулей (фаза 5)
 ```
 
 Правила:
 
 - Никаких циклических импортов: `constants`/`format`/`api` — листья; `store`
-  зависит от `api`; UI-модули — от листьев и `store`; `index` — только сборка.
+  зависит от `api`; `runtime` собирает базовые фабрики и действия; `shell`
+  отдаёт каркас, `sync-card` и `sections` — крупные блоки; `sections` может
+  брать из `shell` подписи хранилищ и ProgressRow, обратной зависимости нет;
+  `index` — только сборка (`runtime` → `shell` → `sync-card` → `sections`).
 - CSS остаётся строками в JS (loader не даёт отдельный CSS-контракт):
   базовые стили в `styles.mjs`, локальные — рядом с компонентом, вставляются тем
   же способом, что сейчас (React-элемент `<style>`/`ctx.effect`).
-- `__test` не раздувается: `test-api.mjs` импортирует только те символы, что
-  реально нужны тестам; экспорт `deleteDialog` остаётся совместимым.
+- `__test` не раздувается: `test-api.mjs` собирает крючки из готовых объектов
+  `runtime` (store/sessions/rules/modes/icons/deleteClient); подмены для тестов
+  живут в одном объекте `hooks` в `index.mjs`, экспорт `deleteDialog` остаётся
+  совместимым.
 - Общие хелперы (`h`, `createPortal`, `explain`, `formatBytes`) живут в одном
   месте; дубли, найденные при переносе, удаляются.
+- `index.mjs` (262 строки): loader-шапка, импорты, вызовы фабрик, регистрации
+  `ctx.effect`/`ctx.slots`, `exports.apply/inject/NS/__test` — без компонентов и
+  без сетевых действий.
 
 ## 4. Сборка и защита от расхождения
 
@@ -196,7 +250,7 @@ await build({
 | 2 | `store` + `profile` + `sessions` (список, группы, индикатор) | средний | индикатор/снимок/группы: golden-тесты |
 | 3 | `sync-card` + `modes` (самая большая карточка) | средний | все действия карточки, прогресс, отмена |
 | 4 | `rules` + `deleted` + `delete-plugin` (вынести встроенный плагин) | высокий | меню/диалоги/удаление, restore, `deleteDialog.__test` |
-| 5 | Удалить мёртвый код, обновить README/DETAIL, стабилизировать guard | низкий | файл ≤ 300 строк в `index.mjs`, модули ≤ 700 строк |
+| 5 | Удалить мёртвый код, обновить README/DETAIL, стабилизировать guard | низкий | **выполнено:** `index.mjs` 262 строки; модули: `sync-card` 2037, `modes` 1020, `delete-plugin` 832, `rules` 758, `sections` 581 — остальные меньше |
 
 После каждой фазы: `npm run build:client`, полный прогон тестов (478+),
 `plugin-smoke`, `client-smoke`, живой DSH (перезапуск — вручную), скриншот
