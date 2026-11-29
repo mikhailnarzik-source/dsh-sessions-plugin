@@ -248,3 +248,33 @@ test('push и pull уважают выключенный профильный с
     await rm(env.root, { recursive: true, force: true })
   }
 })
+
+test('домашний каталог не создаётся как рабочее пространство и не привязывает сессии', async () => {
+  const env = await makeEnv('home')
+  try {
+    const neutralizer = createNeutralizer({ home: homedir(), dshHome: env.home })
+    await mkdir(env.mirror, { recursive: true })
+    await writeFile(join(env.mirror, 'workspace.json'), JSON.stringify({
+      version: 1,
+      workspaces: [
+        { path: '${HOME}', title: 'Narzik', sessionIds: ['session-home'] },
+        { path: 'E:/DSH', title: 'DSH', sessionIds: ['session-dsh'] },
+      ],
+    }, null, 2))
+    await writeWorkspaceStore(env.home, [
+      { id: 'ws-home', path: homedir(), title: 'Narzik', sessionIds: [] },
+    ])
+
+    const plan = await planWorkspace({ home: env.home, config: env.config, repoDir: env.mirror, neutralizer })
+    assert.equal(plan.mirrorWorkspaces, 2)
+    assert.equal(plan.pendingAttach.length, 0, 'к домашнему каталогу ничего не привязывается')
+    assert.equal(plan.matched.some(item => item.title === 'Narzik'), false)
+
+    await pushWorkspace({ home: env.home, config: env.config, repoDir: env.mirror, neutralizer })
+    const mirror = JSON.parse(await readFile(join(env.mirror, 'workspace.json'), 'utf8'))
+    assert.equal(mirror.workspaces.some(item => item.title === 'Narzik'), false, 'запись из зеркала вычищается')
+    assert.equal(mirror.workspaces.some(item => item.path === '${HOME}'), false)
+  } finally {
+    await rm(env.root, { recursive: true, force: true })
+  }
+})
