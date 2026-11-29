@@ -1,0 +1,34 @@
+{
+  "scenario": "yandex-sync",
+  "note": "журнал запросов сервера; снят до рефакторинга 1.0.97",
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/v1/disk/resources?path=%2Fdsh-sync&limit=1000&sort=name",
+      "host": "cloud-api.yandex.net",
+      "headers": {
+        "authorization": "OAuth golden-token"
+      },
+      "requestBytes": 0,
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/v1/disk/resources/download?path=%2Fdsh-sync%2Fprojects.json",
+      "host": "cloud-api.yandex.net",
+      "headers": {
+        "authorization": "OAuth golden-token"
+      },
+      "requestBytes": 0,
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/transfer/download?path=%2Fdsh-sync%2Fprojects.json",
+      "host": "local-transfer",
+      "headers": {},
+      "requestBytes": 0,
+      "status": 200
+    }
+  ]
+}

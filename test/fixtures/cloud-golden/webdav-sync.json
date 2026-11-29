@@ -1,0 +1,29 @@
+{
+  "scenario": "webdav-sync",
+  "note": "журнал запросов сервера; снят до рефакторинга 1.0.97",
+  "requests": [
+    {
+      "method": "PROPFIND",
+      "path": "/dsh-sync/",
+      "host": "webdav.yandex.ru",
+      "headers": {
+        "authorization": "Basic Z29sZGVuLXVzZXI6Z29sZGVuLXBhc3M=",
+        "content-type": "application/xml; charset=utf-8",
+        "content-length": "153",
+        "depth": "1"
+      },
+      "requestBytes": 153,
+      "status": 207
+    },
+    {
+      "method": "GET",
+      "path": "/dsh-sync/projects.json",
+      "host": "webdav.yandex.ru",
+      "headers": {
+        "authorization": "Basic Z29sZGVuLXVzZXI6Z29sZGVuLXBhc3M="
+      },
+      "requestBytes": 0,
+      "status": 200
+    }
+  ]
+}

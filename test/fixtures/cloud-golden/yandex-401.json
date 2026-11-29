@@ -1,0 +1,16 @@
+{
+  "scenario": "yandex-401",
+  "note": "журнал запросов сервера; снят до рефакторинга 1.0.97",
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/v1/disk/resources?path=%2Fdsh-sync&limit=1000&sort=name",
+      "host": "cloud-api.yandex.net",
+      "headers": {
+        "authorization": "OAuth bad"
+      },
+      "requestBytes": 0,
+      "status": 401
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "scenario": "webdav-commit",
+  "note": "журнал запросов сервера; снят до рефакторинга 1.0.97",
+  "requests": [
+    {
+      "method": "PROPFIND",
+      "path": "/dsh-sync/",
+      "host": "webdav.yandex.ru",
+      "headers": {
+        "authorization": "Basic Z29sZGVuLXVzZXI6Z29sZGVuLXBhc3M=",
+        "content-type": "application/xml; charset=utf-8",
+        "content-length": "153",
+        "depth": "1"
+      },
+      "requestBytes": 153,
+      "status": 207
+    },
+    {
+      "method": "MKCOL",
+      "path": "/dsh-sync/",
+      "host": "webdav.yandex.ru",
+      "headers": {
+        "authorization": "Basic Z29sZGVuLXVzZXI6Z29sZGVuLXBhc3M="
+      },
+      "requestBytes": 0,
+      "status": 201
+    },
+    {
+      "method": "MKCOL",
+      "path": "/dsh-sync/sessions/",
+      "host": "webdav.yandex.ru",
+      "headers": {
+        "authorization": "Basic Z29sZGVuLXVzZXI6Z29sZGVuLXBhc3M="
+      },
+      "requestBytes": 0,
+      "status": 201
+    },
+    {
+      "method": "MKCOL",
+      "path": "/dsh-sync/sessions/p/",
+      "host": "webdav.yandex.ru",
+      "headers": {
+        "authorization": "Basic Z29sZGVuLXVzZXI6Z29sZGVuLXBhc3M="
+      },
+      "requestBytes": 0,
+      "status": 201
+    },
+    {
+      "method": "MKCOL",
+      "path": "/dsh-sync/sessions/p/s-1/",
+      "host": "webdav.yandex.ru",
+      "headers": {
+        "authorization": "Basic Z29sZGVuLXVzZXI6Z29sZGVuLXBhc3M="
+      },
+      "requestBytes": 0,
+      "status": 201
+    },
+    {
+      "method": "PUT",
+      "path": "/dsh-sync/sessions/p/s-1/session.v4.jsonl.zstd",
+      "host": "webdav.yandex.ru",
+      "headers": {
+        "authorization": "Basic Z29sZGVuLXVzZXI6Z29sZGVuLXBhc3M=",
+        "content-length": "6"
+      },
+      "requestBytes": 6,
+      "status": 201
+    }
+  ]
+}
