@@ -1,0 +1,2824 @@
+{
+  "empty": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [],
+      "same": [],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 0,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 0,
+        "mirror": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [],
+          "same": [],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": false,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "only-local": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 2,
+      "onlyCloud": 0,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": ">0",
+      "onlyCloud": 0,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [
+        {
+          "id": "session-golden-local-1",
+          "size": ">0",
+          "projectId": "alpha"
+        },
+        {
+          "id": "session-golden-local-2",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "onlyCloud": [],
+      "same": [],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 0,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 2,
+        "mirror": 0,
+        "counts": {
+          "onlyLocal": 2,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": ">0",
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [
+            {
+              "id": "session-golden-local-1",
+              "size": ">0",
+              "projectId": "alpha"
+            },
+            {
+              "id": "session-golden-local-2",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "onlyCloud": [],
+          "same": [],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": true,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "only-cloud": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 2,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": ">0",
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [
+        {
+          "id": "session-golden-cloud-1",
+          "size": ">0",
+          "projectId": "alpha"
+        },
+        {
+          "id": "session-golden-cloud-2",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "same": [],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 0,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 0,
+        "mirror": 2,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 2,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": ">0",
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [
+            {
+              "id": "session-golden-cloud-1",
+              "size": ">0",
+              "projectId": "alpha"
+            },
+            {
+              "id": "session-golden-cloud-2",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "same": [],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": true,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "same": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": 1,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": ">0",
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [],
+      "same": [
+        {
+          "id": "session-golden-same",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 1,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 1,
+        "mirror": 1,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": ">0",
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [],
+          "same": [
+            {
+              "id": "session-golden-same",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": false,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "local-ahead": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": 0,
+      "localAhead": 1,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": 0,
+      "localAhead": ">0",
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [],
+      "same": [],
+      "localAhead": [
+        {
+          "id": "session-golden-ahead",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 1,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 1,
+        "mirror": 1,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 1,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": ">0",
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [],
+          "same": [],
+          "localAhead": [
+            {
+              "id": "session-golden-ahead",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": true,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "cloud-ahead": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 1,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": ">0",
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [],
+      "same": [],
+      "localAhead": [],
+      "cloudAhead": [
+        {
+          "id": "session-golden-behind",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 1,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 1,
+        "mirror": 1,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 1,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": ">0",
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [],
+          "same": [],
+          "localAhead": [],
+          "cloudAhead": [
+            {
+              "id": "session-golden-behind",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": true,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "conflict": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 1,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": ">0",
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [],
+      "same": [],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [
+        {
+          "id": "session-golden-conflict",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 1,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 1,
+        "mirror": 1,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 1,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": ">0",
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [],
+          "same": [],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [
+            {
+              "id": "session-golden-conflict",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": true,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "mixed": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 1,
+      "onlyCloud": 1,
+      "same": 1,
+      "localAhead": 1,
+      "cloudAhead": 1,
+      "conflicts": 1,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": ">0",
+      "onlyCloud": ">0",
+      "same": ">0",
+      "localAhead": ">0",
+      "cloudAhead": ">0",
+      "conflicts": ">0",
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [
+        {
+          "id": "session-golden-mixed-local",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "onlyCloud": [
+        {
+          "id": "session-golden-mixed-cloud",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "same": [
+        {
+          "id": "session-golden-mixed-same",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "localAhead": [
+        {
+          "id": "session-golden-mixed-ahead",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "cloudAhead": [
+        {
+          "id": "session-golden-mixed-behind",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "conflicts": [
+        {
+          "id": "session-golden-mixed-conflict",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 4,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 5,
+        "mirror": 5,
+        "counts": {
+          "onlyLocal": 1,
+          "onlyCloud": 1,
+          "same": 1,
+          "localAhead": 1,
+          "cloudAhead": 1,
+          "conflicts": 1,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": ">0",
+          "onlyCloud": ">0",
+          "same": ">0",
+          "localAhead": ">0",
+          "cloudAhead": ">0",
+          "conflicts": ">0",
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [
+            {
+              "id": "session-golden-mixed-local",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "onlyCloud": [
+            {
+              "id": "session-golden-mixed-cloud",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "same": [
+            {
+              "id": "session-golden-mixed-same",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "localAhead": [
+            {
+              "id": "session-golden-mixed-ahead",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "cloudAhead": [
+            {
+              "id": "session-golden-mixed-behind",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "conflicts": [
+            {
+              "id": "session-golden-mixed-conflict",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": true,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "mirror-unknown-project": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 1,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": ">0",
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [
+        {
+          "id": "session-golden-known",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "same": [],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 0,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 0,
+        "mirror": 1,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 1,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": ">0",
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [
+            {
+              "id": "session-golden-known",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "same": [],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [
+      "other-project"
+    ],
+    "warnings": [],
+    "hasChanges": true,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "deletion-local": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 1,
+      "same": 1,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": ">0",
+      "same": ">0",
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [
+        {
+          "id": "session-golden-deleted",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "same": [
+        {
+          "id": "session-golden-deleted-keep",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [
+      {
+        "id": "session-golden-deleted",
+        "projectId": "alpha",
+        "size": ">0",
+        "reason": "prune",
+        "humanReason": "удалено локально",
+        "groupChild": false,
+        "title": "Удалённая сессия"
+      }
+    ],
+    "deletionCount": 1,
+    "deletionIds": [
+      "session-golden-deleted"
+    ],
+    "groups": [],
+    "subagents": 0,
+    "known": 2,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 1,
+        "mirror": 2,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 1,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": ">0",
+          "same": ">0",
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [
+            {
+              "id": "session-golden-deleted",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "same": [
+            {
+              "id": "session-golden-deleted-keep",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [
+          {
+            "id": "session-golden-deleted",
+            "projectId": "alpha",
+            "size": ">0",
+            "reason": "prune",
+            "humanReason": "удалено локально",
+            "groupChild": false,
+            "title": "Удалённая сессия"
+          }
+        ],
+        "deletionCount": 1,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": true,
+    "requireConfirmation": {
+      "removed": 1,
+      "count": 1,
+      "known": 2,
+      "groups": [],
+      "subagents": 0,
+      "maxCount": 5,
+      "maxRatio": 0.2,
+      "overCount": false,
+      "overRatio": true,
+      "needsConfirmation": true
+    },
+    "message": "Проверка выполнена: удалений 1 ждёт подтверждения; ничего не изменено."
+  },
+  "deletion-by-tombstone": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 1,
+      "same": 1,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": ">0",
+      "same": ">0",
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [
+        {
+          "id": "session-golden-marked",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "same": [
+        {
+          "id": "session-golden-marked-keep",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [
+      {
+        "id": "session-golden-marked",
+        "projectId": "alpha",
+        "size": ">0",
+        "reason": "manual",
+        "humanReason": "отметка другого устройства",
+        "groupChild": false,
+        "title": "Без названия"
+      }
+    ],
+    "deletionCount": 1,
+    "deletionIds": [
+      "session-golden-marked"
+    ],
+    "groups": [],
+    "subagents": 0,
+    "known": 2,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 1,
+        "mirror": 2,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 1,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": ">0",
+          "same": ">0",
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [
+            {
+              "id": "session-golden-marked",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "same": [
+            {
+              "id": "session-golden-marked-keep",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [
+          {
+            "id": "session-golden-marked",
+            "projectId": "alpha",
+            "size": ">0",
+            "reason": "manual",
+            "humanReason": "отметка другого устройства",
+            "groupChild": false,
+            "title": "Без названия"
+          }
+        ],
+        "deletionCount": 1,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": true,
+    "requireConfirmation": {
+      "removed": 1,
+      "count": 1,
+      "known": 2,
+      "groups": [],
+      "subagents": 0,
+      "maxCount": 5,
+      "maxRatio": 0.2,
+      "overCount": false,
+      "overRatio": true,
+      "needsConfirmation": true
+    },
+    "message": "Проверка выполнена: удалений 1 ждёт подтверждения; ничего не изменено."
+  },
+  "group-child-missing": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 1,
+      "same": 1,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": ">0",
+      "same": ">0",
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [
+        {
+          "id": "session-golden-child",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "same": [
+        {
+          "id": "session-golden-parent",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 2,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 1,
+        "mirror": 2,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 1,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": ">0",
+          "same": ">0",
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [
+            {
+              "id": "session-golden-child",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "same": [
+            {
+              "id": "session-golden-parent",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 1,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": true,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "group-cascade": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 2,
+      "same": 1,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": ">0",
+      "same": ">0",
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [
+        {
+          "id": "session-golden-group-child",
+          "size": ">0",
+          "projectId": "alpha"
+        },
+        {
+          "id": "session-golden-group-parent",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "same": [
+        {
+          "id": "session-golden-group-keep",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [
+      {
+        "id": "session-golden-group-child",
+        "projectId": "alpha",
+        "size": ">0",
+        "reason": "children",
+        "humanReason": "удалено вместе с родителем",
+        "groupChild": true,
+        "parent": "session-golden-group-parent",
+        "title": "Без названия"
+      },
+      {
+        "id": "session-golden-group-parent",
+        "projectId": "alpha",
+        "size": ">0",
+        "reason": "prune",
+        "humanReason": "удалено локально",
+        "groupChild": false,
+        "title": "Без названия"
+      }
+    ],
+    "deletionCount": 2,
+    "deletionIds": [
+      "session-golden-group-child",
+      "session-golden-group-parent"
+    ],
+    "groups": [
+      {
+        "projectId": "alpha",
+        "parent": "session-golden-group-parent",
+        "children": [
+          "session-golden-group-child"
+        ],
+        "size": ">0"
+      }
+    ],
+    "subagents": 1,
+    "known": 3,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 1,
+        "mirror": 3,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 2,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": ">0",
+          "same": ">0",
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [
+            {
+              "id": "session-golden-group-child",
+              "size": ">0",
+              "projectId": "alpha"
+            },
+            {
+              "id": "session-golden-group-parent",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "same": [
+            {
+              "id": "session-golden-group-keep",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [
+          {
+            "id": "session-golden-group-child",
+            "projectId": "alpha",
+            "size": ">0",
+            "reason": "children",
+            "humanReason": "удалено вместе с родителем",
+            "groupChild": true,
+            "parent": "session-golden-group-parent",
+            "title": "Без названия"
+          },
+          {
+            "id": "session-golden-group-parent",
+            "projectId": "alpha",
+            "size": ">0",
+            "reason": "prune",
+            "humanReason": "удалено локально",
+            "groupChild": false,
+            "title": "Без названия"
+          }
+        ],
+        "deletionCount": 2,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": true,
+    "requireConfirmation": {
+      "removed": 2,
+      "count": 2,
+      "known": 3,
+      "groups": [
+        {
+          "projectId": "alpha",
+          "parent": "session-golden-group-parent",
+          "children": [
+            "session-golden-group-child"
+          ],
+          "size": ">0"
+        }
+      ],
+      "subagents": 1,
+      "maxCount": 5,
+      "maxRatio": 0.2,
+      "overCount": false,
+      "overRatio": true,
+      "needsConfirmation": true
+    },
+    "message": "Проверка выполнена: удалений 2 ждёт подтверждения; ничего не изменено."
+  },
+  "deletion-blocked": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 1,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": ">0",
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [
+        {
+          "id": "session-golden-blocked",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "same": [],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 1,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 0,
+        "mirror": 1,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 1,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": ">0",
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [
+            {
+              "id": "session-golden-blocked",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "same": [],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0,
+        "warning": "каталог сессий проекта недоступен — удаление из зеркала пропущено"
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [
+      "alpha: каталог сессий проекта недоступен — удаление из зеркала пропущено"
+    ],
+    "hasChanges": true,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "duplicates-local": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 2,
+      "onlyCloud": 0,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 1
+    },
+    "sizes": {
+      "onlyLocal": ">0",
+      "onlyCloud": 0,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": ">0"
+    },
+    "buckets": {
+      "onlyLocal": [
+        {
+          "id": "session-golden-copy-a",
+          "size": ">0",
+          "projectId": "alpha"
+        },
+        {
+          "id": "session-golden-copy-b",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "onlyCloud": [],
+      "same": [],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": [
+        {
+          "id": "session-golden-copy-b",
+          "size": ">0",
+          "canonicalId": "session-golden-copy-a",
+          "match": "contentHash",
+          "events": 1,
+          "contentHash": "d1392aaa915ec8c5fac2d3466b7a24302671c5fdc4a677b6acd8ebc97bb68734",
+          "projectId": "alpha"
+        }
+      ]
+    },
+    "duplicates": {
+      "count": 1,
+      "groups": [
+        {
+          "projectId": "alpha",
+          "canonicalId": "session-golden-copy-a",
+          "match": "contentHash",
+          "sessions": [
+            {
+              "id": "session-golden-copy-a",
+              "side": "local",
+              "sizeBytes": ">0",
+              "events": 1,
+              "canonical": true
+            },
+            {
+              "id": "session-golden-copy-b",
+              "side": "local",
+              "sizeBytes": ">0",
+              "events": 1,
+              "canonical": false
+            }
+          ],
+          "contentHash": "d1392aaa915ec8c5fac2d3466b7a24302671c5fdc4a677b6acd8ebc97bb68734"
+        }
+      ],
+      "byContentHash": 1,
+      "byEventsBytes": 0,
+      "bytes": ">0"
+    },
+    "duplicateCount": 1,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 0,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 2,
+        "mirror": 0,
+        "counts": {
+          "onlyLocal": 2,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 1
+        },
+        "sizes": {
+          "onlyLocal": ">0",
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": ">0"
+        },
+        "buckets": {
+          "onlyLocal": [
+            {
+              "id": "session-golden-copy-a",
+              "size": ">0",
+              "projectId": "alpha"
+            },
+            {
+              "id": "session-golden-copy-b",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "onlyCloud": [],
+          "same": [],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": [
+            {
+              "id": "session-golden-copy-b",
+              "size": ">0",
+              "canonicalId": "session-golden-copy-a",
+              "match": "contentHash",
+              "events": 1,
+              "contentHash": "d1392aaa915ec8c5fac2d3466b7a24302671c5fdc4a677b6acd8ebc97bb68734",
+              "projectId": "alpha"
+            }
+          ]
+        },
+        "duplicates": {
+          "count": 1,
+          "groups": [
+            {
+              "canonicalId": "session-golden-copy-a",
+              "match": "contentHash",
+              "sessions": [
+                {
+                  "id": "session-golden-copy-a",
+                  "side": "local",
+                  "sizeBytes": ">0",
+                  "events": 1,
+                  "canonical": true
+                },
+                {
+                  "id": "session-golden-copy-b",
+                  "side": "local",
+                  "sizeBytes": ">0",
+                  "events": 1,
+                  "canonical": false
+                }
+              ],
+              "contentHash": "d1392aaa915ec8c5fac2d3466b7a24302671c5fdc4a677b6acd8ebc97bb68734"
+            }
+          ],
+          "byContentHash": 1,
+          "byEventsBytes": 0,
+          "bytes": ">0"
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": true,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено. Дублей: 1 (копии, можно оставить одну)."
+  },
+  "duplicates-mirror": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 1,
+      "onlyCloud": 1,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 1
+    },
+    "sizes": {
+      "onlyLocal": ">0",
+      "onlyCloud": ">0",
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": ">0"
+    },
+    "buckets": {
+      "onlyLocal": [
+        {
+          "id": "session-golden-dup-local",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "onlyCloud": [
+        {
+          "id": "session-golden-dup-cloud",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "same": [],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": [
+        {
+          "id": "session-golden-dup-local",
+          "size": ">0",
+          "canonicalId": "session-golden-dup-cloud",
+          "match": "contentHash",
+          "events": 1,
+          "contentHash": "d1392aaa915ec8c5fac2d3466b7a24302671c5fdc4a677b6acd8ebc97bb68734",
+          "projectId": "alpha"
+        }
+      ]
+    },
+    "duplicates": {
+      "count": 1,
+      "groups": [
+        {
+          "projectId": "alpha",
+          "canonicalId": "session-golden-dup-cloud",
+          "match": "contentHash",
+          "sessions": [
+            {
+              "id": "session-golden-dup-cloud",
+              "side": "mirror",
+              "sizeBytes": ">0",
+              "events": 1,
+              "canonical": true
+            },
+            {
+              "id": "session-golden-dup-local",
+              "side": "local",
+              "sizeBytes": ">0",
+              "events": 1,
+              "canonical": false
+            }
+          ],
+          "contentHash": "d1392aaa915ec8c5fac2d3466b7a24302671c5fdc4a677b6acd8ebc97bb68734"
+        }
+      ],
+      "byContentHash": 1,
+      "byEventsBytes": 0,
+      "bytes": ">0"
+    },
+    "duplicateCount": 1,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 0,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 1,
+        "mirror": 1,
+        "counts": {
+          "onlyLocal": 1,
+          "onlyCloud": 1,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 1
+        },
+        "sizes": {
+          "onlyLocal": ">0",
+          "onlyCloud": ">0",
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": ">0"
+        },
+        "buckets": {
+          "onlyLocal": [
+            {
+              "id": "session-golden-dup-local",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "onlyCloud": [
+            {
+              "id": "session-golden-dup-cloud",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "same": [],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": [
+            {
+              "id": "session-golden-dup-local",
+              "size": ">0",
+              "canonicalId": "session-golden-dup-cloud",
+              "match": "contentHash",
+              "events": 1,
+              "contentHash": "d1392aaa915ec8c5fac2d3466b7a24302671c5fdc4a677b6acd8ebc97bb68734",
+              "projectId": "alpha"
+            }
+          ]
+        },
+        "duplicates": {
+          "count": 1,
+          "groups": [
+            {
+              "canonicalId": "session-golden-dup-cloud",
+              "match": "contentHash",
+              "sessions": [
+                {
+                  "id": "session-golden-dup-cloud",
+                  "side": "mirror",
+                  "sizeBytes": ">0",
+                  "events": 1,
+                  "canonical": true
+                },
+                {
+                  "id": "session-golden-dup-local",
+                  "side": "local",
+                  "sizeBytes": ">0",
+                  "events": 1,
+                  "canonical": false
+                }
+              ],
+              "contentHash": "d1392aaa915ec8c5fac2d3466b7a24302671c5fdc4a677b6acd8ebc97bb68734"
+            }
+          ],
+          "byContentHash": 1,
+          "byEventsBytes": 0,
+          "bytes": ">0"
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": true,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено. Дублей: 1 (копии, можно оставить одну)."
+  },
+  "local-mode": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 1,
+      "onlyCloud": 0,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": ">0",
+      "onlyCloud": 0,
+      "same": 0,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [
+        {
+          "id": "session-golden-normal",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "onlyCloud": [],
+      "same": [],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 0,
+    "localSkipped": 1,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 1,
+        "mirror": 0,
+        "counts": {
+          "onlyLocal": 1,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": ">0",
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [
+            {
+              "id": "session-golden-normal",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "onlyCloud": [],
+          "same": [],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 1
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": true,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "format-newer": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": 1,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": ">0",
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [],
+      "same": [
+        {
+          "id": "session-golden-format",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 1,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 1,
+        "mirror": 1,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": ">0",
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [],
+          "same": [
+            {
+              "id": "session-golden-format",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [
+      "зеркало использует более новый формат логов (v5, поддерживается v4) — обновите DSH"
+    ],
+    "hasChanges": false,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "version-newer": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": 1,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": ">0",
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [],
+      "same": [
+        {
+          "id": "session-golden-version",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 1,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 1,
+        "mirror": 1,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": ">0",
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [],
+          "same": [
+            {
+              "id": "session-golden-version",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [
+      "зеркало синхронизировалось более новой версией DSH (9.9.9, у вас 1.0.0)"
+    ],
+    "hasChanges": false,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "version-prerelease": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": 1,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": ">0",
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [],
+      "same": [
+        {
+          "id": "session-golden-alpha",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 1,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 1,
+        "mirror": 1,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": ">0",
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [],
+          "same": [
+            {
+              "id": "session-golden-alpha",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": false,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  },
+  "version-same": {
+    "ok": true,
+    "action": "plan",
+    "readOnly": true,
+    "mode": "read-only",
+    "counts": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": 1,
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "sizes": {
+      "onlyLocal": 0,
+      "onlyCloud": 0,
+      "same": ">0",
+      "localAhead": 0,
+      "cloudAhead": 0,
+      "conflicts": 0,
+      "duplicates": 0
+    },
+    "buckets": {
+      "onlyLocal": [],
+      "onlyCloud": [],
+      "same": [
+        {
+          "id": "session-golden-same-version",
+          "size": ">0",
+          "projectId": "alpha"
+        }
+      ],
+      "localAhead": [],
+      "cloudAhead": [],
+      "conflicts": [],
+      "duplicates": []
+    },
+    "duplicates": {
+      "count": 0,
+      "groups": [],
+      "byContentHash": 0,
+      "byEventsBytes": 0,
+      "bytes": 0
+    },
+    "duplicateCount": 0,
+    "deletions": [],
+    "deletionCount": 0,
+    "deletionIds": [],
+    "groups": [],
+    "subagents": 0,
+    "known": 1,
+    "localSkipped": 0,
+    "projects": [
+      {
+        "id": "alpha",
+        "path": "<projectPath>",
+        "local": 1,
+        "mirror": 1,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "sizes": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": ">0",
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "buckets": {
+          "onlyLocal": [],
+          "onlyCloud": [],
+          "same": [
+            {
+              "id": "session-golden-same-version",
+              "size": ">0",
+              "projectId": "alpha"
+            }
+          ],
+          "localAhead": [],
+          "cloudAhead": [],
+          "conflicts": [],
+          "duplicates": []
+        },
+        "duplicates": {
+          "count": 0,
+          "groups": [],
+          "byContentHash": 0,
+          "byEventsBytes": 0,
+          "bytes": 0
+        },
+        "deletions": [],
+        "deletionCount": 0,
+        "protected": {
+          "childrenMissing": 0,
+          "orphansProtected": 0,
+          "localMirrorProtected": 0
+        },
+        "localSkipped": 0
+      }
+    ],
+    "unknownProjects": [],
+    "warnings": [],
+    "hasChanges": false,
+    "message": "Проверка выполнена: удалений нет; ничего не изменено."
+  }
+}

@@ -75,15 +75,29 @@ assert.equal(run.status, 200)
 assert.equal(typeof run.body.ok, 'boolean')
 assert.equal(typeof run.body.message, 'string')
 
-// 5а. «Проверить»: план шести корзин, только чтение; удаление без подтверждения
-// маршрут отклоняет с понятным кодом.
+// 5а. «Проверить»: план семи корзин, только чтение; удаление без подтверждения
+// маршрут отклоняет с понятным кодом. Формат полей — контракт с карточкой
+// «Проверить» и CLI (аудит 23, п. 6: движок плана тот же, что у push/pull).
+const PLAN_BUCKETS = ['onlyLocal', 'onlyCloud', 'same', 'localAhead', 'cloudAhead', 'conflicts', 'duplicates']
 const lastRunFile = join(home, 'dsh-sync', 'last-run.json')
 const lastRunBefore = existsSync(lastRunFile) ? await readFile(lastRunFile, 'utf8') : ''
 const planCall = await call('/api/dsh-sync/plan', {})
 assert.equal(planCall.status, 200)
 assert.equal(planCall.body.ok, true)
 assert.equal(planCall.body.readOnly, true, 'план помечен как read-only')
-assert.ok(planCall.body.counts !== undefined, 'корзины плана пришли')
+assert.equal(planCall.body.action, 'plan')
+assert.ok(['child', 'host'].includes(planCall.body.mode), `режим построения плана: ${planCall.body.mode}`)
+assert.equal(typeof planCall.body.counts, 'object', 'корзины плана пришли')
+assert.deepEqual(Object.keys(planCall.body.counts), PLAN_BUCKETS, 'все семь корзин в ответе host')
+assert.deepEqual(Object.keys(planCall.body.sizes), PLAN_BUCKETS)
+assert.deepEqual(Object.keys(planCall.body.buckets), PLAN_BUCKETS)
+assert.ok(Array.isArray(planCall.body.deletions), 'список удалений — массив')
+assert.equal(typeof planCall.body.deletionCount, 'number')
+assert.ok(Array.isArray(planCall.body.deletionIds))
+assert.equal(typeof planCall.body.duplicates, 'object', 'подробности дублей пришли')
+assert.equal(typeof planCall.body.duplicateCount, 'number')
+assert.ok(Array.isArray(planCall.body.projects), 'проекты плана пришли')
+assert.ok(Array.isArray(planCall.body.warnings))
 assert.match(planCall.body.message, /ничего не изменено/)
 const lastRunAfter = existsSync(lastRunFile) ? await readFile(lastRunFile, 'utf8') : ''
 assert.equal(lastRunAfter, lastRunBefore, 'план не меняет журнал запусков')
