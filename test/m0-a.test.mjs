@@ -217,8 +217,8 @@ test('H1: строка без данных снимка получает «жд�
   assert.equal(node.props.role, 'img')
   assert.equal(node.props.tabIndex, 0, 'доступен с клавиатуры')
   assert.match(node.props['aria-describedby'], /session-unknown/, 'подсказка привязана к этому id')
-  assert.match(node.props.title, /Облачная сессия/, 'подпись говорит про облачную сессию')
-  assert.match(node.props.title, /Ещё не уходила в зеркало/, 'причина понятна: сессия не уходила в облако')
+  assert.match(node.props['aria-label'], /Облачная сессия/, 'подпись говорит про облачную сессию')
+  assert.match(node.props['aria-label'], /Ещё не уходила в зеркало/, 'причина понятна: сессия не уходила в облако')
 
   const bar = walk(node).find((child) => String(child.props?.className ?? '') === 'dshs-ind-bar-fill dshs-ind-bar-fill-pending')
   assert.ok(bar, 'полоса pending нарисована')

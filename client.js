@@ -612,9 +612,9 @@ window.__ModuleLoader__.load({
             // Облако 26×18 со свечением + полоса 24×3 (радиус 1.5) под ним.
             // Локальная сессия — монитор 20×16 без полосы. Свечение и анимации
             // выключаются при prefers-reduced-motion, заполнение остаётся.
-            '.dshs-ind{position:relative;display:inline-flex;flex-direction:column;align-items:center;gap:2px;flex:0 0 auto;width:26px;padding:0;border:0;background:transparent;line-height:0;outline:none}',
+            '.dshs-ind{position:relative;display:inline-flex;flex-direction:column;align-items:center;gap:2px;flex:0 0 auto;width:26px;padding:0;border:0;background:transparent;line-height:0;outline:none;margin-right:8px}',
             '.dshs-ind:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px;border-radius:6px}',
-            '.dshs-ind-cloud{position:relative;display:block;width:26px;height:18px;filter:drop-shadow(0 0 2.5px var(--dshs-ind-glow,transparent))}',
+            '.dshs-ind-cloud{position:relative;display:block;width:26px;height:18px;filter:drop-shadow(0 0 3px var(--dshs-ind-glow,transparent))}',
             '.dshs-ind[data-state="synced"]{--dshs-ind-glow:rgba(72,130,255,0.55)}',
             '.dshs-ind[data-state="pending"]{--dshs-ind-glow:rgba(247,190,76,0.45)}',
             '.dshs-ind[data-state="exchanging"]{--dshs-ind-glow:rgba(72,130,255,0.6)}',
@@ -633,7 +633,7 @@ window.__ModuleLoader__.load({
             // заливку без анимации иначе не отличить от synced.
             '.dshs-ind-bang{position:absolute;right:0;top:-1px;font-size:10px;line-height:12px;font-weight:800;color:#EC6064;text-shadow:0 0 6px rgba(236,96,100,.75)}',
             '.dshs-ind-run{position:absolute;top:0;left:0;width:3px;height:3px;border-radius:50%;background:#EAF6FF}',
-            '.dshs-ind-tip{position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);z-index:5;max-width:240px;padding:5px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:var(--dsw-alias-bg-layer-2,#22242a);color:var(--dsw-alias-label-primary,#f2f2f2);font-size:11px;line-height:15px;font-weight:500;white-space:normal;text-align:left;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s ease}',
+            '.dshs-ind-tip{position:fixed;left:0;top:0;z-index:2147482000;max-width:264px;padding:5px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:var(--dsw-alias-bg-layer-2,#22242a);color:var(--dsw-alias-label-primary,#f2f2f2);font-size:11px;line-height:15px;font-weight:500;white-space:normal;text-align:left;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s ease}',
             '.dshs-ind:hover .dshs-ind-tip,.dshs-ind:focus-visible .dshs-ind-tip{opacity:1;visibility:visible}',
             '@keyframes dshs-ind-pulse{0%,100%{opacity:.95;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}',
             '@keyframes dshs-ind-run{0%{transform:translateX(0)}100%{transform:translateX(21px)}}',
@@ -4479,12 +4479,34 @@ function CollapsedItem({ title, summary, badge, children }) {
     }
 
     /** SVG облака 26×18 с заполнением по проценту и свечением состояния. */
+    /**
+     * Поставить подсказку индикатора так, чтобы она не уходила за край окна:
+     * справа от иконки, а если не влезает — слева; по вертикали прижимается.
+     */
+    function placeIndicatorTip(el) {
+      const tip = el?.querySelector?.('.dshs-ind-tip');
+      if (!tip) return;
+      const rect = el.getBoundingClientRect();
+      const width = tip.offsetWidth || 240;
+      const height = tip.offsetHeight || 56;
+      const pad = 8;
+      const viewportWidth = window.innerWidth;
+      const viewportHeight = window.innerHeight;
+      let left = rect.right + 8;
+      if (left + width > viewportWidth - pad) left = rect.left - width - 8;
+      if (left < pad) left = pad;
+      if (left + width > viewportWidth - pad) left = Math.max(pad, viewportWidth - width - pad);
+      let top = rect.top + rect.height / 2 - height / 2;
+      if (top < pad) top = pad;
+      if (top + height > viewportHeight - pad) top = Math.max(pad, viewportHeight - height - pad);
+      tip.style.left = `${Math.round(left)}px`;
+      tip.style.top = `${Math.round(top)}px`;
+    }
     function syncCloudShape(session, spec, code) {
       const percent = Math.max(0, Math.min(100, Number(spec.percent) || 0));
       const rawId = String(session?.id ?? 'session').replace(/[^A-Za-z0-9_-]+/g, '');
       const fillId = `dshs-ind-fill-${rawId}`;
       const clipId = `dshs-ind-clip-${rawId}`;
-      const path = 'M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.1 9.2 4.5 4.5 0 0 0 7 18Z';
       const fill = spec.fill === 'gradient'
         ? `url(#${fillId})`
         : spec.fill === 'amber' ? INDICATOR_COLORS.amber
@@ -4505,28 +4527,25 @@ function CollapsedItem({ title, summary, badge, children }) {
           { key: 'defs' },
           h(
             'linearGradient',
-            { id: fillId, x1: '0', y1: '0', x2: '1', y2: '0' },
+            { id: fillId, x1: '0', y1: '0', x2: '1', y2: '1' },
             h('stop', { offset: '0', stopColor: INDICATOR_COLORS.brandFrom }),
             h('stop', { offset: '1', stopColor: INDICATOR_COLORS.brandTo }),
           ),
           h('clipPath', { id: clipId }, h('rect', { x: 0, y: 0, width: (percent / 100) * 24, height: 24 })),
         ),
-        h('path', {
-          key: 'outline',
-          d: path,
-          fill: 'rgba(126,134,148,0.14)',
-          stroke: 'rgba(126,134,148,0.55)',
-          strokeWidth: 1.3,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-        }),
-        h('path', {
-          key: 'fill',
-          d: path,
-          fill,
-          'clip-path': `url(#${clipId})`,
-          opacity: code === 'offline' ? 0.9 : 1,
-        }),
+        h(
+          'g',
+          {
+            key: 'shape',
+            fill,
+            'clip-path': `url(#${clipId})`,
+            opacity: code === 'offline' ? 0.9 : 1,
+          },
+          h('circle', { key: 'l', cx: 6.4, cy: 14.6, r: 4.2 }),
+          h('circle', { key: 'c', cx: 11.2, cy: 10.4, r: 5.6 }),
+          h('circle', { key: 'r', cx: 17, cy: 14.2, r: 3.8 }),
+          h('rect', { key: 'base', x: 2.6, y: 15.2, width: 16.6, height: 4.2, rx: 2.1 }),
+        ),
         spec.crossed === true
           ? h('path', {
               key: 'cross',
@@ -4614,7 +4633,8 @@ function CollapsedItem({ title, summary, badge, children }) {
           'data-state': code,
           role: 'img',
           tabIndex: 0,
-          title: tip,
+          onMouseEnter: (event) => placeIndicatorTip(event.currentTarget),
+          onFocus: (event) => placeIndicatorTip(event.currentTarget),
           'aria-label': tip,
           'aria-describedby': tipId,
         },

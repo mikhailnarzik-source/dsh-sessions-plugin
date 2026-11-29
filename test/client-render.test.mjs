@@ -777,17 +777,17 @@ test('индикатор в списке: облако 26×18 + полоса 24�
   const offlinePaths = walk(byState.get('offline')).filter((node) => node.type === 'path' && node.props.stroke === '#7E8694' && node.props.strokeWidth === 1.8)
   assert.equal(offlinePaths.length, 2, 'облако offline перечёркнуто')
 
-  // Клавиатурный фокус и подсказка (title + aria) у каждого индикатора.
+  // Клавиатурный фокус и подсказка (tooltip-элемент + aria) у каждого индикатора.
   for (const node of indicatorNodes) {
     assert.equal(node.props.tabIndex, 0, 'индикатор доступен с клавиатуры')
     assert.equal(node.props.role, 'img')
-    assert.equal(typeof node.props.title, 'string')
-    assert.ok(node.props.title.length > 10, 'подсказка содержательна')
-    assert.equal(node.props['aria-label'], node.props.title, 'aria совпадает с title')
-    assert.match(node.props.title, /Облачная сессия|Локальная сессия/)
+    assert.equal(typeof node.props['aria-label'], 'string')
+    assert.ok(node.props['aria-label'].length > 10, 'подсказка содержательна')
+    assert.match(node.props['aria-label'], /Облачная сессия|Локальная сессия/)
     const tipNode = walk(node).find((child) => String(child.props?.className ?? '') === 'dshs-ind-tip')
     assert.ok(tipNode, 'всплывающая подсказка отрисована')
     assert.equal(tipNode.props.id, node.props['aria-describedby'])
+    assert.equal(textOf(tipNode), node.props['aria-label'], 'текст подсказки совпадает с aria-label')
   }
   const syncedTip = walk(byState.get('synced')).find((node) => String(node.props?.className ?? '') === 'dshs-ind-tip')
   assert.match(textOf(syncedTip), /последняя синхронизация 2026-11-23 20:41/)
