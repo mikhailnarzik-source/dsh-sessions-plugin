@@ -1,0 +1,45 @@
+/**
+ * Константы клиента: пространство имён и маршруты host-части.
+ *
+ * Часть браузерной половины dsh-sessions (Task 6, фаза 1).
+ * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
+ */
+export const NS = 'dshSync';
+export const STATE_PATH = '/api/dsh-sync/state';
+export const CONFIG_PATH = '/api/dsh-sync/config';
+export const RUN_PATH = '/api/dsh-sync/run';
+    // План «Проверить»: только чтение.
+export const PLAN_PATH = '/api/dsh-sync/plan';
+    // Подтверждённые удаления: единственный путь удаления из зеркала.
+export const PRUNE_PATH = '/api/dsh-sync/prune';
+export const CREATE_REPO_PATH = '/api/dsh-sync/create-repo';
+export const DIAG_PATH = '/api/dsh-sync/diagnostics';
+export const UPDATE_PATH = '/api/dsh-sync/update';
+export const UPDATE_APPLY_PATH = '/api/dsh-sync/update/apply';
+export const SESSION_MODE_PATH = '/api/dsh-sync/session-mode';
+export const SESSION_CLOUD_COPY_PATH = '/api/dsh-sync/session-cloud-copy';
+    // «Убрать облачные копии локальных сессий»: миграция «локальная навсегда».
+export const LOCAL_ONLY_MIGRATION_PATH = '/api/dsh-sync/local-only-migration';
+export const PROFILE_PATH = '/api/dsh-sync/profile';
+export const PROFILE_APPLY_PATH = '/api/dsh-sync/profile/apply';
+export const BROWSER_SETTINGS_PATH = '/api/dsh-sync/browser-settings';
+export const TOMBSTONES_PATH = '/api/dsh-sync/tombstones';
+export const RESTORE_PATH = '/api/dsh-sync/restore';
+    // «Найти дубли»: только чтение — группы копий и канонический id.
+export const DUPLICATES_PATH = '/api/dsh-sync/duplicates';
+    // «Убрать дубли в карантин»: подтверждённое действие (канонические не трогаем).
+export const DUPLICATES_QUARANTINE_PATH = '/api/dsh-sync/duplicates/quarantine';
+export const SECONDARY_INIT_PATH = '/api/dsh-sync/secondary-init';
+    // Отмена полной сверки резерва. Прогресс приходит в /state полем
+    // `secondary.init`, поэтому полоса обновляется существующим опросом
+    // состояния (GET /secondary-init/status — для внешнего наблюдения).
+export const SECONDARY_INIT_CANCEL_PATH = '/api/dsh-sync/secondary-init/cancel';
+    // Лёгкая сверка резерва: PROPFIND + profile/manifest.json без скачивания
+    // логов. Ответ: { ok, local, cloud, onlyLocal, onlyCloud, differ, code }.
+export const SECONDARY_PROBE_PATH = '/api/dsh-sync/secondary-probe';
+    // M4: онбординг нового устройства. GET — только чтение, без секретов.
+export const ONBOARDING_PATH = '/api/dsh-sync/onboarding';
+    // M6: правила сессий. GET — сводка и разбор по сессиям, POST — правка.
+export const SESSION_RULES_PATH = '/api/dsh-sync/session-rules';
+    // «Проверить правила»: только чтение — корзины, источники, конфликты.
+export const SESSION_RULES_VERIFY_PATH = '/api/dsh-sync/session-rules/verify';

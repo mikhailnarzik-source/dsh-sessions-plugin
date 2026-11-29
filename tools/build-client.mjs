@@ -18,8 +18,7 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -30,6 +29,17 @@ const BASELINE = join(ROOT, 'tools', 'client-artifact.json')
 
 export const EXTERNALS = ['react', 'react-dom']
 
+/**
+ * Шапка артефакта: esbuild удаляет комментарии исходника (legalComments: none),
+ * а loader-контракт требует, чтобы client.js начинался с блока-комментария.
+ */
+export const ARTIFACT_BANNER = `/**
+ * Browser half of \`dsh-sync\` — артефакт сборки.
+ *
+ * Собран из src/client/*.mjs (Task 6, фаза 1): node tools/build-client.mjs.
+ * Не править вручную: guard test/client-build.test.mjs сверяет SHA-256.
+ */`
+
 export const BUILD_OPTIONS = Object.freeze({
   bundle: true,
   format: 'iife',
@@ -38,12 +48,23 @@ export const BUILD_OPTIONS = Object.freeze({
   external: EXTERNALS,
   charset: 'utf8',
   legalComments: 'none',
+  banner: { js: ARTIFACT_BANNER },
   logLevel: 'warning',
   write: false,
 })
 
+/** Нормализация EOL: на Windows git (core.autocrlf=true) отдаёт файл с CRLF. */
+export function normalizeEol(text) {
+  return String(text).replace(/\r\n?/g, '\n')
+}
+
+/** Длина текста в нормализованных EOL: в baseline поле bytes. */
+export function textBytes(text) {
+  return normalizeEol(text).length
+}
+
 export function sha256(text) {
-  return createHash('sha256').update(text, 'utf8').digest('hex')
+  return createHash('sha256').update(normalizeEol(text), 'utf8').digest('hex')
 }
 
 async function loadEsbuild() {
@@ -131,14 +152,14 @@ async function main(argv) {
     console.log(`собрано: ${target} (${built.length} байт)`)
     process.exit(0)
   }
-  const temp = await mkdtemp(join(tmpdir(), 'dsh-client-build-'))
+  // Временный файл — рядом с артефактом: rename в другой том (tmpdir на C:,
+  // проект на E:) падает с EXDEV и оставляет client.js удалённым.
+  const tempFile = join(ROOT, `.client.js.tmp-${process.pid}`)
   try {
-    const tempFile = join(temp, 'client.js')
     await writeFile(tempFile, built, 'utf8')
-    await rm(ARTIFACT, { force: true })
-    await (await import('node:fs/promises')).rename(tempFile, ARTIFACT)
+    await rename(tempFile, ARTIFACT)
   } finally {
-    await rm(temp, { recursive: true, force: true })
+    await rm(tempFile, { force: true })
   }
   console.log(`собрано: client.js (${built.length} байт, sha256 ${sha256(built).slice(0, 12)}…)`)
 }
