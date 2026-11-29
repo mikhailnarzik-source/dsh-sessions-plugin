@@ -34,14 +34,19 @@ import { canonicalRestoreId, chooseCanonical, findQuarantineProject, quarantineS
 import { deriveSubagentTitles, resolveSessionTitle, resolveTombstoneTitle } from './lib/titles.mjs'
 import { collectDuplicateGroups, quarantineDuplicates, quarantineSessionCopies } from './lib/sync.mjs'
 import {
+  OUTBOX_DROPPED_FILE,
   OUTBOX_FILE,
-  classifyBackendFailure,
+  OUTBOX_QUARANTINE_FILE,
+  OUTBOX_SHUTDOWN_TIMEOUT_MS,
   backendSupports,
+  classifyBackendFailure,
+  describeOutboxDropped,
   enqueueOutbox,
   flushOutbox,
+  outboxLimitFromConfig,
   outboxSummary,
+  readOutboxDropped,
   unsupportedBackendMessage,
-  OUTBOX_SHUTDOWN_TIMEOUT_MS,
 } from './lib/outbox.mjs'
 import { buildSessionGroups, descendantsOf, rootOf } from './lib/session-groups.mjs'
 import { pullReplicated, pushReplicated, secondaryConfig } from './lib/replica.mjs'
@@ -954,7 +959,23 @@ async function readState(ctx) {
   // полосу «N из M файлов, X из Y МБ, сейчас: файл» и кнопку «Отменить».
   const secondaryActive = secondaryInitSnapshot()
   // H6: очередь невыполненных операций — счётчик «в очереди: N» для панели.
-  const outbox = await outboxSummary(home)
+  // Аудит 23, п.8: лимит из конфига, история вытеснений и карантин битого файла.
+  const outbox = await outboxSummary(home, { limit: outboxLimitFromConfig(config) })
+  const outboxDropped = outbox.dropped === null
+    ? null
+    : { count: outbox.dropped.count, kinds: outbox.dropped.kinds, at: outbox.dropped.at }
+  if (outboxDropped !== null) {
+    // Свежее вытеснение показываем тостом; статус отдаёт поле в любом случае.
+    const age = Date.now() - Date.parse(outboxDropped.at)
+    if (!Number.isFinite(age) || age < 10 * 60_000) pushNotice('error', describeOutboxDropped(outboxDropped))
+    if (lastRun !== null && typeof lastRun === 'object' && lastRun.outboxDropped === undefined) {
+      lastRun.outboxDropped = outboxDropped
+    }
+  }
+  if (outbox.warning !== undefined) pushNotice('error', outbox.warning.message)
+  if (outbox.quarantine !== undefined) {
+    pushNotice('error', 'Очередь повторов была повреждена: файл убран в карантин, очередь пуста. Проверьте папку dsh-sync вручную.')
+  }
   const currentFingerprint = await computeFingerprint(ctx)
   const pending = automation.fingerprint !== '' && currentFingerprint !== '' && currentFingerprint !== automation.fingerprint
 
@@ -1079,6 +1100,8 @@ async function readState(ctx) {
     backup,
     backupStatus,
     // Очередь операций: count — «в очереди: N», pending — последние ошибки.
+    // Поле dropped — последнее вытеснение {count, kinds, at} (аддитивное поле
+    // внутри существующего outbox; набор ключей ответа /state прежний).
     outbox,
     outboxCount: outbox.count,
     suggestedSecondaryFolder,
@@ -1485,7 +1508,15 @@ function secondaryOperationSupported(config, operation) {
 /** Положить неудачную операцию в очередь, не ломая основной сценарий. */
 async function queueFailedOperation(home, { type, payload, error = '', errorKind = '' }) {
   try {
-    const result = await enqueueOutbox(home, { type, payload, error, errorKind })
+    // Аудит 23, п.8: лимит очереди настраивается конфигом (outbox.limit).
+    const config = await loadConfig(home).catch(() => undefined)
+    const result = await enqueueOutbox(home, {
+      type,
+      payload,
+      error,
+      errorKind,
+      limit: outboxLimitFromConfig(config),
+    })
     return result.count > 0
   } catch {
     return false
@@ -2238,7 +2269,12 @@ async function clearPendingUpdate() {
 }
 
 async function writeLastRun(record) {
-  await recordRun(dshHome(), record)
+  // Аудит 23, п.8: событие вытеснения из очереди видно и в last-run.json.
+  const dropped = await readOutboxDropped(dshHome())
+  const withDropped = dropped !== null && (record?.outboxDropped === undefined)
+    ? { ...record, outboxDropped: { count: dropped.count, kinds: dropped.kinds, at: dropped.at } }
+    : record
+  await recordRun(dshHome(), withDropped)
 }
 
 /**
@@ -2251,9 +2287,14 @@ async function writeLastRun(record) {
 export async function updateLastRun(record) {
   try {
     await mkdir(join(dshHome(), 'dsh-sync'), { recursive: true })
+    // Аудит 23, п.8: доводка результата сохраняет и событие вытеснения очереди.
+    const dropped = await readOutboxDropped(dshHome())
+    const next = dropped !== null && record !== null && typeof record === 'object' && record.outboxDropped === undefined
+      ? { ...record, outboxDropped: { count: dropped.count, kinds: dropped.kinds, at: dropped.at } }
+      : record
     await writeFile(
       join(dshHome(), 'dsh-sync', LAST_RUN_FILE),
-      `${JSON.stringify(record, null, 2)}\n`,
+      `${JSON.stringify(next, null, 2)}\n`,
       'utf8',
     )
   } catch {
@@ -4419,6 +4460,11 @@ export async function flushOutboxCycle(ctx, options = {}) {
   try {
     const summary = await outboxSummary(home)
     if (summary.count === 0) return { skipped: false, flushed: 0, failed: 0, remaining: 0 }
+    // Конфига нет (например, DSH закрывается, а home уже убирают): не создаём
+    // его чтением — повторять операции всё равно не по чему.
+    if (!existsSync(join(home, CONFIG_FILE))) {
+      return { skipped: true, flushed: 0, failed: 0, remaining: summary.count, message: 'нет конфигурации' }
+    }
     const config = await loadConfig(home)
     const handlers = {
       push: async (operation) => {
@@ -4455,7 +4501,13 @@ export async function flushOutboxCycle(ctx, options = {}) {
       handlers,
       opTimeoutMs: options.opTimeoutMs,
       totalTimeoutMs: options.totalTimeoutMs,
+      // Аудит 23, п.8: при разборе очереди действует тот же настраиваемый лимит.
+      limit: outboxLimitFromConfig(config),
     })
+    if (Array.isArray(outcome.dropped) && outcome.dropped.length > 0) {
+      // Вытеснение при разборе очереди — предупреждение в UI, не тишина.
+      pushNotice('error', describeOutboxDropped(outcome.dropped[outcome.dropped.length - 1]))
+    }
     if (outcome.flushed.length > 0 || outcome.failed.length > 0) {
       invalidateSessionStates()
     }
@@ -4598,6 +4650,8 @@ function stateSnapshotFiles(home, config) {
     join(home, 'dsh-sync', LAST_RUN_FILE),
     join(home, 'dsh-sync', HISTORY_FILE),
     join(home, 'dsh-sync', OUTBOX_FILE),
+    join(home, 'dsh-sync', OUTBOX_DROPPED_FILE),
+    join(home, 'dsh-sync', OUTBOX_QUARANTINE_FILE),
     join(home, 'dsh-sync', MODES_FILE),
     join(home, 'dsh-sync', LOCAL_ONLY_FILE),
     join(home, 'dsh-sync', STATE_FILE),
