@@ -651,7 +651,9 @@ test('индикатор: маппинг состояний полосы и цв
   assert.equal(states.synced.fill, 'gradient')
   assert.equal(states.pending.percent, 55)
   assert.equal(states.pending.fill, 'amber')
-  assert.equal(states.pending.dot, 'pulse')
+  // «Часовой» точки у pending больше нет: состояние показывает мягкая
+  // пульсация заливки/свечения (CSS), а не отдельный dot.
+  assert.equal(states.pending.dot, undefined, 'у pending нет точки-dot')
   assert.equal(states.exchanging.percent, 70)
   assert.equal(states.exchanging.fill, 'gradient')
   assert.equal(states.exchanging.dot, 'run')
@@ -664,6 +666,13 @@ test('индикатор: маппинг состояний полосы и цв
   assert.equal(states.offline.crossed, true)
   assert.equal(states.local.kind, 'monitor')
   assert.equal(states.local.percent, 0)
+
+  // Короткие подписи для двухстрочной подсказки — свои у каждого состояния.
+  for (const code of ['synced', 'pending', 'exchanging', 'conflict', 'offline', 'local']) {
+    assert.equal(typeof states[code].short, 'string', `у ${code} есть короткая подпись`)
+    assert.ok(states[code].short.length <= 20, `${code}: короткая подпись не длиннее 20 символов`)
+  }
+  assert.notEqual(states.pending.short, states.synced.short)
 
   // Цвета бренда/янтарный/красный/серый — как в макете.
   assert.equal(testApi.INDICATOR_COLORS.brandFrom, '#6EE2FF')
@@ -720,6 +729,47 @@ test('индикатор: подсказка — режим, дата после
   assert.equal(testApi.formatBytesShort(0), '')
 })
 
+test('индикатор: компактная подсказка — ровно две строки, без длинных фраз', () => {
+  const testApi = exported.__test
+  const session = {
+    id: 'session-tip',
+    mode: 'cloud',
+    badge: 'synced',
+    bytes: 8178892,
+    syncedAt: '2020-01-05T15:16:00.000Z',
+  }
+  const lines = testApi.indicatorTipLines(session, {})
+  assert.equal(lines.length, 2, 'подсказка — две строки')
+  assert.equal(lines[0], 'Облачная · синхронизирована', 'первая строка: режим и состояние')
+  assert.equal(lines[1], '05.01 · 7,8 МБ', 'вторая строка: день и размер')
+  for (const line of lines) {
+    assert.ok(line.length <= 36, `строка «${line}» компактна`)
+    assert.doesNotMatch(line, /последняя синхронизация|синхронизация отключена/, 'без длинных фраз')
+  }
+
+  // Локальная сессия: «только здесь», вторая строка — размер без даты.
+  const local = testApi.indicatorTipLines({ id: 's-local', mode: 'local', badge: 'local', bytes: 1536 }, {})
+  assert.equal(local[0], 'Локальная · только здесь')
+  assert.equal(local[1], '1,5 КБ')
+
+  // Без размера и без даты остаётся одна строка (максимум две, не больше).
+  const bare = testApi.indicatorTipLines({ id: 's-bare', mode: 'cloud', badge: 'never' }, {})
+  assert.equal(bare.length, 2)
+  assert.match(bare[0], /Облачная · ждёт отправки/)
+  assert.match(bare[1], /ещё не синхронизировалась/)
+
+  // Сегодняшняя дата сокращается до «15:16», старая — до «дд.мм».
+  const now = new Date()
+  const pad = (value) => String(value).padStart(2, '0')
+  const todayIso = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T15:16:00.000Z`
+  assert.equal(testApi.shortIndicatorMoment(todayIso), '15:16', 'сегодня — только время')
+  assert.equal(testApi.shortIndicatorMoment('2020-01-05T15:16:00.000Z'), '05.01')
+
+  // Полная подсказка для aria остаётся содержательной.
+  const linesForAria = testApi.indicatorTipLines({ id: 's-aria', mode: 'cloud', badge: 'conflict', bytes: 1024, syncedAt: null }, {})
+  assert.deepEqual(linesForAria, ['Облачная · конфликт', 'ещё не синхронизировалась · 1,0 КБ'])
+})
+
 test('индикатор в списке: облако 26×18 + полоса 24×3, монитор 20×16, фокус и подсказка', () => {
   const testApi = exported.__test
   testApi.setSessionStates({
@@ -747,21 +797,33 @@ test('индикатор в списке: облако 26×18 + полоса 24�
   const byState = new Map(indicatorNodes.map((node) => [node.props['data-state'], node]))
   assert.deepEqual([...byState.keys()].sort(), ['conflict', 'local', 'offline', 'pending', 'synced'])
 
-  // Облако — ровно 26×18, полоса — 24×3 (размеры заданы в CSS).
-  const clouds = indicatorNodes
+  // Все состояния — в одном боксе 26×18: облако/монитор одной высоты.
+  const shapes = indicatorNodes
     .filter((node) => node.props['data-state'] !== 'local')
     .flatMap((node) => walk(node).filter((child) => child.type === 'svg'))
-  assert.equal(clouds.length, 4, 'у четырёх облачных состояний есть облако')
-  for (const cloud of clouds) {
+  assert.equal(shapes.length, 4, 'у четырёх облачных состояний есть облако')
+  for (const cloud of shapes) {
     assert.equal(cloud.props.width, 26, 'облако 26 px')
     assert.equal(cloud.props.height, 18, 'облако 18 px')
-    assert.equal(cloud.props.viewBox, '0 0 24 24')
+    assert.equal(cloud.props.viewBox, '0 0 26 18', 'облако в том же боксе 26×18')
   }
   const monitor = walk(byState.get('local')).find((node) => node.type === 'svg')
-  assert.equal(monitor.props.width, 20, 'монитор 20 px')
-  assert.equal(monitor.props.height, 16, 'монитор 16 px')
-  assert.equal(walk(byState.get('local')).some((node) => String(node.props?.className ?? '') === 'dshs-ind-bar'), false, 'у локальной сессии полосы нет')
-  assert.equal(walk(byState.get('synced')).some((node) => String(node.props?.className ?? '') === 'dshs-ind-bar'), true, 'у облачной есть полоса')
+  assert.equal(monitor.props.width, 26, 'монитор 26 px — как облако')
+  assert.equal(monitor.props.height, 18, 'монитор 18 px — как облако')
+  assert.equal(monitor.props.viewBox, '0 0 26 18', 'монитор в том же боксе 26×18')
+  for (const child of walk(monitor)) {
+    if (child.type === 'rect' || child.type === 'path') {
+      assert.equal(child.props.strokeWidth, 1.6, `монитор: stroke ${child.props.strokeWidth}, а не 1.6`)
+    }
+  }
+  // Полоса-статус 24×3 есть у всех состояний, у локальной — приглушённый трек.
+  for (const state of ['synced', 'pending', 'conflict', 'offline', 'local']) {
+    assert.equal(
+      walk(byState.get(state)).some((node) => String(node.props?.className ?? '') === 'dshs-ind-bar'),
+      true,
+      `у ${state} есть полоса-статус (ряд одной высоты)`,
+    )
+  }
 
   // Заполнение полосы — проценты макета.
   const barWidth = (state) => {
@@ -773,11 +835,14 @@ test('индикатор в списке: облако 26×18 + полоса 24�
   assert.equal(barWidth('pending'), '55%')
   assert.equal(barWidth('conflict'), '100%')
   assert.equal(barWidth('offline'), '25%')
+  // У локальной заливки нет: полоса — только приглушённый трек (0 %).
+  assert.equal(barWidth('local'), '0%')
 
-  // Пульс, бегущая точка и «!» — отдельные элементы.
-  assert.equal(walk(byState.get('pending')).some((node) => String(node.props?.className ?? '') === 'dshs-ind-dot'), true, 'пульсирующая точка pending')
+  // У pending нет «часовой» точки: состояние показывает мягкая пульсация
+  // заливки/свечения (CSS-анимация), лишнего элемента в DOM не появляется.
+  assert.equal(walk(byState.get('pending')).some((node) => String(node.props?.className ?? '') === 'dshs-ind-dot'), false, 'у pending нет точки-dot')
   assert.equal(walk(byState.get('conflict')).some((node) => textOf(node) === '!'), true, '«!» у конфликта')
-  const offlinePaths = walk(byState.get('offline')).filter((node) => node.type === 'path' && node.props.stroke === '#7E8694' && node.props.strokeWidth === 1.8)
+  const offlinePaths = walk(byState.get('offline')).filter((node) => node.type === 'path' && node.props.stroke === '#7E8694' && node.props.strokeWidth === 1.6)
   assert.equal(offlinePaths.length, 2, 'облако offline перечёркнуто')
 
   // Клавиатурный фокус и подсказка (tooltip-элемент + aria) у каждого индикатора.
@@ -790,11 +855,20 @@ test('индикатор в списке: облако 26×18 + полоса 24�
     const tipNode = walk(node).find((child) => String(child.props?.className ?? '') === 'dshs-ind-tip')
     assert.ok(tipNode, 'всплывающая подсказка отрисована')
     assert.equal(tipNode.props.id, node.props['aria-describedby'])
-    assert.equal(textOf(tipNode), node.props['aria-label'], 'текст подсказки совпадает с aria-label')
+    const tipLines = walk(tipNode).filter((child) => String(child.props?.className ?? '') === 'dshs-ind-tip-line')
+    assert.equal(tipLines.length, 2, 'визуальная подсказка — две строки')
+    for (const line of tipLines) {
+      assert.equal(typeof textOf(line), 'string')
+      assert.ok(textOf(line).length > 0 && textOf(line).length <= 40, 'строка подсказки компактна')
+    }
+    assert.notEqual(textOf(tipNode), node.props['aria-label'], 'визуальная подсказка компактнее aria-label')
   }
   const syncedTip = walk(byState.get('synced')).find((node) => String(node.props?.className ?? '') === 'dshs-ind-tip')
-  assert.match(textOf(syncedTip), /последняя синхронизация 2026-11-23 20:41/)
-  assert.match(textOf(syncedTip), /размер 4,0 КБ/)
+  const syncedTipLines = walk(syncedTip).filter((child) => String(child.props?.className ?? '') === 'dshs-ind-tip-line')
+  assert.equal(textOf(syncedTipLines[0]), 'Облачная · синхронизирована', 'первая строка подсказки')
+  assert.match(textOf(syncedTipLines[1]), /^23\.11 · 4,0 КБ$/, 'вторая строка: дата и размер')
+  assert.match(textOf(byState.get('synced').props['aria-label']), /последняя синхронизация 2026-11-23 20:41/, 'полная подсказка осталась в aria-label')
+  assert.match(textOf(byState.get('synced').props['aria-label']), /размер 4,0 КБ/)
 
   // Обмен с облаком: 70 % + бегущая точка.
   testApi.setSessionStates({
@@ -841,10 +915,158 @@ test('индикатор в списке: облако 26×18 + полоса 24�
   testApi.setSessionStates(null)
 })
 
+test('индикатор: единый бокс 26×18 и полоса 24×3 в CSS, без «часового» dot', () => {
+  const pageCss = styles.find((text) => typeof text === 'string' && text.includes('.dshs-ind'))
+  assert.ok(pageCss, 'стили индикатора внедрены')
+  assert.match(pageCss, /\.dshs-ind\{[^}]*width:26px/, 'слот индикатора 26 px')
+  assert.match(pageCss, /\.dshs-ind\{[^}]*height:18px/, 'слот индикатора 18 px')
+  assert.match(pageCss, /\.dshs-ind-cloud\{[^}]*width:26px/, 'облако 26 px')
+  assert.match(pageCss, /\.dshs-ind-cloud\{[^}]*height:18px/, 'облако 18 px')
+  assert.match(pageCss, /\.dshs-ind-bar\{[^}]*width:24px/, 'полоса 24 px')
+  assert.match(pageCss, /\.dshs-ind-bar\{[^}]*height:3px/, 'полоса 3 px')
+  assert.match(pageCss, /\.dshs-ind-bar\{[^}]*border-radius:1\.5px/, 'радиус полосы 1.5')
+  assert.match(pageCss, /\.dshs-ind-bar\{[^}]*position:absolute/, 'полоса внутри того же бокса')
+  assert.match(pageCss, /\.dshs-ind\{[^}]*position:relative/, 'бокс — точка отсчёта полосы')
+  // Локальная: полоса есть, но трек приглушён и заливки нет.
+  assert.match(pageCss, /\.dshs-ind\[data-state="local"\] \.dshs-ind-bar\{[^}]*background:/, 'у локальной приглушённый трек')
+  assert.match(pageCss, /\.dshs-ind\[data-state="local"\] \.dshs-ind-bar>span\{background:transparent\}/, 'у локальной нет заливки')
+  // «Часового» дот-элемента больше нет: у pending только мягкая пульсация.
+  assert.doesNotMatch(pageCss, /\.dshs-ind-dot/, 'класс точки-dot удалён')
+  assert.doesNotMatch(pageCss, /@keyframes dshs-ind-pulse/, 'кадра пульсации точки нет')
+  assert.match(pageCss, /@keyframes dshs-ind-soft-pulse/, 'мягкая пульсация заливки/свечения pending')
+  assert.match(pageCss, /\.dshs-ind\[data-state="pending"\] \.dshs-ind-cloud\{animation:dshs-ind-soft-pulse/, 'pending пульсирует заливкой/свечением')
+  // Подсказка: две строки, ширина ограничена и не больше сайдбара.
+  assert.match(pageCss, /\.dshs-ind-tip\{[^}]*max-width:220px/, 'подсказка не шире 220 px')
+  assert.match(pageCss, /\.dshs-ind-tip\{[^}]*flex-direction:column/, 'подсказка — колонка строк')
+  assert.match(pageCss, /\.dshs-ind-tip-line\{display:block/, 'строка подсказки — блок')
+})
+
+test('подсказка индикатора: ширина min(220, панель−16) и clamp внутри сайдбара', () => {
+  const testApi = exported.__test
+  assert.equal(typeof testApi.computeIndicatorTipBox, 'function', 'чистая функция расчёта бокса доступна тесту')
+  assert.equal(typeof testApi.placeIndicatorTip, 'function', 'позиционирование доступно тесту')
+
+  const viewport = { left: 0, top: 0, width: 1280, height: 800, right: 1280, bottom: 800 }
+  const panel = { left: 0, top: 40, width: 260, height: 720, right: 260, bottom: 760 }
+  const anchor = { left: 20, right: 46, top: 100, bottom: 118, width: 26, height: 18 }
+
+  // Панель 260 px: ширина подсказки = min(220, 260−16) = 220. Справа места
+  // нет (220 px не помещаются между иконкой и краем), подсказка прижимается
+  // к внутреннему краю панели и остаётся целиком внутри сайдбара.
+  const wide = testApi.computeIndicatorTipBox({ anchor, panel, viewport, height: 42 })
+  assert.equal(wide.width, 220, 'ширина min(220, панель−16)')
+  assert.equal(wide.left, 8, 'подсказка прижата внутрь панели, а не за край')
+  assert.ok(wide.left >= panel.left + 8, 'не выходит за левый край панели')
+  assert.ok(wide.left + wide.width <= panel.right - 8, 'не выходит за правый край панели')
+  assert.ok(wide.top >= panel.top, 'не выходит за верх панели')
+  assert.ok(wide.top + 42 <= panel.bottom, 'не выходит за низ панели')
+
+  // Широкая панель 400 px: места справа хватает — подсказка справа от иконки.
+  const deskPanel = { left: 0, top: 40, width: 400, height: 720, right: 400, bottom: 760 }
+  const beside = testApi.computeIndicatorTipBox({ anchor, panel: deskPanel, viewport, height: 42 })
+  assert.equal(beside.left, 54, 'при достаточном месте — справа от иконки')
+  assert.ok(beside.left + beside.width <= deskPanel.right - 8)
+
+  // Иконка у правого края панели: подсказка переезжает влево и всё равно
+  // остаётся внутри панели (clamp, а не за краем).
+  const rightAnchor = { ...anchor, left: 230, right: 256 }
+  const flipped = testApi.computeIndicatorTipBox({ anchor: rightAnchor, panel, viewport, height: 42 })
+  assert.equal(flipped.width, 220)
+  assert.ok(flipped.left >= panel.left + 8)
+  assert.ok(flipped.left + flipped.width <= panel.right - 8, 'перевёрнутая подсказка внутри панели')
+
+  // Узкая панель 180 px: ширина 164 px, всё внутри панели (строки переносятся).
+  const narrowPanel = { left: 0, top: 40, width: 180, height: 600, right: 180, bottom: 640 }
+  const narrow = testApi.computeIndicatorTipBox({ anchor: { ...anchor, left: 120, right: 146 }, panel: narrowPanel, viewport, height: 60 })
+  assert.equal(narrow.width, 164, 'ширина = панель − 16')
+  assert.ok(narrow.left >= 8, 'левая граница панели соблюдена')
+  assert.ok(narrow.left + narrow.width <= 172, 'правая граница панели соблюдена')
+
+  // Без панели-предка — fallback на viewport, не дальше его границ.
+  const windowBox = testApi.computeIndicatorTipBox({ anchor: { ...anchor, left: 1220, right: 1246 }, panel: null, viewport, height: 42 })
+  assert.equal(windowBox.width, 220)
+  assert.ok(windowBox.left >= 8)
+  assert.ok(windowBox.left + windowBox.width <= viewport.width - 8, 'подсказка не уезжает за окно')
+
+  // placeIndicatorTip с моками getBoundingClientRect: та же геометрия и запись
+  // координат в style (headless-проверка без браузера).
+  const savedWindow = globalThis.window
+  const savedDocument = globalThis.document
+  try {
+    globalThis.window = { ...savedWindow, innerWidth: 1280, innerHeight: 800 }
+    globalThis.document = { ...savedDocument, body: {}, documentElement: {} }
+    const tip = { offsetHeight: 42, offsetWidth: 220, style: {} }
+    const panelElement = {
+      ...panel,
+      parentElement: null,
+      getBoundingClientRect: () => panel,
+    }
+    panelElement.parentElement = null
+    const indicator = {
+      getBoundingClientRect: () => anchor,
+      parentElement: panelElement,
+      querySelector: (selector) => (selector === '.dshs-ind-tip' ? tip : null),
+    }
+    const box = testApi.placeIndicatorTip(indicator)
+    assert.deepEqual(box, { left: 8, top: 88, width: 220 }, 'placeIndicatorTip возвращает рассчитанный бокс')
+    assert.equal(tip.style.left, '8px')
+    assert.equal(tip.style.top, '88px')
+    assert.equal(tip.style.width, '220px', 'ширина из min(220, панель−16)')
+    assert.equal(tip.style.maxWidth, '220px')
+
+    // Узкая панель: ширина 164 и координаты внутри панели, а не окна.
+    const narrowTip = { offsetHeight: 60, offsetWidth: 164, style: {} }
+    const narrowPanelElement = {
+      ...narrowPanel,
+      parentElement: null,
+      getBoundingClientRect: () => narrowPanel,
+    }
+    const narrowIndicator = {
+      getBoundingClientRect: () => ({ ...anchor, left: 120, right: 146 }),
+      parentElement: narrowPanelElement,
+      querySelector: () => narrowTip,
+    }
+    const narrowBox = testApi.placeIndicatorTip(narrowIndicator)
+    assert.equal(narrowBox.width, 164)
+    assert.ok(narrowBox.left >= 8 && narrowBox.left + narrowBox.width <= 172, 'узкая панель: подсказка внутри')
+    assert.equal(narrowTip.style.width, '164px')
+
+    // Узкая панель + длинная вторая строка: высота меряется уже после установки
+    // ширины, поэтому вертикальный clamp учитывает перенос строк.
+    const wrappedTip = {
+      style: {},
+      get offsetHeight() { return this.style.width === '164px' ? 73 : 43 },
+    }
+    const bottomPanel = { left: 0, top: 40, width: 180, height: 600, right: 180, bottom: 640 }
+    const bottomIndicator = {
+      getBoundingClientRect: () => ({ left: 120, right: 146, top: 600, bottom: 618, width: 26, height: 18 }),
+      parentElement: { ...bottomPanel, parentElement: null, getBoundingClientRect: () => bottomPanel },
+      querySelector: () => wrappedTip,
+    }
+    const wrappedBox = testApi.placeIndicatorTip(bottomIndicator)
+    assert.equal(wrappedTip.style.width, '164px', 'ширина ставится до измерения высоты')
+    assert.ok(wrappedBox.top >= 40, 'подсказка не выше панели')
+    assert.ok(wrappedBox.top + 73 <= 640, `перенос строк учтён: подсказка не ниже панели (top ${wrappedBox.top}, height ${wrappedTip.offsetHeight})`)
+
+    // Нет панели-предка — fallback на viewport.
+    const lone = {
+      getBoundingClientRect: () => anchor,
+      parentElement: null,
+      querySelector: () => ({ offsetHeight: 42, style: {} }),
+    }
+    const loneBox = testApi.placeIndicatorTip(lone)
+    assert.equal(loneBox.width, 220)
+    assert.ok(loneBox.left >= 8 && loneBox.left + loneBox.width <= 1272, 'viewport-fallback внутри окна')
+  } finally {
+    globalThis.window = savedWindow
+    globalThis.document = savedDocument
+  }
+})
+
 test('reduced-motion: анимации выключены, заполнение и «!» остаются', () => {
   const pageCss = styles.find((text) => typeof text === 'string' && text.includes('.dshs-ind'))
   assert.ok(pageCss, 'стили индикатора внедрены')
-  assert.match(pageCss, /@keyframes dshs-ind-pulse/)
+  assert.match(pageCss, /@keyframes dshs-ind-soft-pulse/)
   assert.match(pageCss, /@keyframes dshs-ind-run/)
   assert.match(pageCss, /@keyframes dshs-ind-breathe/)
   assert.match(pageCss, /@media\(prefers-reduced-motion:reduce\)\{/, 'есть медиа reduced-motion')
@@ -858,6 +1080,7 @@ test('reduced-motion: анимации выключены, заполнение 
   assert.match(pageCss, /\.dshs-ind-bar-fill-conflict\{background:#EC6064\}/)
   assert.match(pageCss, /\.dshs-ind-bar-fill-offline\{background:#7E8694\}/)
   assert.match(pageCss, /\.dshs-ind-bang\{[^}]*color:#EC6064/, '«!» конфликта виден и без анимации')
+  assert.match(pageCss, /\.dshs-ind-bang\{[^}]*right:-1px/, '«!» выровнен по боксу')
   assert.match(pageCss, /\.dshs-ind:focus-visible\{outline:/, 'у индикатора есть focus-visible')
   assert.match(pageCss, /\.dshs-ind:hover \.dshs-ind-tip,\.dshs-ind:focus-visible \.dshs-ind-tip\{opacity:1/, 'подсказка видна по hover/focus')
 })

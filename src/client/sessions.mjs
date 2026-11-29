@@ -12,6 +12,118 @@ import { post } from './api.mjs';
 import { TOMBSTONES_PATH } from './constants.mjs';
 import { formatBytesShort, formatMoment } from './format.mjs';
 
+// --- геометрия подсказки индикатора -----------------------------------------
+// Подсказка живёт внутри левой панели: ширина не больше 220 px и не больше
+// «ширина панели − 16 px», позиция прижимается к границам панели, а не окна.
+// Функции вынесены на уровень модуля: их используют компонент и headless-стенд
+// (docs/screenshots/indicator-stand.html), поэтому алгоритм один.
+
+/** Предельная ширина подсказки индикатора, px. */
+export const INDICATOR_TIP_MAX_WIDTH = 220;
+/** Зазор подсказки до границ панели, px. */
+export const INDICATOR_TIP_PAD = 8;
+
+/**
+ * Прямоугольник панели-предка индикатора.
+ *
+ * Сайдбар — ближайший предок шириной до 420 px (или уже половины окна) с
+ * вертикальным скроллом/overflow. Если такого нет, возвращается null:
+ * вызывающий падает обратно на viewport. Так подсказка не уезжает вправо за
+ * левую панель и не перекрывает соседний контент.
+ */
+export function indicatorPanelBounds(el) {
+  if (el === null || el === undefined || typeof el !== 'object') return null;
+  const doc = typeof document !== 'undefined' && document !== null ? document : undefined;
+  const viewportWidth = typeof window !== 'undefined' ? Number(window.innerWidth) || 0 : 0;
+  let node = el.parentElement ?? null;
+  let narrowFallback = null;
+  let steps = 0;
+  while (node && node !== doc?.body && node !== doc?.documentElement && steps < 40) {
+    steps += 1;
+    const rect = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
+    if (rect !== null && rect !== undefined && Number(rect.width) > 0) {
+      const style = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+        ? window.getComputedStyle(node)
+        : null;
+      const overflow = `${style?.overflowY ?? ''} ${style?.overflow ?? ''}`;
+      const scrolls = /auto|scroll|hidden|clip/.test(overflow);
+      const narrow = Number(rect.width) <= 420 || (viewportWidth > 0 && Number(rect.width) < viewportWidth / 2);
+      if (scrolls && narrow) return rect;
+      if (narrow && narrowFallback === null) narrowFallback = rect;
+    }
+    node = node.parentElement ?? null;
+  }
+  return narrowFallback;
+}
+
+/** Прямоугольник окна в той же форме, что и getBoundingClientRect. */
+export function viewportBounds() {
+  const width = typeof window !== 'undefined' ? Number(window.innerWidth) || 0 : 0;
+  const height = typeof window !== 'undefined' ? Number(window.innerHeight) || 0 : 0;
+  return { left: 0, top: 0, width, height, right: width, bottom: height };
+}
+
+/**
+ * Куда поставить подсказку: чистая функция без DOM.
+ *
+ * `anchor` — прямоугольник индикатора, `panel` — границы сайдбара (если null,
+ * работаем по viewport), `height` — фактическая высота подсказки. Ширина:
+ * `min(220, ширина панели − 16)`. Справа от иконки, если не влезает — слева;
+ * в обоих случаях прижимается внутрь панели.
+ */
+export function computeIndicatorTipBox({ anchor, panel, viewport, height, maxWidth = INDICATOR_TIP_MAX_WIDTH, pad = INDICATOR_TIP_PAD } = {}) {
+  const frame = panel ?? viewport ?? { left: 0, top: 0, width: 0, height: 0 };
+  const left0 = Number(frame.left) || 0;
+  const top0 = Number(frame.top) || 0;
+  const width0 = Number(frame.width) || Math.max(0, (Number(frame.right) || 0) - left0);
+  const height0 = Number(frame.height) || Math.max(0, (Number(frame.bottom) || 0) - top0);
+  const frameRight = Number.isFinite(Number(frame.right)) ? Number(frame.right) : left0 + width0;
+  const frameBottom = Number.isFinite(Number(frame.bottom)) ? Number(frame.bottom) : top0 + height0;
+  const width = Math.round(Math.max(60, Math.min(maxWidth, width0 - pad * 2)));
+  const tipHeight = Math.max(0, Number(height) || 0);
+  const minLeft = left0 + pad;
+  const maxLeft = Math.max(minLeft, frameRight - width - pad);
+  let left = (Number(anchor?.right) || 0) + pad;
+  if (left > maxLeft) left = (Number(anchor?.left) || 0) - width - pad;
+  left = Math.min(Math.max(left, minLeft), maxLeft);
+  const minTop = top0 + pad / 2;
+  const maxTop = Math.max(minTop, frameBottom - tipHeight - pad / 2);
+  let top = (Number(anchor?.top) || 0) + (Number(anchor?.height) || 0) / 2 - tipHeight / 2;
+  top = Math.min(Math.max(top, minTop), maxTop);
+  return { left: Math.round(left), top: Math.round(top), width };
+}
+
+/**
+ * Поставить подсказку индикатора: измерить иконку, найти панель, записать
+ * координаты и ширину. Возвращает рассчитанный бокс (для тестов и стенда).
+ *
+ * Ширина ставится до измерения высоты: на узкой панели длинная вторая строка
+ * переносится, и высота для вертикального clamp должна считаться уже с
+ * итоговой шириной, иначе у нижней границы подсказка вылезет за панель.
+ */
+export function placeIndicatorTip(el) {
+  const tip = el?.querySelector?.('.dshs-ind-tip');
+  if (!tip) return null;
+  const anchor = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+  if (anchor === null || anchor === undefined) return null;
+  const view = viewportBounds();
+  const panel = indicatorPanelBounds(el);
+  const widthProbe = computeIndicatorTipBox({ anchor, panel, viewport: view, height: 0 });
+  if (tip.style) {
+    tip.style.width = `${widthProbe.width}px`;
+    tip.style.maxWidth = `${widthProbe.width}px`;
+  }
+  const height = Number(tip.offsetHeight) || 42;
+  const box = computeIndicatorTipBox({ anchor, panel, viewport: view, height });
+  if (tip.style) {
+    tip.style.left = `${box.left}px`;
+    tip.style.top = `${box.top}px`;
+    tip.style.width = `${box.width}px`;
+    tip.style.maxWidth = `${box.width}px`;
+  }
+  return box;
+}
+
 export function makeSessions({ h, React, labels }) {
     // --- индикатор синхронизации в списке сессий --------------------------
     // Один общий запрос на все строки: список перерисовывается часто, а
@@ -252,12 +364,15 @@ export function makeSessions({ h, React, labels }) {
     }
 
     // --- индикатор синхронизации по макету ----------------------------------
-    // Облако 26×18 со свечением и полоса 24×3 под ним; локальная сессия —
-    // монитор 20×16 без полосы. Проценты — заполнение полосы (и заливки облака):
-    // synced 100 % синяя, pending 55 % янтарная + пульс, exchanging 70 % синяя +
-    // бегущая точка, conflict 100 % красная с «дыханием», offline 25 % серая с
-    // перечёркнутым облаком. Цвета — бренд #6EE2FF→#4882FF, amber #F7BE4C,
-    // red #EC6064, gray #7E8694.
+    // Единый бокс 26×18 для всех состояний: облако или монитор одной ширины и
+    // высоты, полоса-статус 24×3 внутри того же бокса (у локальной — только
+    // приглушённый трек). Проценты — заполнение полосы (и заливки облака):
+    // synced 100 % синяя, pending 55 % янтарная + мягкий пульс заливки/свечения,
+    // exchanging 70 % синяя + бегущая точка, conflict 100 % красная с
+    // «дыханием», offline 25 % серая с перечёркнутым облаком. Цвета — бренд
+    // #6EE2FF→#4882FF, amber #F7BE4C, red #EC6064, gray #7E8694.
+    // `short` — короткая подпись состояния для подсказки в 2 строки; полная
+    // формулировка для aria-label по-прежнему приходит из host-словарей badges.
     const INDICATOR_COLORS = {
       brandFrom: '#6EE2FF',
       brandTo: '#4882FF',
@@ -268,18 +383,21 @@ export function makeSessions({ h, React, labels }) {
 
     /**
      * Состояния индикатора: вид, заполнение полосы, цвет и анимация.
-     * `dot`: 'pulse' — пульсирующая точка у облака, 'run' — бегущая по полосе.
+     * `short` — компактная подпись для двухстрочной подсказки (полная —
+     * по-прежнему из host-словаря badges для aria-label).
+     * `dot`: 'run' — бегущая по полосе точка обмена; у pending точки нет:
+     * состояние показывает мягкая пульсация заливки и свечения облака.
      * `breathe` — «дыхание» свечения у конфликта, `crossed` — облако перечёркнуто.
      * `badge` — код host-словаря `labels.badges`, из которого берётся подпись
-     * состояния; своих подписей здесь нет.
+     * состояния; своих полных подписей здесь нет.
      */
     const INDICATOR_STATES = {
-      synced: { kind: 'cloud', percent: 100, fill: 'gradient', color: INDICATOR_COLORS.brandTo, glow: true, badge: 'synced' },
-      pending: { kind: 'cloud', percent: 55, fill: 'amber', color: INDICATOR_COLORS.amber, dot: 'pulse', badge: 'pending' },
-      exchanging: { kind: 'cloud', percent: 70, fill: 'gradient', color: INDICATOR_COLORS.brandTo, dot: 'run', badge: 'exchanging' },
-      conflict: { kind: 'cloud', percent: 100, fill: 'red', color: INDICATOR_COLORS.red, breathe: true, bang: true, badge: 'conflict' },
-      offline: { kind: 'cloud', percent: 25, fill: 'gray', color: INDICATOR_COLORS.gray, crossed: true, badge: 'offline' },
-      local: { kind: 'monitor', percent: 0, color: INDICATOR_COLORS.gray, badge: 'local' },
+      synced: { kind: 'cloud', percent: 100, fill: 'gradient', color: INDICATOR_COLORS.brandTo, glow: true, short: 'синхронизирована', badge: 'synced' },
+      pending: { kind: 'cloud', percent: 55, fill: 'amber', color: INDICATOR_COLORS.amber, short: 'ждёт отправки', badge: 'pending' },
+      exchanging: { kind: 'cloud', percent: 70, fill: 'gradient', color: INDICATOR_COLORS.brandTo, dot: 'run', short: 'идёт обмен', badge: 'exchanging' },
+      conflict: { kind: 'cloud', percent: 100, fill: 'red', color: INDICATOR_COLORS.red, breathe: true, bang: true, short: 'конфликт', badge: 'conflict' },
+      offline: { kind: 'cloud', percent: 25, fill: 'gray', color: INDICATOR_COLORS.gray, crossed: true, short: 'нет связи', badge: 'offline' },
+      local: { kind: 'monitor', percent: 0, color: INDICATOR_COLORS.gray, short: 'только здесь', badge: 'local' },
     };
 
     /** Подпись состояния индикатора — из того же словаря badges, что и значки. */
@@ -377,30 +495,50 @@ export function makeSessions({ h, React, labels }) {
       return `dshs-ind-tip-${raw}`;
     }
 
+    /**
+     * Короткий момент для второй строки подсказки: сегодня — «15:16», раньше —
+     * «23.11». Полная дата остаётся в aria-label (indicatorTip), здесь важна
+     * компактность: подсказка целиком — две строки.
+     */
+    function shortIndicatorMoment(value) {
+      const moment = formatMoment(value);
+      if (moment === '—' || moment === '') return '';
+      const [date, time] = moment.split(' ');
+      if (!time) return date;
+      const now = new Date();
+      const pad = (number) => String(number).padStart(2, '0');
+      const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      return date === today ? time : `${date.slice(8, 10)}.${date.slice(5, 7)}`;
+    }
+
+    /**
+     * Компактная подсказка индикатора, максимум две строки:
+     * «Облачная · синхронизирована» / «15:16 · 7,8 МБ». Первая строка — режим
+     * из host-словаря modes и короткий код состояния; вторая — момент и размер.
+     * Полные формулировки (для aria-label) собирает indicatorTip.
+     */
+    function indicatorTipLines(session, data) {
+      const code = indicatorStateOf(session, data);
+      const spec = INDICATOR_STATES[code] ?? INDICATOR_STATES.pending;
+      const modeLabel = labels.labelOf('modes', session?.mode === 'local' ? 'local' : 'cloud');
+      const shortTitle = String(spec.short ?? '').trim();
+      const first = [modeLabel, shortTitle].filter((part) => part !== '').join(' · ');
+      const parts = [];
+      const moment = shortIndicatorMoment(session?.syncedAt);
+      if (moment !== '') parts.push(moment);
+      else if (code !== 'local') parts.push('ещё не синхронизировалась');
+      const size = formatBytesShort(session?.bytes);
+      if (size !== '') parts.push(size);
+      const second = parts.join(' · ');
+      return second === '' ? [first] : [first, second];
+    }
+
     /** SVG облака 26×18 с заполнением по проценту и свечением состояния. */
     /**
-     * Поставить подсказку индикатора так, чтобы она не уходила за край окна:
-     * справа от иконки, а если не влезает — слева; по вертикали прижимается.
+     * Облако в том же боксе 26×18, что и остальные состояния: рисунок облака
+     * занимает верхние 15 px, полоса-статус 24×3 рисуется CSS поверх нижних 3 px
+     * того же бокса. Заполнение по проценту — clipPath по всей ширине 26.
      */
-    function placeIndicatorTip(el) {
-      const tip = el?.querySelector?.('.dshs-ind-tip');
-      if (!tip) return;
-      const rect = el.getBoundingClientRect();
-      const width = tip.offsetWidth || 240;
-      const height = tip.offsetHeight || 56;
-      const pad = 8;
-      const viewportWidth = window.innerWidth;
-      const viewportHeight = window.innerHeight;
-      let left = rect.right + 8;
-      if (left + width > viewportWidth - pad) left = rect.left - width - 8;
-      if (left < pad) left = pad;
-      if (left + width > viewportWidth - pad) left = Math.max(pad, viewportWidth - width - pad);
-      let top = rect.top + rect.height / 2 - height / 2;
-      if (top < pad) top = pad;
-      if (top + height > viewportHeight - pad) top = Math.max(pad, viewportHeight - height - pad);
-      tip.style.left = `${Math.round(left)}px`;
-      tip.style.top = `${Math.round(top)}px`;
-    }
     function syncCloudShape(session, spec, code) {
       const percent = Math.max(0, Math.min(100, Number(spec.percent) || 0));
       const rawId = String(session?.id ?? 'session').replace(/[^A-Za-z0-9_-]+/g, '');
@@ -416,8 +554,7 @@ export function makeSessions({ h, React, labels }) {
         {
           width: 26,
           height: 18,
-          viewBox: '0 0 24 24',
-          preserveAspectRatio: 'none',
+          viewBox: '0 0 26 18',
           'aria-hidden': 'true',
           focusable: 'false',
         },
@@ -430,7 +567,7 @@ export function makeSessions({ h, React, labels }) {
             h('stop', { offset: '0', stopColor: INDICATOR_COLORS.brandFrom }),
             h('stop', { offset: '1', stopColor: INDICATOR_COLORS.brandTo }),
           ),
-          h('clipPath', { id: clipId }, h('rect', { x: 0, y: 0, width: (percent / 100) * 24, height: 24 })),
+          h('clipPath', { id: clipId }, h('rect', { x: 0, y: 0, width: (percent / 100) * 26, height: 18 })),
         ),
         h(
           'g',
@@ -440,71 +577,76 @@ export function makeSessions({ h, React, labels }) {
             'clip-path': `url(#${clipId})`,
             opacity: code === 'offline' ? 0.9 : 1,
           },
-          h('circle', { key: 'l', cx: 6.4, cy: 14.6, r: 4.2 }),
-          h('circle', { key: 'c', cx: 11.2, cy: 10.4, r: 5.6 }),
-          h('circle', { key: 'r', cx: 17, cy: 14.2, r: 3.8 }),
-          h('rect', { key: 'base', x: 2.6, y: 15.2, width: 16.6, height: 4.2, rx: 2.1 }),
+          h('circle', { key: 'l', cx: 7.2, cy: 9.6, r: 4.2 }),
+          h('circle', { key: 'c', cx: 12.8, cy: 6.2, r: 5.4 }),
+          h('circle', { key: 'r', cx: 18.4, cy: 9.2, r: 3.8 }),
+          h('rect', { key: 'base', x: 3.4, y: 10.8, width: 17.8, height: 4, rx: 2 }),
         ),
         spec.crossed === true
           ? h('path', {
               key: 'cross',
-              d: 'M4.5 3.5 19.5 20.5',
+              d: 'M4.5 1.5 21.5 14',
               stroke: INDICATOR_COLORS.gray,
-              strokeWidth: 1.8,
+              strokeWidth: 1.6,
               strokeLinecap: 'round',
             })
           : null,
         spec.crossed === true
           ? h('path', {
               key: 'cross2',
-              d: 'M19.5 3.5 4.5 20.5',
+              d: 'M21.5 1.5 4.5 14',
               stroke: INDICATOR_COLORS.gray,
-              strokeWidth: 1.8,
+              strokeWidth: 1.6,
               strokeLinecap: 'round',
             })
           : null,
       );
     }
 
-    /** Монитор 20×16 для локальной сессии: полосы у неё нет. */
+    /**
+     * Монитор локальной сессии в том же боксе 26×18 (viewBox 0 0 26 18,
+     * stroke 1.6): рисунок в верхних 14 px, полоса-статус с приглушённым
+     * треком — в нижних 3 px. Иконка не выбивается из ряда по размеру.
+     */
     function syncMonitorShape() {
       return h(
         'svg',
         {
-          width: 20,
-          height: 16,
-          viewBox: '0 0 20 16',
+          width: 26,
+          height: 18,
+          viewBox: '0 0 26 18',
           'aria-hidden': 'true',
           focusable: 'false',
         },
         h('rect', {
           key: 'screen',
-          x: 1.5,
-          y: 1,
-          width: 17,
-          height: 11,
+          x: 2.6,
+          y: 1.6,
+          width: 20.8,
+          height: 10.4,
           rx: 2,
           fill: 'none',
           stroke: INDICATOR_COLORS.gray,
-          strokeWidth: 1.5,
+          strokeWidth: 1.6,
         }),
         h('path', {
           key: 'stand',
-          d: 'M7 15h6',
+          d: 'M10 14.2h6',
           stroke: INDICATOR_COLORS.gray,
-          strokeWidth: 1.5,
+          strokeWidth: 1.6,
           strokeLinecap: 'round',
         }),
       );
     }
 
     /**
-     * Индикатор сессии: облако + полоса (или монитор для локальной).
+     * Индикатор сессии: облако или монитор в общем боксе 26×18 и полоса-статус
+     * 24×3 у всех состояний (у локальной — приглушённый трек без заливки).
      * Возвращает элемент всегда: строка без данных снимка получает состояние
-     * «ждёт синхронизации» (янтарное облако 55 %). Доступен с клавиатуры
-     * (tabIndex 0), подсказка в title/aria и во всплывающем блоке при наведении
-     * и фокусе. При prefers-reduced-motion анимации отключаются, но заполнение
-     * и «!»/перечёркивание остаются.
+     * «ждёт отправки» (янтарное облако 55 %). Доступен с клавиатуры
+     * (tabIndex 0), полная подсказка в aria-label, компактная (две строки) — во
+     * всплывающем блоке при наведении и фокусе. При prefers-reduced-motion
+     * анимации отключаются, но заполнение и «!»/перечёркивание остаются.
      */
     function SessionSyncIndicator({ sessionId, session: providedSession }) {
       const data = useSessionStates();
@@ -524,6 +666,7 @@ export function makeSessions({ h, React, labels }) {
       const code = indicatorStateOf(session, data);
       const spec = INDICATOR_STATES[code] ?? INDICATOR_STATES.pending;
       const tip = indicatorTip(session, data);
+      const lines = indicatorTipLines(session, data);
       const tipId = indicatorTipId(session);
       return h(
         'span',
@@ -539,23 +682,27 @@ export function makeSessions({ h, React, labels }) {
         },
         h(
           'span',
-          { key: 'cloud', className: 'dshs-ind-cloud', 'aria-hidden': 'true' },
+          { key: 'shape', className: 'dshs-ind-cloud', 'aria-hidden': 'true' },
           spec.kind === 'monitor' ? syncMonitorShape() : syncCloudShape(session, spec, code),
-          spec.dot === 'pulse' ? h('span', { key: 'dot', className: 'dshs-ind-dot' }) : null,
           spec.bang === true ? h('span', { key: 'bang', className: 'dshs-ind-bang', 'aria-hidden': 'true' }, '!') : null,
         ),
-        spec.kind === 'monitor'
-          ? null
-          : h(
-              'span',
-              { key: 'bar', className: 'dshs-ind-bar', 'aria-hidden': 'true' },
-              h('span', {
-                className: `dshs-ind-bar-fill dshs-ind-bar-fill-${code}`,
-                style: { width: `${spec.percent}%` },
-              }),
-              spec.dot === 'run' ? h('span', { key: 'run', className: 'dshs-ind-run' }) : null,
-            ),
-        h('span', { key: 'tip', id: tipId, className: 'dshs-ind-tip', role: 'tooltip' }, tip),
+        h(
+          'span',
+          { key: 'bar', className: 'dshs-ind-bar', 'aria-hidden': 'true' },
+          h('span', {
+            className: `dshs-ind-bar-fill dshs-ind-bar-fill-${code}`,
+            style: { width: `${spec.percent}%` },
+          }),
+          spec.dot === 'run' ? h('span', { key: 'run', className: 'dshs-ind-run' }) : null,
+        ),
+        h(
+          'span',
+          { key: 'tip', id: tipId, className: 'dshs-ind-tip', role: 'tooltip' },
+          lines.map((line, index) => h('span', {
+            key: `line-${index}`,
+            className: 'dshs-ind-tip-line',
+          }, line)),
+        ),
       );
     }
 
@@ -584,6 +731,12 @@ export function makeSessions({ h, React, labels }) {
       outboxCount,
       lastErrorLine,
       indicatorTip,
+      indicatorTipLines,
+      indicatorTipId,
+      shortIndicatorMoment,
+      placeIndicatorTip,
+      indicatorPanelBounds,
+      computeIndicatorTipBox,
       SessionSyncIndicator,
       SyncDot,
     };

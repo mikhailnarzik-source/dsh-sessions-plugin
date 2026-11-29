@@ -382,12 +382,13 @@
     ".dshs-modes-list{display:flex;flex-direction:column;gap:4px;min-width:0;max-height:320px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}",
     ".dshs-ws-hint{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}",
     // --- индикатор синхронизации сессии по макету -------------------
-    // Облако 26×18 со свечением + полоса 24×3 (радиус 1.5) под ним.
-    // Локальная сессия — монитор 20×16 без полосы. Свечение и анимации
-    // выключаются при prefers-reduced-motion, заполнение остаётся.
-    ".dshs-ind{position:relative;display:inline-flex;flex-direction:column;align-items:center;gap:2px;flex:0 0 auto;width:26px;padding:0;border:0;background:transparent;line-height:0;outline:none;margin-right:8px}",
+    // Единый бокс 26×18: облако или монитор + полоса-статус 24×3
+    // (радиус 1.5) в нижних 3 px того же бокса. У локальной сессии
+    // полоса — приглушённый трек без заливки. Ряд не меняет высоту от
+    // состояния. Свечение и анимации выключаются при reduced-motion.
+    ".dshs-ind{position:relative;display:inline-block;flex:0 0 auto;box-sizing:border-box;width:26px;height:18px;margin-right:8px;padding:0;border:0;background:transparent;line-height:0;outline:none;vertical-align:middle}",
     ".dshs-ind:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px;border-radius:6px}",
-    ".dshs-ind-cloud{position:relative;display:block;width:26px;height:18px;filter:drop-shadow(0 0 3px var(--dshs-ind-glow,transparent))}",
+    ".dshs-ind-cloud{position:absolute;left:0;top:0;display:block;width:26px;height:18px;filter:drop-shadow(0 0 3px var(--dshs-ind-glow,transparent))}",
     '.dshs-ind[data-state="synced"]{--dshs-ind-glow:rgba(72,130,255,0.55)}',
     '.dshs-ind[data-state="pending"]{--dshs-ind-glow:rgba(247,190,76,0.45)}',
     '.dshs-ind[data-state="exchanging"]{--dshs-ind-glow:rgba(72,130,255,0.6)}',
@@ -395,26 +396,35 @@
     '.dshs-ind[data-state="offline"]{--dshs-ind-glow:transparent}',
     '.dshs-ind[data-state="local"]{--dshs-ind-glow:transparent}',
     ".dshs-ind svg{display:block;overflow:visible}",
-    ".dshs-ind-bar{position:relative;display:block;width:24px;height:3px;border-radius:1.5px;background:rgba(126,134,148,0.28);overflow:hidden}",
+    ".dshs-ind-bar{position:absolute;left:1px;bottom:0;display:block;width:24px;height:3px;border-radius:1.5px;background:rgba(126,134,148,0.28);overflow:hidden}",
     ".dshs-ind-bar>span{display:block;height:100%;border-radius:1.5px}",
     ".dshs-ind-bar-fill-synced,.dshs-ind-bar-fill-exchanging{background:linear-gradient(90deg,#6EE2FF,#4882FF)}",
     ".dshs-ind-bar-fill-pending{background:#F7BE4C}",
     ".dshs-ind-bar-fill-conflict{background:#EC6064}",
     ".dshs-ind-bar-fill-offline{background:#7E8694}",
-    ".dshs-ind-dot{position:absolute;top:1px;right:0;width:4px;height:4px;border-radius:50%;background:#F7BE4C;opacity:.95}",
-    // «!» у конфликта остаётся и при reduced-motion: одну красную
-    // заливку без анимации иначе не отличить от synced.
-    ".dshs-ind-bang{position:absolute;right:0;top:-1px;font-size:10px;line-height:12px;font-weight:800;color:#EC6064;text-shadow:0 0 6px rgba(236,96,100,.75)}",
+    // Локальная сессия: полоса есть у всех (ряд одной высоты), но это
+    // только приглушённый трек — заливки и анимации нет.
+    '.dshs-ind[data-state="local"] .dshs-ind-bar{background:rgba(126,134,148,0.16)}',
+    '.dshs-ind[data-state="local"] .dshs-ind-bar>span{background:transparent}',
+    // «!» у конфликта выровнен по тому же боксу 26×18 и остаётся при
+    // reduced-motion: одну красную заливку без анимации иначе не
+    // отличить от synced.
+    ".dshs-ind-bang{position:absolute;right:-1px;top:-2px;font-size:9px;line-height:11px;font-weight:800;color:#EC6064;text-shadow:0 0 6px rgba(236,96,100,.75)}",
     ".dshs-ind-run{position:absolute;top:0;left:0;width:3px;height:3px;border-radius:50%;background:#EAF6FF}",
-    ".dshs-ind-tip{position:fixed;left:0;top:0;z-index:2147482000;max-width:264px;padding:5px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:var(--dsw-alias-bg-layer-2,#22242a);color:var(--dsw-alias-label-primary,#f2f2f2);font-size:11px;line-height:15px;font-weight:500;white-space:normal;text-align:left;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s ease}",
+    // Подсказка: ширина и координаты задаёт placeIndicatorTip
+    // (max 220 px и не шире сайдбара − 16 px), здесь — только вид и
+    // две строки без длинных фраз.
+    ".dshs-ind-tip{position:fixed;left:0;top:0;z-index:2147482000;box-sizing:border-box;display:flex;flex-direction:column;gap:1px;min-width:0;width:min(220px,calc(100vw - 16px));max-width:220px;padding:5px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:var(--dsw-alias-bg-layer-2,#22242a);color:var(--dsw-alias-label-primary,#f2f2f2);font-size:11px;line-height:15px;font-weight:500;white-space:normal;overflow-wrap:anywhere;text-align:left;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s ease}",
+    ".dshs-ind-tip-line{display:block;min-width:0}",
+    ".dshs-ind-tip-line:first-child{font-weight:600}",
     ".dshs-ind:hover .dshs-ind-tip,.dshs-ind:focus-visible .dshs-ind-tip{opacity:1;visibility:visible}",
-    "@keyframes dshs-ind-pulse{0%,100%{opacity:.95;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}",
+    "@keyframes dshs-ind-soft-pulse{0%,100%{filter:drop-shadow(0 0 2px rgba(247,190,76,.22));opacity:.86}50%{filter:drop-shadow(0 0 6px rgba(247,190,76,.72));opacity:1}}",
     "@keyframes dshs-ind-run{0%{transform:translateX(0)}100%{transform:translateX(21px)}}",
     "@keyframes dshs-ind-breathe{0%,100%{filter:drop-shadow(0 0 2px rgba(236,96,100,.45))}50%{filter:drop-shadow(0 0 6px rgba(236,96,100,.95))}}",
-    '.dshs-ind[data-state="pending"] .dshs-ind-dot{animation:dshs-ind-pulse 1.6s ease-in-out infinite}',
+    '.dshs-ind[data-state="pending"] .dshs-ind-cloud{animation:dshs-ind-soft-pulse 2.6s ease-in-out infinite}',
     '.dshs-ind[data-state="exchanging"] .dshs-ind-run{animation:dshs-ind-run 1.1s linear infinite}',
     '.dshs-ind[data-state="conflict"] .dshs-ind-cloud{animation:dshs-ind-breathe 2.4s ease-in-out infinite}',
-    "@media(prefers-reduced-motion:reduce){.dshs-ind-dot,.dshs-ind-run,.dshs-ind-cloud{animation:none !important}.dshs-ind-tip{transition:none}}",
+    "@media(prefers-reduced-motion:reduce){.dshs-ind-cloud,.dshs-ind-run,.dshs-ind-bar>span{animation:none !important}.dshs-ind-tip{transition:none}}",
     // Режим по умолчанию для рабочих пространств и подсказка об
     // облачной копии локальной сессии.
     ".dshs-ws-defaults{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}",
@@ -2773,6 +2783,78 @@
   }
 
   // src/client/sessions.mjs
+  var INDICATOR_TIP_MAX_WIDTH = 220;
+  var INDICATOR_TIP_PAD = 8;
+  function indicatorPanelBounds(el) {
+    if (el === null || el === void 0 || typeof el !== "object") return null;
+    const doc = typeof document !== "undefined" && document !== null ? document : void 0;
+    const viewportWidth = typeof window !== "undefined" ? Number(window.innerWidth) || 0 : 0;
+    let node = el.parentElement ?? null;
+    let narrowFallback = null;
+    let steps = 0;
+    while (node && node !== doc?.body && node !== doc?.documentElement && steps < 40) {
+      steps += 1;
+      const rect = typeof node.getBoundingClientRect === "function" ? node.getBoundingClientRect() : null;
+      if (rect !== null && rect !== void 0 && Number(rect.width) > 0) {
+        const style = typeof window !== "undefined" && typeof window.getComputedStyle === "function" ? window.getComputedStyle(node) : null;
+        const overflow = `${style?.overflowY ?? ""} ${style?.overflow ?? ""}`;
+        const scrolls = /auto|scroll|hidden|clip/.test(overflow);
+        const narrow = Number(rect.width) <= 420 || viewportWidth > 0 && Number(rect.width) < viewportWidth / 2;
+        if (scrolls && narrow) return rect;
+        if (narrow && narrowFallback === null) narrowFallback = rect;
+      }
+      node = node.parentElement ?? null;
+    }
+    return narrowFallback;
+  }
+  function viewportBounds() {
+    const width = typeof window !== "undefined" ? Number(window.innerWidth) || 0 : 0;
+    const height = typeof window !== "undefined" ? Number(window.innerHeight) || 0 : 0;
+    return { left: 0, top: 0, width, height, right: width, bottom: height };
+  }
+  function computeIndicatorTipBox({ anchor, panel, viewport, height, maxWidth = INDICATOR_TIP_MAX_WIDTH, pad = INDICATOR_TIP_PAD } = {}) {
+    const frame = panel ?? viewport ?? { left: 0, top: 0, width: 0, height: 0 };
+    const left0 = Number(frame.left) || 0;
+    const top0 = Number(frame.top) || 0;
+    const width0 = Number(frame.width) || Math.max(0, (Number(frame.right) || 0) - left0);
+    const height0 = Number(frame.height) || Math.max(0, (Number(frame.bottom) || 0) - top0);
+    const frameRight = Number.isFinite(Number(frame.right)) ? Number(frame.right) : left0 + width0;
+    const frameBottom = Number.isFinite(Number(frame.bottom)) ? Number(frame.bottom) : top0 + height0;
+    const width = Math.round(Math.max(60, Math.min(maxWidth, width0 - pad * 2)));
+    const tipHeight = Math.max(0, Number(height) || 0);
+    const minLeft = left0 + pad;
+    const maxLeft = Math.max(minLeft, frameRight - width - pad);
+    let left = (Number(anchor?.right) || 0) + pad;
+    if (left > maxLeft) left = (Number(anchor?.left) || 0) - width - pad;
+    left = Math.min(Math.max(left, minLeft), maxLeft);
+    const minTop = top0 + pad / 2;
+    const maxTop = Math.max(minTop, frameBottom - tipHeight - pad / 2);
+    let top = (Number(anchor?.top) || 0) + (Number(anchor?.height) || 0) / 2 - tipHeight / 2;
+    top = Math.min(Math.max(top, minTop), maxTop);
+    return { left: Math.round(left), top: Math.round(top), width };
+  }
+  function placeIndicatorTip(el) {
+    const tip = el?.querySelector?.(".dshs-ind-tip");
+    if (!tip) return null;
+    const anchor = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+    if (anchor === null || anchor === void 0) return null;
+    const view = viewportBounds();
+    const panel = indicatorPanelBounds(el);
+    const widthProbe = computeIndicatorTipBox({ anchor, panel, viewport: view, height: 0 });
+    if (tip.style) {
+      tip.style.width = `${widthProbe.width}px`;
+      tip.style.maxWidth = `${widthProbe.width}px`;
+    }
+    const height = Number(tip.offsetHeight) || 42;
+    const box = computeIndicatorTipBox({ anchor, panel, viewport: view, height });
+    if (tip.style) {
+      tip.style.left = `${box.left}px`;
+      tip.style.top = `${box.top}px`;
+      tip.style.width = `${box.width}px`;
+      tip.style.maxWidth = `${box.width}px`;
+    }
+    return box;
+  }
   function makeSessions({ h, React, labels }) {
     const SESSIONS_PATH = "/api/dsh-sync/sessions";
     const sessionStates = { data: {}, at: 0, listeners: /* @__PURE__ */ new Set() };
@@ -2956,12 +3038,12 @@
       gray: "#7E8694"
     };
     const INDICATOR_STATES = {
-      synced: { kind: "cloud", percent: 100, fill: "gradient", color: INDICATOR_COLORS.brandTo, glow: true, badge: "synced" },
-      pending: { kind: "cloud", percent: 55, fill: "amber", color: INDICATOR_COLORS.amber, dot: "pulse", badge: "pending" },
-      exchanging: { kind: "cloud", percent: 70, fill: "gradient", color: INDICATOR_COLORS.brandTo, dot: "run", badge: "exchanging" },
-      conflict: { kind: "cloud", percent: 100, fill: "red", color: INDICATOR_COLORS.red, breathe: true, bang: true, badge: "conflict" },
-      offline: { kind: "cloud", percent: 25, fill: "gray", color: INDICATOR_COLORS.gray, crossed: true, badge: "offline" },
-      local: { kind: "monitor", percent: 0, color: INDICATOR_COLORS.gray, badge: "local" }
+      synced: { kind: "cloud", percent: 100, fill: "gradient", color: INDICATOR_COLORS.brandTo, glow: true, short: "синхронизирована", badge: "synced" },
+      pending: { kind: "cloud", percent: 55, fill: "amber", color: INDICATOR_COLORS.amber, short: "ждёт отправки", badge: "pending" },
+      exchanging: { kind: "cloud", percent: 70, fill: "gradient", color: INDICATOR_COLORS.brandTo, dot: "run", short: "идёт обмен", badge: "exchanging" },
+      conflict: { kind: "cloud", percent: 100, fill: "red", color: INDICATOR_COLORS.red, breathe: true, bang: true, short: "конфликт", badge: "conflict" },
+      offline: { kind: "cloud", percent: 25, fill: "gray", color: INDICATOR_COLORS.gray, crossed: true, short: "нет связи", badge: "offline" },
+      local: { kind: "monitor", percent: 0, color: INDICATOR_COLORS.gray, short: "только здесь", badge: "local" }
     };
     function indicatorTitleOf(code) {
       const spec = INDICATOR_STATES[code] ?? INDICATOR_STATES.pending;
@@ -3022,24 +3104,30 @@
       const raw = String(session?.id ?? "session").replace(/[^A-Za-z0-9_-]+/g, "-");
       return `dshs-ind-tip-${raw}`;
     }
-    function placeIndicatorTip(el) {
-      const tip = el?.querySelector?.(".dshs-ind-tip");
-      if (!tip) return;
-      const rect = el.getBoundingClientRect();
-      const width = tip.offsetWidth || 240;
-      const height = tip.offsetHeight || 56;
-      const pad = 8;
-      const viewportWidth = window.innerWidth;
-      const viewportHeight = window.innerHeight;
-      let left = rect.right + 8;
-      if (left + width > viewportWidth - pad) left = rect.left - width - 8;
-      if (left < pad) left = pad;
-      if (left + width > viewportWidth - pad) left = Math.max(pad, viewportWidth - width - pad);
-      let top = rect.top + rect.height / 2 - height / 2;
-      if (top < pad) top = pad;
-      if (top + height > viewportHeight - pad) top = Math.max(pad, viewportHeight - height - pad);
-      tip.style.left = `${Math.round(left)}px`;
-      tip.style.top = `${Math.round(top)}px`;
+    function shortIndicatorMoment(value) {
+      const moment = formatMoment(value);
+      if (moment === "—" || moment === "") return "";
+      const [date, time] = moment.split(" ");
+      if (!time) return date;
+      const now = /* @__PURE__ */ new Date();
+      const pad = (number) => String(number).padStart(2, "0");
+      const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      return date === today ? time : `${date.slice(8, 10)}.${date.slice(5, 7)}`;
+    }
+    function indicatorTipLines(session, data) {
+      const code = indicatorStateOf(session, data);
+      const spec = INDICATOR_STATES[code] ?? INDICATOR_STATES.pending;
+      const modeLabel = labels.labelOf("modes", session?.mode === "local" ? "local" : "cloud");
+      const shortTitle = String(spec.short ?? "").trim();
+      const first = [modeLabel, shortTitle].filter((part) => part !== "").join(" · ");
+      const parts = [];
+      const moment = shortIndicatorMoment(session?.syncedAt);
+      if (moment !== "") parts.push(moment);
+      else if (code !== "local") parts.push("ещё не синхронизировалась");
+      const size = formatBytesShort(session?.bytes);
+      if (size !== "") parts.push(size);
+      const second = parts.join(" · ");
+      return second === "" ? [first] : [first, second];
     }
     function syncCloudShape(session, spec, code) {
       const percent = Math.max(0, Math.min(100, Number(spec.percent) || 0));
@@ -3052,8 +3140,7 @@
         {
           width: 26,
           height: 18,
-          viewBox: "0 0 24 24",
-          preserveAspectRatio: "none",
+          viewBox: "0 0 26 18",
           "aria-hidden": "true",
           focusable: "false"
         },
@@ -3066,7 +3153,7 @@
             h("stop", { offset: "0", stopColor: INDICATOR_COLORS.brandFrom }),
             h("stop", { offset: "1", stopColor: INDICATOR_COLORS.brandTo })
           ),
-          h("clipPath", { id: clipId }, h("rect", { x: 0, y: 0, width: percent / 100 * 24, height: 24 }))
+          h("clipPath", { id: clipId }, h("rect", { x: 0, y: 0, width: percent / 100 * 26, height: 18 }))
         ),
         h(
           "g",
@@ -3076,23 +3163,23 @@
             "clip-path": `url(#${clipId})`,
             opacity: code === "offline" ? 0.9 : 1
           },
-          h("circle", { key: "l", cx: 6.4, cy: 14.6, r: 4.2 }),
-          h("circle", { key: "c", cx: 11.2, cy: 10.4, r: 5.6 }),
-          h("circle", { key: "r", cx: 17, cy: 14.2, r: 3.8 }),
-          h("rect", { key: "base", x: 2.6, y: 15.2, width: 16.6, height: 4.2, rx: 2.1 })
+          h("circle", { key: "l", cx: 7.2, cy: 9.6, r: 4.2 }),
+          h("circle", { key: "c", cx: 12.8, cy: 6.2, r: 5.4 }),
+          h("circle", { key: "r", cx: 18.4, cy: 9.2, r: 3.8 }),
+          h("rect", { key: "base", x: 3.4, y: 10.8, width: 17.8, height: 4, rx: 2 })
         ),
         spec.crossed === true ? h("path", {
           key: "cross",
-          d: "M4.5 3.5 19.5 20.5",
+          d: "M4.5 1.5 21.5 14",
           stroke: INDICATOR_COLORS.gray,
-          strokeWidth: 1.8,
+          strokeWidth: 1.6,
           strokeLinecap: "round"
         }) : null,
         spec.crossed === true ? h("path", {
           key: "cross2",
-          d: "M19.5 3.5 4.5 20.5",
+          d: "M21.5 1.5 4.5 14",
           stroke: INDICATOR_COLORS.gray,
-          strokeWidth: 1.8,
+          strokeWidth: 1.6,
           strokeLinecap: "round"
         }) : null
       );
@@ -3101,28 +3188,28 @@
       return h(
         "svg",
         {
-          width: 20,
-          height: 16,
-          viewBox: "0 0 20 16",
+          width: 26,
+          height: 18,
+          viewBox: "0 0 26 18",
           "aria-hidden": "true",
           focusable: "false"
         },
         h("rect", {
           key: "screen",
-          x: 1.5,
-          y: 1,
-          width: 17,
-          height: 11,
+          x: 2.6,
+          y: 1.6,
+          width: 20.8,
+          height: 10.4,
           rx: 2,
           fill: "none",
           stroke: INDICATOR_COLORS.gray,
-          strokeWidth: 1.5
+          strokeWidth: 1.6
         }),
         h("path", {
           key: "stand",
-          d: "M7 15h6",
+          d: "M10 14.2h6",
           stroke: INDICATOR_COLORS.gray,
-          strokeWidth: 1.5,
+          strokeWidth: 1.6,
           strokeLinecap: "round"
         })
       );
@@ -3138,6 +3225,7 @@
       const code = indicatorStateOf(session, data);
       const spec = INDICATOR_STATES[code] ?? INDICATOR_STATES.pending;
       const tip = indicatorTip(session, data);
+      const lines = indicatorTipLines(session, data);
       const tipId = indicatorTipId(session);
       return h(
         "span",
@@ -3153,12 +3241,11 @@
         },
         h(
           "span",
-          { key: "cloud", className: "dshs-ind-cloud", "aria-hidden": "true" },
+          { key: "shape", className: "dshs-ind-cloud", "aria-hidden": "true" },
           spec.kind === "monitor" ? syncMonitorShape() : syncCloudShape(session, spec, code),
-          spec.dot === "pulse" ? h("span", { key: "dot", className: "dshs-ind-dot" }) : null,
           spec.bang === true ? h("span", { key: "bang", className: "dshs-ind-bang", "aria-hidden": "true" }, "!") : null
         ),
-        spec.kind === "monitor" ? null : h(
+        h(
           "span",
           { key: "bar", className: "dshs-ind-bar", "aria-hidden": "true" },
           h("span", {
@@ -3167,7 +3254,14 @@
           }),
           spec.dot === "run" ? h("span", { key: "run", className: "dshs-ind-run" }) : null
         ),
-        h("span", { key: "tip", id: tipId, className: "dshs-ind-tip", role: "tooltip" }, tip)
+        h(
+          "span",
+          { key: "tip", id: tipId, className: "dshs-ind-tip", role: "tooltip" },
+          lines.map((line, index) => h("span", {
+            key: `line-${index}`,
+            className: "dshs-ind-tip-line"
+          }, line))
+        )
       );
     }
     function SyncDot(props) {
@@ -3194,6 +3288,12 @@
       outboxCount,
       lastErrorLine,
       indicatorTip,
+      indicatorTipLines,
+      indicatorTipId,
+      shortIndicatorMoment,
+      placeIndicatorTip,
+      indicatorPanelBounds,
+      computeIndicatorTipBox,
       SessionSyncIndicator,
       SyncDot
     };
@@ -6984,6 +7084,12 @@
       indicatorTitleOf,
       indicatorStateOf,
       indicatorTip,
+      indicatorTipLines,
+      indicatorTipId,
+      shortIndicatorMoment,
+      placeIndicatorTip: placeIndicatorTip2,
+      indicatorPanelBounds: indicatorPanelBounds2,
+      computeIndicatorTipBox: computeIndicatorTipBox2,
       lastErrorLine,
       outboxCount,
       quarantineLabel,
@@ -7125,6 +7231,12 @@
       indicatorTitleOf,
       indicatorStateOf,
       indicatorTip,
+      indicatorTipLines,
+      indicatorTipId,
+      shortIndicatorMoment,
+      placeIndicatorTip: placeIndicatorTip2,
+      indicatorPanelBounds: indicatorPanelBounds2,
+      computeIndicatorTipBox: computeIndicatorTipBox2,
       lastErrorLine,
       outboxCount,
       quarantineLabel,

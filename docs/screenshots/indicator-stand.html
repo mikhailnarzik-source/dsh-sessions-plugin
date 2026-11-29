@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Индикатор синхронизации — headless-стенд</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font-family:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;background:#14161a;color:#f2f2f2;padding:24px}
+.stand{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}
+.stand-theme{--stand-title:#c6cedb;--dsw-alias-bg-base:#22242a;--dsw-alias-bg-layer-2:#2b2e36;--dsw-alias-label-primary:#f2f2f2;--dsw-alias-border-l2:rgba(128,128,128,0.22);--dsw-alias-border-l3:rgba(128,128,128,0.35);--dsw-alias-border-l4:rgba(150,150,150,0.65);--dsw-alias-interactive-bg-hover:rgba(128,128,128,0.16);--dsw-alias-brand-primary:#4a7dcc;--stand-bg:#1b1d22;--stand-row:#262a31;--stand-row-hover:#2f343d;--stand-muted:#9aa3b2}
+.stand-theme[data-theme="light"]{--stand-title:#c6cedb;--dsw-alias-bg-base:#ffffff;--dsw-alias-bg-layer-2:#f5f6f8;--dsw-alias-label-primary:#1f2328;--dsw-alias-border-l3:rgba(90,98,110,0.35);--dsw-alias-border-l4:rgba(90,98,110,0.6);--dsw-alias-interactive-bg-hover:rgba(90,98,110,0.12);--dsw-alias-brand-primary:#3b6fc4;--stand-bg:#eef1f5;--stand-row:#ffffff;--stand-row-hover:#f0f3f8;--stand-muted:#5b6472}
+.stand-title{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--stand-title,#c6cedb)}
+.stand-panel{display:flex;flex-direction:column;gap:2px;padding:8px;border-radius:12px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,.35));background:var(--stand-bg,#1b1d22);box-shadow:0 10px 30px rgba(0,0,0,.25);max-height:420px;overflow-y:auto;overscroll-behavior:contain}
+.stand-row{display:flex;align-items:center;gap:8px;min-width:0;height:32px;padding:0 8px;border-radius:8px;background:var(--stand-row,#262a31);color:var(--dsw-alias-label-primary,#f2f2f2)}
+.stand-row:hover{background:var(--stand-row-hover,#2f343d)}
+.stand-row-text{display:flex;flex-direction:column;min-width:0;line-height:1.15}
+.stand-row-title{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stand-row-meta{font-size:10.5px;color:var(--stand-muted,#9aa3b2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* закреплённая подсказка для скриншота: ставится настоящим placeIndicatorTip */
+.stand-panel[data-pin-state] .stand-row[data-row-state="pending"] .dshs-ind-tip,
+.stand-panel[data-pin-state="pending"] .dshs-ind[data-state="pending"] .dshs-ind-tip{opacity:1 !important;visibility:visible !important}
+.stand-note{max-width:640px;margin:0 0 18px;font-size:12.5px;line-height:1.5;color:#b9c1cd}
+@keyframes dsh-sync-spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+.dshs-card button{transition:background-color .12s ease,border-color .12s ease,color .12s ease;min-width:0;max-width:100%}
+.dshs-card button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16)) !important;border-color:var(--dsw-alias-border-l4,rgba(150,150,150,0.65))}
+.dshs-card button:active:not(:disabled){background:var(--dsw-alias-interactive-bg-active,rgba(128,128,128,0.24)) !important}
+.dshs-card button.dshs-btn-primary:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 28%,transparent) !important}
+.dshs-card button:disabled{opacity:.55;cursor:default}
+.dshs-card button:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-card input:focus-visible,.dshs-card select:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:1px}
+.dshs-card select:hover{border-color:var(--dsw-alias-border-l4,rgba(150,150,150,0.65))}
+.dshs-card select,.dshs-card select option{color-scheme:inherit;background-color:transparent;color:inherit}
+.dshs-card select option{background:var(--dsw-alias-bg-layer-2,#22242a);color:var(--dsw-alias-label-primary,#f2f2f2)}
+.dshs-card select option:checked{background:var(--dsw-alias-interactive-bg-active,#3a3f4b);color:var(--dsw-alias-label-primary,#ffffff)}
+.dshs-card a{color:inherit}
+.dshs-sync-page{padding:28px 24px 48px;overflow-wrap:anywhere}
+@media (max-width:900px){.dshs-sync-page{padding:20px 18px 36px}}
+@media (max-width:640px){.dshs-sync-page{padding:16px 14px 28px}.dshs-sync-header{gap:10px}.dshs-sync-container{min-width:0}}
+.dshs-sync-card{transition:background-color .15s ease,border-color .15s ease;overflow-wrap:anywhere}
+.dshs-sync-card:hover{border-color:var(--dsw-alias-border-l3,rgba(128,128,128,0.35))}
+.dshs-sync-chip{transition:background-color .15s ease}
+.dshs-menu-item{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;height:32px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:12.5px;font-weight:500;text-align:left;cursor:pointer;white-space:nowrap}
+.dshs-menu-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}
+.dshs-menu-item:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:1px}
+.dshs-menu-separator{height:1px;margin:4px 8px;background:var(--dsw-alias-border-l2,rgba(128,128,128,0.22))}
+.dshs-modes-chip{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+.dshs-modes-chip[data-active="true"]{background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 16%,transparent);border-color:var(--dsw-alias-brand-primary,#4a7dcc)}
+.dshs-modes-chip:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}
+.dshs-modes-row{display:flex;align-items:center;gap:10px;min-width:0;padding:7px 10px;border-radius:10px;border:1px solid transparent}
+.dshs-modes-row:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.1));border-color:var(--dsw-alias-border-l2,rgba(128,128,128,0.22))}
+.dshs-modes-list{display:flex;flex-direction:column;gap:4px;min-width:0;max-height:320px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
+.dshs-ws-hint{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}
+.dshs-ind{position:relative;display:inline-block;flex:0 0 auto;box-sizing:border-box;width:26px;height:18px;margin-right:8px;padding:0;border:0;background:transparent;line-height:0;outline:none;vertical-align:middle}
+.dshs-ind:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px;border-radius:6px}
+.dshs-ind-cloud{position:absolute;left:0;top:0;display:block;width:26px;height:18px;filter:drop-shadow(0 0 3px var(--dshs-ind-glow,transparent))}
+.dshs-ind[data-state="synced"]{--dshs-ind-glow:rgba(72,130,255,0.55)}
+.dshs-ind[data-state="pending"]{--dshs-ind-glow:rgba(247,190,76,0.45)}
+.dshs-ind[data-state="exchanging"]{--dshs-ind-glow:rgba(72,130,255,0.6)}
+.dshs-ind[data-state="conflict"]{--dshs-ind-glow:rgba(236,96,100,0.6)}
+.dshs-ind[data-state="offline"]{--dshs-ind-glow:transparent}
+.dshs-ind[data-state="local"]{--dshs-ind-glow:transparent}
+.dshs-ind svg{display:block;overflow:visible}
+.dshs-ind-bar{position:absolute;left:1px;bottom:0;display:block;width:24px;height:3px;border-radius:1.5px;background:rgba(126,134,148,0.28);overflow:hidden}
+.dshs-ind-bar>span{display:block;height:100%;border-radius:1.5px}
+.dshs-ind-bar-fill-synced,.dshs-ind-bar-fill-exchanging{background:linear-gradient(90deg,#6EE2FF,#4882FF)}
+.dshs-ind-bar-fill-pending{background:#F7BE4C}
+.dshs-ind-bar-fill-conflict{background:#EC6064}
+.dshs-ind-bar-fill-offline{background:#7E8694}
+.dshs-ind[data-state="local"] .dshs-ind-bar{background:rgba(126,134,148,0.16)}
+.dshs-ind[data-state="local"] .dshs-ind-bar>span{background:transparent}
+.dshs-ind-bang{position:absolute;right:-1px;top:-2px;font-size:9px;line-height:11px;font-weight:800;color:#EC6064;text-shadow:0 0 6px rgba(236,96,100,.75)}
+.dshs-ind-run{position:absolute;top:0;left:0;width:3px;height:3px;border-radius:50%;background:#EAF6FF}
+.dshs-ind-tip{position:fixed;left:0;top:0;z-index:2147482000;box-sizing:border-box;display:flex;flex-direction:column;gap:1px;min-width:0;width:min(220px,calc(100vw - 16px));max-width:220px;padding:5px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:var(--dsw-alias-bg-layer-2,#22242a);color:var(--dsw-alias-label-primary,#f2f2f2);font-size:11px;line-height:15px;font-weight:500;white-space:normal;overflow-wrap:anywhere;text-align:left;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s ease}
+.dshs-ind-tip-line{display:block;min-width:0}
+.dshs-ind-tip-line:first-child{font-weight:600}
+.dshs-ind:hover .dshs-ind-tip,.dshs-ind:focus-visible .dshs-ind-tip{opacity:1;visibility:visible}
+@keyframes dshs-ind-soft-pulse{0%,100%{filter:drop-shadow(0 0 2px rgba(247,190,76,.22));opacity:.86}50%{filter:drop-shadow(0 0 6px rgba(247,190,76,.72));opacity:1}}
+@keyframes dshs-ind-run{0%{transform:translateX(0)}100%{transform:translateX(21px)}}
+@keyframes dshs-ind-breathe{0%,100%{filter:drop-shadow(0 0 2px rgba(236,96,100,.45))}50%{filter:drop-shadow(0 0 6px rgba(236,96,100,.95))}}
+.dshs-ind[data-state="pending"] .dshs-ind-cloud{animation:dshs-ind-soft-pulse 2.6s ease-in-out infinite}
+.dshs-ind[data-state="exchanging"] .dshs-ind-run{animation:dshs-ind-run 1.1s linear infinite}
+.dshs-ind[data-state="conflict"] .dshs-ind-cloud{animation:dshs-ind-breathe 2.4s ease-in-out infinite}
+@media(prefers-reduced-motion:reduce){.dshs-ind-cloud,.dshs-ind-run,.dshs-ind-bar>span{animation:none !important}.dshs-ind-tip{transition:none}}
+.dshs-ws-defaults{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}
+.dshs-ws-default-row{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.dshs-ws-default-row>span{flex:1 1 160px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dshs-cloud-copy{display:flex;flex-direction:column;gap:4px;min-width:0;padding:7px 9px;border-radius:8px;border:1px dashed var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:rgba(247,190,76,0.08)}
+.dshs-cloud-copy-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.dshs-mode-toggle{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:12.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;min-width:0;max-width:100%}
+.dshs-mode-toggle:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16));border-color:var(--dsw-alias-border-l4,rgba(150,150,150,0.65))}
+.dshs-mode-toggle:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-mode-toggle:disabled{opacity:.55;cursor:default}
+.dshs-mode-toggle[data-mode="local"]{background:rgba(128,128,128,0.12);border-color:rgba(128,128,128,0.45)}
+.dshs-mode-toggle-chev{font-size:10px;opacity:.7}
+.dshs-mode-layer{position:fixed;inset:0;z-index:70;display:flex;align-items:flex-start;justify-content:flex-end;padding:64px 16px 16px;background:transparent}
+.dshs-mode-menu{display:flex;flex-direction:column;gap:10px;box-sizing:border-box;width:min(340px,calc(100vw - 24px));min-width:0;max-height:min(70vh,520px);overflow-y:auto;overscroll-behavior:contain;padding:14px 16px;border-radius:14px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.28));background:var(--dsw-alias-bg-base,#22242a);color:var(--dsw-alias-label-primary,inherit);box-shadow:0 18px 50px rgba(0,0,0,0.45)}
+.dshs-mode-menu-title{font-size:13.5px;font-weight:600;line-height:1.3}
+.dshs-mode-menu-text{font-size:12px;line-height:1.5;text-align:justify;hyphens:auto;overflow-wrap:normal;word-break:normal;color:var(--dsw-alias-label-secondary,rgba(128,128,128,0.95))}
+.dshs-mode-menu-warn{font-size:12px;line-height:1.5;padding:9px 11px;border-radius:10px;border:1px solid rgba(247,190,76,0.45);background:rgba(247,190,76,0.12)}
+.dshs-mode-menu-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-mode-menu-actions button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:10px;font:inherit;font-size:12.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;border:1px solid var(--dsw-alias-border-l4,rgba(128,128,128,0.35));background:transparent;color:inherit;min-width:0;max-width:100%}
+.dshs-mode-menu-actions button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}
+.dshs-mode-menu-actions button:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-mode-menu-actions button[data-variant="primary"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 18%,transparent);color:var(--dsw-alias-brand-primary,#4a7dcc)}
+.dshs-mode-menu-actions button:disabled{opacity:.55;cursor:default}
+.dshs-mode-toast{position:fixed;right:16px;bottom:16px;z-index:85;display:flex;align-items:center;gap:10px;box-sizing:border-box;max-width:min(420px,calc(100vw - 24px));padding:10px 12px;border-radius:12px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.28));background:var(--dsw-alias-bg-base,#22242a);color:var(--dsw-alias-label-primary,inherit);box-shadow:0 12px 36px rgba(0,0,0,0.42);font-size:12.5px;line-height:1.4}
+.dshs-mode-toast-text{flex:1 1 auto;min-width:0}
+.dshs-mode-toast-left{font-size:11.5px;opacity:.75;white-space:nowrap}
+.dshs-mode-toast button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l4,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer;flex:0 0 auto}
+.dshs-mode-toast button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}
+.dshs-mode-toast button:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+@media (max-width:640px){.dshs-mode-layer{padding:56px 10px 10px;justify-content:center}.dshs-mode-toast{left:10px;right:10px;max-width:none}}
+.dshs-duplicates-card{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}
+.dshs-duplicates-groups{display:flex;flex-direction:column;gap:6px;min-width:0;max-height:260px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
+.dshs-duplicates-group{display:flex;flex-direction:column;gap:2px;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.04)}
+.dshs-duplicates-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-duplicates-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-deleted-list{display:flex;flex-direction:column;gap:4px;min-width:0;max-height:260px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
+.dshs-deleted-row{display:flex;align-items:center;gap:10px;min-width:0;padding:7px 10px;border-radius:10px;border:1px solid transparent}
+.dshs-deleted-row:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.1));border-color:var(--dsw-alias-border-l2,rgba(128,128,128,0.22))}
+.dshs-deleted-text{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 auto}
+.dshs-modes-row[data-subagent="true"]{margin-left:18px;border-left:2px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));border-radius:0 10px 10px 0}
+.dshs-group-toggle{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:4px;height:32px;padding:0 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:12px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap;flex:0 0 auto}
+.dshs-group-toggle:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16));border-color:var(--dsw-alias-border-l4,rgba(150,150,150,0.65))}
+.dshs-group-toggle:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-group-toggle[data-open="true"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 16%,transparent)}
+.dshs-group-badge{box-sizing:border-box;display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius:7px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 12%,transparent);font-size:11px;font-weight:700;line-height:1;white-space:nowrap;flex:0 0 auto}
+.dshs-orphan-badge{box-sizing:border-box;display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius:7px;border:1px dashed rgba(247,190,76,0.6);background:rgba(247,190,76,0.14);font-size:11px;font-weight:600;line-height:1;white-space:nowrap;flex:0 0 auto;cursor:help}
+.dshs-groups-counter{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;min-height:24px;padding:0 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.06);font-size:11.5px;font-weight:600;line-height:1.2;white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.dshs-sync-card h2{min-width:0;overflow-wrap:anywhere}
+@media (max-width:640px){.dshs-groups-counter{white-space:normal;font-size:11px}.dshs-sync-card h2{flex:1 1 auto}}
+.dshs-accordion{display:flex;flex-direction:column;min-width:0;border-radius:14px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,0.045));overflow:hidden}
+.dshs-accordion-head{width:100%;box-sizing:border-box;justify-content:flex-start;gap:10px;text-align:left}
+.dshs-accordion-head:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16)) !important}
+.dshs-accordion-body{display:flex;flex-direction:column;gap:16px;min-width:0;padding:14px 16px 16px}
+.dshs-accordion-danger{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d1242f) 45%,transparent)}
+.dshs-accordion-danger .dshs-accordion-head{color:var(--dsw-alias-state-error-primary,#d1242f)}
+.dshs-accordion-danger .dshs-accordion-body{border-top:1px solid color-mix(in srgb,var(--dsw-alias-state-error-primary,#d1242f) 28%,transparent);padding-top:14px}
+@media (max-width:640px){.dshs-accordion-body{padding:12px 12px 14px}.dshs-accordion-summary{display:none}}
+.dshs-collapsible{display:flex;flex-direction:column;gap:8px;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid rgba(128,128,128,0.22);background:rgba(128,128,128,0.04)}
+.dshs-collapsible-head{width:100%;box-sizing:border-box;justify-content:flex-start;gap:8px;text-align:left}
+.dshs-collapsible-head:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16)) !important}
+.dshs-collapsible-body{display:flex;flex-direction:column;gap:10px;min-width:0}
+.dshs-save-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.dshs-save-badge{box-sizing:border-box;display:inline-flex;align-items:center;height:24px;padding:0 9px;border-radius:8px;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap}
+.dshs-reserve-status{box-sizing:border-box;display:inline-flex;align-items:center;height:24px;padding:0 9px;border-radius:8px;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap}
+.dshs-reserve-probe{display:flex;flex-direction:column;gap:4px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid rgba(128,128,128,0.24);background:rgba(128,128,128,0.06)}
+.dshs-reserve-progress{display:flex;flex-direction:column;gap:7px;min-width:0;padding:10px 12px;border-radius:10px;border:1px solid rgba(128,128,128,0.24);background:rgba(128,128,128,0.06)}
+.dshs-reserve-progress-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0}
+.dshs-reserve-progress-title{font-size:12.5px;font-weight:600;line-height:1.3;min-width:0}
+.dshs-reserve-progress-count{font-size:11.5px;font-weight:600;line-height:1.3;opacity:.85;white-space:nowrap;flex:0 0 auto}
+.dshs-reserve-progress-track{position:relative;height:6px;border-radius:3px;background:rgba(128,128,128,0.24);overflow:hidden}
+.dshs-reserve-progress-fill{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#6EE2FF,#4882FF);transition:width .3s ease}
+.dshs-reserve-progress[data-state="error"] .dshs-reserve-progress-fill{background:linear-gradient(90deg,#f07070,#d1242f)}
+.dshs-reserve-progress-meta{font-size:11.5px;line-height:1.5;opacity:.82;overflow-wrap:anywhere}
+.dshs-reserve-progress-file{font-size:11.5px;line-height:1.45;opacity:.72;overflow-wrap:anywhere;word-break:break-word}
+.dshs-reserve-progress-error{font-size:11.5px;line-height:1.5;color:var(--dsw-alias-state-error-primary,#d1242f);overflow-wrap:anywhere;text-align:justify;hyphens:auto}
+.dshs-reserve-progress-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:2px}
+@media (prefers-reduced-motion:reduce){.dshs-reserve-progress-fill{transition:none}}
+@media (max-width:480px){.dshs-reserve-progress{padding:9px 10px}.dshs-reserve-progress-count{white-space:normal}}
+.dshs-danger-block{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 12px;border-radius:10px;border:1px solid rgba(209,36,47,0.28);background:rgba(209,36,47,0.06)}
+.dshs-sessions-search{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-sessions-search input{flex:1 1 200px;min-width:0}
+.dshs-sessions-more{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-onboarding-chip{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;min-width:0;max-width:100%}
+.dshs-onboarding-chip:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16));border-color:var(--dsw-alias-border-l4,rgba(150,150,150,0.65))}
+.dshs-onboarding-chip:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-onboarding-chip[data-ready="true"]{border-color:rgba(47,158,68,0.5);background:rgba(47,158,68,0.1);color:var(--dsw-alias-state-success-primary,#2f9e44)}
+.dshs-onboarding-chip[data-count="0"]{opacity:.9}
+.dshs-onboarding-steps{display:flex;flex-direction:column;gap:8px;min-width:0;max-height:420px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
+.dshs-onboarding-step{display:flex;align-items:flex-start;gap:10px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.045)}
+.dshs-onboarding-step[data-status="fail"]{border-color:rgba(209,36,47,0.42);background:rgba(209,36,47,0.075)}
+.dshs-onboarding-step[data-status="warn"]{border-color:rgba(247,190,76,0.42);background:rgba(247,190,76,0.075)}
+.dshs-onboarding-step[data-status="ok"]{border-color:rgba(47,158,68,0.32)}
+.dshs-onboarding-step-text{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 auto}
+.dshs-onboarding-step-title{font-size:12.5px;font-weight:600;line-height:1.3}
+.dshs-onboarding-step-detail{font-size:11.5px;line-height:1.5;color:var(--dsw-alias-label-secondary,rgba(128,128,128,0.95));text-align:justify;hyphens:auto;overflow-wrap:anywhere}
+.dshs-onboarding-badge{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:8px;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;flex:0 0 auto}
+.dshs-onboarding-block{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}
+.dshs-onboarding-block[data-status="off"]{border-color:rgba(247,190,76,0.42);background:rgba(247,190,76,0.07)}
+.dshs-onboarding-block-title{font-size:12.5px;font-weight:600;line-height:1.3}
+.dshs-onboarding-list{margin:0;padding-left:18px;font-size:12px;line-height:1.5}
+.dshs-onboarding-allow{color:var(--dsw-alias-state-success-primary,#2f9e44)}
+.dshs-onboarding-deny{color:var(--dsw-alias-state-error-primary,#d1242f)}
+.dshs-onboarding-commands{display:flex;flex-direction:column;gap:6px;min-width:0}
+.dshs-onboarding-command{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-onboarding-command code{flex:1 1 220px;min-width:0;overflow-wrap:anywhere;font-size:11.5px;line-height:1.45;padding:6px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(0,0,0,0.18)}
+.dshs-secret-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:12px;line-height:1.5}
+@media (max-width:640px){.dshs-onboarding-step{flex-wrap:wrap}.dshs-onboarding-step .dshs-onboarding-badge{order:-1}.dshs-onboarding-steps{max-height:none}.dshs-onboarding-chip{height:32px;font-size:11px;padding:0 10px}}
+.dshs-rules-card{display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px 16px;border-radius:14px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,0.045))}
+.dshs-rules-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-rules-title{margin:0;display:flex;align-items:center;gap:8px;min-width:0;font-size:13.5px;line-height:1.35;font-weight:600;color:var(--dsw-alias-label-primary,inherit)}
+.dshs-rules-accent{width:3px;height:16px;border-radius:2px;background:var(--dsw-alias-brand-primary,rgba(80,120,200,0.75));flex:0 0 auto}
+.dshs-rules-summary{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:0 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.06);font-size:11.5px;font-weight:600;line-height:1.2;white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.dshs-rules-filters{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.dshs-rules-list{display:flex;flex-direction:column;gap:4px;min-width:0;max-height:320px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
+.dshs-rules-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;padding:7px 10px;border-radius:10px;border:1px solid transparent}
+.dshs-rules-row:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.1));border-color:var(--dsw-alias-border-l2,rgba(128,128,128,0.22))}
+.dshs-rules-row-text{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 180px}
+.dshs-rules-row-title{font-size:12.5px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dshs-rules-shield{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;color:var(--dsw-alias-state-success-primary,#2f9e44)}
+.dshs-rules-shield[data-protected="false"]{color:var(--dsw-alias-label-tertiary,rgba(128,128,128,0.8))}
+.dshs-rules-badge{box-sizing:border-box;display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:7px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:rgba(128,128,128,0.1);font-size:11px;font-weight:600;line-height:1;white-space:nowrap;flex:0 0 auto}
+.dshs-rules-badge[data-tone="preset"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 12%,transparent)}
+.dshs-rules-badge[data-tone="warn"]{border-color:rgba(247,190,76,0.6);background:rgba(247,190,76,0.14)}
+.dshs-rules-badge[data-tone="owner"]{border-color:rgba(112,72,232,0.45);background:rgba(112,72,232,0.12)}
+.dshs-rules-badge[data-tone="limit"]{border-color:rgba(209,36,47,0.5);background:rgba(209,36,47,0.12);color:var(--dsw-alias-state-error-primary,#d1242f)}
+.dshs-rules-notice{display:flex;flex-direction:column;gap:4px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid rgba(247,190,76,0.45);background:rgba(247,190,76,0.1);font-size:11.5px;line-height:1.5;text-align:justify;hyphens:auto}
+.dshs-rules-grow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid rgba(247,190,76,0.5);background:rgba(247,190,76,0.1)}
+.dshs-rules-grow-text{flex:1 1 240px;min-width:0;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.dshs-rules-report{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}
+.dshs-rules-buckets{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;min-width:0}
+.dshs-rules-bucket{display:flex;flex-direction:column;gap:2px;min-width:0;padding:7px 9px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.04)}
+.dshs-rules-bucket-label{font-size:11px;font-weight:600;line-height:1.3;opacity:.85}
+.dshs-rules-bucket-value{font-size:12.5px;font-weight:600;line-height:1.3}
+.dshs-rules-bucket-items{font-size:11px;line-height:1.45;opacity:.8;overflow-wrap:anywhere}
+.dshs-rules-layer{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:32px 16px;background:rgba(0,0,0,0.42)}
+.dshs-rules-dialog{display:flex;flex-direction:column;gap:12px;box-sizing:border-box;width:min(560px,calc(100vw - 24px));min-width:0;max-height:min(86vh,720px);overflow-y:auto;overscroll-behavior:contain;padding:16px 18px;border-radius:14px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.28));background:var(--dsw-alias-bg-base,#22242a);color:var(--dsw-alias-label-primary,inherit);box-shadow:0 18px 50px rgba(0,0,0,0.45)}
+.dshs-rules-dialog-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.dshs-rules-dialog-title{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600;line-height:1.35}
+.dshs-rules-dialog-text{font-size:12px;line-height:1.5;text-align:justify;hyphens:auto;overflow-wrap:normal;word-break:normal;color:var(--dsw-alias-label-secondary,rgba(128,128,128,0.95))}
+.dshs-rules-fields{display:flex;flex-direction:column;gap:8px;min-width:0}
+.dshs-rules-field{display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0;font-size:12.5px;line-height:1.45}
+.dshs-rules-field input[type="checkbox"]{margin:0;flex:0 0 auto;accent-color:var(--dsw-alias-brand-primary,#4a7dcc)}
+.dshs-rules-field input[type="number"]{width:120px;flex:0 0 auto}
+.dshs-rules-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-rules-actions button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--dsw-alias-border-l4,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:12.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;min-width:0;max-width:100%}
+.dshs-rules-actions button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}
+.dshs-rules-actions button:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-rules-actions button[data-variant="primary"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 18%,transparent);color:var(--dsw-alias-brand-primary,#4a7dcc)}
+.dshs-rules-actions button:disabled{opacity:.55;cursor:default}
+.dshs-rules-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.dshs-rules-chip{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;min-width:0;max-width:100%}
+.dshs-rules-chip[data-active="true"]{background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 16%,transparent);border-color:var(--dsw-alias-brand-primary,#4a7dcc)}
+.dshs-rules-chip:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}
+.dshs-rules-chip:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-rules-menu-icon{display:inline-flex;align-items:center;color:inherit;flex:0 0 auto}
+@media (max-width:640px){.dshs-rules-card{padding:12px}.dshs-rules-layer{padding:12px 8px}.dshs-rules-dialog{max-height:calc(100vh - 24px);padding:14px 14px}.dshs-rules-list{max-height:none}.dshs-rules-actions button{flex:1 1 auto}.dshs-rules-field input[type="number"]{width:100%;flex:1 1 120px}}
+</style>
+</head>
+<body>
+<p class="stand-note">Headless-стенд индикатора dsh-sessions: реальные BASE_CSS и компонент SessionSyncIndicator из src/client/*.mjs, позиционирование подсказки — реальная функция placeIndicatorTip. Шесть состояний в тёмной и светлой теме; у «ждёт отправки» подсказка закреплена, чтобы проверить clamp внутри панели 260 px. Правый стенд — узкая панель 180 px (перенос строк подсказки).</p>
+<main class="stand">
+      <section class="stand-theme" data-theme="dark" aria-label="Тёмная тема · панель 260 px">
+        <h2 class="stand-title">Тёмная тема · панель 260 px</h2>
+        <aside class="stand-panel" style="width:260px" data-pin-state="pending">
+        <div class="stand-row" data-row-state="synced">
+          <span class="dshs-ind" data-state="synced" role="img" tabindex="0" aria-label="Облачная сессия · Синхронизирована · последняя синхронизация 2026-11-29 15:16 · размер 7,8 МБ" aria-describedby="dshs-ind-tip-stand-synced"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-synced" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-synced"><rect x="0" y="0" width="26" height="18"></rect></clipPath></defs><g fill="url(#dshs-ind-fill-stand-synced)" clip-path="url(#dshs-ind-clip-stand-synced)" opacity="1"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-synced" style="width:100%"></span></span><span id="dshs-ind-tip-stand-synced" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · синхронизирована</span><span class="dshs-ind-tip-line">15:16 · 7,8 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 1</span><span class="stand-row-meta">Синхронизирована</span></span>
+        </div>
+        <div class="stand-row" data-row-state="pending">
+          <span class="dshs-ind" data-state="pending" role="img" tabindex="0" aria-label="Облачная сессия · Есть неотправленные изменения · последняя синхронизация 2026-11-28 09:05 · размер 3,0 МБ" aria-describedby="dshs-ind-tip-stand-pending"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-pending" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-pending"><rect x="0" y="0" width="14.3" height="18"></rect></clipPath></defs><g fill="#F7BE4C" clip-path="url(#dshs-ind-clip-stand-pending)" opacity="1"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-pending" style="width:55%"></span></span><span id="dshs-ind-tip-stand-pending" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · ждёт отправки</span><span class="dshs-ind-tip-line">28.11 · 3,0 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 2</span><span class="stand-row-meta">Ждёт отправки</span></span>
+        </div>
+        <div class="stand-row" data-row-state="exchanging">
+          <span class="dshs-ind" data-state="exchanging" role="img" tabindex="0" aria-label="Облачная сессия · Идёт обмен с облаком (Синхронизирована) · последняя синхронизация 2026-11-29 12:00 · размер 1,0 МБ" aria-describedby="dshs-ind-tip-stand-exchanging"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-exchanging" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-exchanging"><rect x="0" y="0" width="18.2" height="18"></rect></clipPath></defs><g fill="url(#dshs-ind-fill-stand-exchanging)" clip-path="url(#dshs-ind-clip-stand-exchanging)" opacity="1"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-exchanging" style="width:70%"></span><span class="dshs-ind-run"></span></span><span id="dshs-ind-tip-stand-exchanging" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · идёт обмен</span><span class="dshs-ind-tip-line">12:00 · 1,0 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 3</span><span class="stand-row-meta">Идёт обмен</span></span>
+        </div>
+        <div class="stand-row" data-row-state="conflict">
+          <span class="dshs-ind" data-state="conflict" role="img" tabindex="0" aria-label="Облачная сессия · Конфликт: правки на двух устройствах · ещё не синхронизировалась · размер 2,0 МБ" aria-describedby="dshs-ind-tip-stand-conflict"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-conflict" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-conflict"><rect x="0" y="0" width="26" height="18"></rect></clipPath></defs><g fill="#EC6064" clip-path="url(#dshs-ind-clip-stand-conflict)" opacity="1"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g></svg><span class="dshs-ind-bang" aria-hidden="true">!</span></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-conflict" style="width:100%"></span></span><span id="dshs-ind-tip-stand-conflict" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · конфликт</span><span class="dshs-ind-tip-line">ещё не синхронизировалась · 2,0 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 4</span><span class="stand-row-meta">Конфликт</span></span>
+        </div>
+        <div class="stand-row" data-row-state="offline">
+          <span class="dshs-ind" data-state="offline" role="img" tabindex="0" aria-label="Облачная сессия · Облако недоступно: последняя синхронизация не удалась · ещё не синхронизировалась · размер 500,0 КБ" aria-describedby="dshs-ind-tip-stand-offline"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-offline" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-offline"><rect x="0" y="0" width="6.5" height="18"></rect></clipPath></defs><g fill="#7E8694" clip-path="url(#dshs-ind-clip-stand-offline)" opacity="0.9"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g><path d="M4.5 1.5 21.5 14" stroke="#7E8694" stroke-width="1.6" stroke-linecap="round"></path><path d="M21.5 1.5 4.5 14" stroke="#7E8694" stroke-width="1.6" stroke-linecap="round"></path></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-offline" style="width:25%"></span></span><span id="dshs-ind-tip-stand-offline" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · нет связи</span><span class="dshs-ind-tip-line">ещё не синхронизировалась · 500,0 КБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 5</span><span class="stand-row-meta">Нет связи</span></span>
+        </div>
+        <div class="stand-row" data-row-state="local">
+          <span class="dshs-ind" data-state="local" role="img" tabindex="0" aria-label="Локальная сессия · Локальная сессия: не синхронизируется · синхронизация отключена, данные только здесь · размер 1,5 МБ" aria-describedby="dshs-ind-tip-stand-local"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><rect x="2.6" y="1.6" width="20.8" height="10.4" rx="2" fill="none" stroke="#7E8694" stroke-width="1.6"></rect><path d="M10 14.2h6" stroke="#7E8694" stroke-width="1.6" stroke-linecap="round"></path></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-local" style="width:0%"></span></span><span id="dshs-ind-tip-stand-local" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Локальная · только здесь</span><span class="dshs-ind-tip-line">1,5 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 6</span><span class="stand-row-meta">Локальная</span></span>
+        </div>
+        </aside>
+      </section>
+      <section class="stand-theme" data-theme="light" aria-label="Светлая тема · панель 260 px">
+        <h2 class="stand-title">Светлая тема · панель 260 px</h2>
+        <aside class="stand-panel" style="width:260px" data-pin-state="pending">
+        <div class="stand-row" data-row-state="synced">
+          <span class="dshs-ind" data-state="synced" role="img" tabindex="0" aria-label="Облачная сессия · Синхронизирована · последняя синхронизация 2026-11-29 15:16 · размер 7,8 МБ" aria-describedby="dshs-ind-tip-stand-synced"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-synced" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-synced"><rect x="0" y="0" width="26" height="18"></rect></clipPath></defs><g fill="url(#dshs-ind-fill-stand-synced)" clip-path="url(#dshs-ind-clip-stand-synced)" opacity="1"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-synced" style="width:100%"></span></span><span id="dshs-ind-tip-stand-synced" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · синхронизирована</span><span class="dshs-ind-tip-line">15:16 · 7,8 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 1</span><span class="stand-row-meta">Синхронизирована</span></span>
+        </div>
+        <div class="stand-row" data-row-state="pending">
+          <span class="dshs-ind" data-state="pending" role="img" tabindex="0" aria-label="Облачная сессия · Есть неотправленные изменения · последняя синхронизация 2026-11-28 09:05 · размер 3,0 МБ" aria-describedby="dshs-ind-tip-stand-pending"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-pending" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-pending"><rect x="0" y="0" width="14.3" height="18"></rect></clipPath></defs><g fill="#F7BE4C" clip-path="url(#dshs-ind-clip-stand-pending)" opacity="1"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-pending" style="width:55%"></span></span><span id="dshs-ind-tip-stand-pending" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · ждёт отправки</span><span class="dshs-ind-tip-line">28.11 · 3,0 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 2</span><span class="stand-row-meta">Ждёт отправки</span></span>
+        </div>
+        <div class="stand-row" data-row-state="exchanging">
+          <span class="dshs-ind" data-state="exchanging" role="img" tabindex="0" aria-label="Облачная сессия · Идёт обмен с облаком (Синхронизирована) · последняя синхронизация 2026-11-29 12:00 · размер 1,0 МБ" aria-describedby="dshs-ind-tip-stand-exchanging"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-exchanging" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-exchanging"><rect x="0" y="0" width="18.2" height="18"></rect></clipPath></defs><g fill="url(#dshs-ind-fill-stand-exchanging)" clip-path="url(#dshs-ind-clip-stand-exchanging)" opacity="1"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-exchanging" style="width:70%"></span><span class="dshs-ind-run"></span></span><span id="dshs-ind-tip-stand-exchanging" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · идёт обмен</span><span class="dshs-ind-tip-line">12:00 · 1,0 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 3</span><span class="stand-row-meta">Идёт обмен</span></span>
+        </div>
+        <div class="stand-row" data-row-state="conflict">
+          <span class="dshs-ind" data-state="conflict" role="img" tabindex="0" aria-label="Облачная сессия · Конфликт: правки на двух устройствах · ещё не синхронизировалась · размер 2,0 МБ" aria-describedby="dshs-ind-tip-stand-conflict"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-conflict" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-conflict"><rect x="0" y="0" width="26" height="18"></rect></clipPath></defs><g fill="#EC6064" clip-path="url(#dshs-ind-clip-stand-conflict)" opacity="1"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g></svg><span class="dshs-ind-bang" aria-hidden="true">!</span></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-conflict" style="width:100%"></span></span><span id="dshs-ind-tip-stand-conflict" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · конфликт</span><span class="dshs-ind-tip-line">ещё не синхронизировалась · 2,0 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 4</span><span class="stand-row-meta">Конфликт</span></span>
+        </div>
+        <div class="stand-row" data-row-state="offline">
+          <span class="dshs-ind" data-state="offline" role="img" tabindex="0" aria-label="Облачная сессия · Облако недоступно: последняя синхронизация не удалась · ещё не синхронизировалась · размер 500,0 КБ" aria-describedby="dshs-ind-tip-stand-offline"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-offline" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-offline"><rect x="0" y="0" width="6.5" height="18"></rect></clipPath></defs><g fill="#7E8694" clip-path="url(#dshs-ind-clip-stand-offline)" opacity="0.9"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g><path d="M4.5 1.5 21.5 14" stroke="#7E8694" stroke-width="1.6" stroke-linecap="round"></path><path d="M21.5 1.5 4.5 14" stroke="#7E8694" stroke-width="1.6" stroke-linecap="round"></path></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-offline" style="width:25%"></span></span><span id="dshs-ind-tip-stand-offline" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · нет связи</span><span class="dshs-ind-tip-line">ещё не синхронизировалась · 500,0 КБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 5</span><span class="stand-row-meta">Нет связи</span></span>
+        </div>
+        <div class="stand-row" data-row-state="local">
+          <span class="dshs-ind" data-state="local" role="img" tabindex="0" aria-label="Локальная сессия · Локальная сессия: не синхронизируется · синхронизация отключена, данные только здесь · размер 1,5 МБ" aria-describedby="dshs-ind-tip-stand-local"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><rect x="2.6" y="1.6" width="20.8" height="10.4" rx="2" fill="none" stroke="#7E8694" stroke-width="1.6"></rect><path d="M10 14.2h6" stroke="#7E8694" stroke-width="1.6" stroke-linecap="round"></path></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-local" style="width:0%"></span></span><span id="dshs-ind-tip-stand-local" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Локальная · только здесь</span><span class="dshs-ind-tip-line">1,5 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 6</span><span class="stand-row-meta">Локальная</span></span>
+        </div>
+        </aside>
+      </section>
+      <section class="stand-theme" data-theme="dark" aria-label="Узкая панель 180 px">
+        <h2 class="stand-title">Узкая панель 180 px</h2>
+        <aside class="stand-panel" style="width:180px" data-pin-state="pending">
+        <div class="stand-row" data-row-state="synced">
+          <span class="dshs-ind" data-state="synced" role="img" tabindex="0" aria-label="Облачная сессия · Синхронизирована · последняя синхронизация 2026-11-29 15:16 · размер 7,8 МБ" aria-describedby="dshs-ind-tip-stand-synced"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-synced" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-synced"><rect x="0" y="0" width="26" height="18"></rect></clipPath></defs><g fill="url(#dshs-ind-fill-stand-synced)" clip-path="url(#dshs-ind-clip-stand-synced)" opacity="1"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-synced" style="width:100%"></span></span><span id="dshs-ind-tip-stand-synced" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · синхронизирована</span><span class="dshs-ind-tip-line">15:16 · 7,8 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 1</span><span class="stand-row-meta">Синхронизирована</span></span>
+        </div>
+        <div class="stand-row" data-row-state="pending">
+          <span class="dshs-ind" data-state="pending" role="img" tabindex="0" aria-label="Облачная сессия · Есть неотправленные изменения · последняя синхронизация 2026-11-28 09:05 · размер 3,0 МБ" aria-describedby="dshs-ind-tip-stand-pending"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-pending" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-pending"><rect x="0" y="0" width="14.3" height="18"></rect></clipPath></defs><g fill="#F7BE4C" clip-path="url(#dshs-ind-clip-stand-pending)" opacity="1"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-pending" style="width:55%"></span></span><span id="dshs-ind-tip-stand-pending" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · ждёт отправки</span><span class="dshs-ind-tip-line">28.11 · 3,0 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 2</span><span class="stand-row-meta">Ждёт отправки</span></span>
+        </div>
+        <div class="stand-row" data-row-state="exchanging">
+          <span class="dshs-ind" data-state="exchanging" role="img" tabindex="0" aria-label="Облачная сессия · Идёт обмен с облаком (Синхронизирована) · последняя синхронизация 2026-11-29 12:00 · размер 1,0 МБ" aria-describedby="dshs-ind-tip-stand-exchanging"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-exchanging" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-exchanging"><rect x="0" y="0" width="18.2" height="18"></rect></clipPath></defs><g fill="url(#dshs-ind-fill-stand-exchanging)" clip-path="url(#dshs-ind-clip-stand-exchanging)" opacity="1"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-exchanging" style="width:70%"></span><span class="dshs-ind-run"></span></span><span id="dshs-ind-tip-stand-exchanging" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · идёт обмен</span><span class="dshs-ind-tip-line">12:00 · 1,0 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 3</span><span class="stand-row-meta">Идёт обмен</span></span>
+        </div>
+        <div class="stand-row" data-row-state="conflict">
+          <span class="dshs-ind" data-state="conflict" role="img" tabindex="0" aria-label="Облачная сессия · Конфликт: правки на двух устройствах · ещё не синхронизировалась · размер 2,0 МБ" aria-describedby="dshs-ind-tip-stand-conflict"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-conflict" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-conflict"><rect x="0" y="0" width="26" height="18"></rect></clipPath></defs><g fill="#EC6064" clip-path="url(#dshs-ind-clip-stand-conflict)" opacity="1"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g></svg><span class="dshs-ind-bang" aria-hidden="true">!</span></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-conflict" style="width:100%"></span></span><span id="dshs-ind-tip-stand-conflict" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · конфликт</span><span class="dshs-ind-tip-line">ещё не синхронизировалась · 2,0 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 4</span><span class="stand-row-meta">Конфликт</span></span>
+        </div>
+        <div class="stand-row" data-row-state="offline">
+          <span class="dshs-ind" data-state="offline" role="img" tabindex="0" aria-label="Облачная сессия · Облако недоступно: последняя синхронизация не удалась · ещё не синхронизировалась · размер 500,0 КБ" aria-describedby="dshs-ind-tip-stand-offline"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><defs><linearGradient id="dshs-ind-fill-stand-offline" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE2FF"></stop><stop offset="1" stop-color="#4882FF"></stop></linearGradient><clipPath id="dshs-ind-clip-stand-offline"><rect x="0" y="0" width="6.5" height="18"></rect></clipPath></defs><g fill="#7E8694" clip-path="url(#dshs-ind-clip-stand-offline)" opacity="0.9"><circle cx="7.2" cy="9.6" r="4.2"></circle><circle cx="12.8" cy="6.2" r="5.4"></circle><circle cx="18.4" cy="9.2" r="3.8"></circle><rect x="3.4" y="10.8" width="17.8" height="4" rx="2"></rect></g><path d="M4.5 1.5 21.5 14" stroke="#7E8694" stroke-width="1.6" stroke-linecap="round"></path><path d="M21.5 1.5 4.5 14" stroke="#7E8694" stroke-width="1.6" stroke-linecap="round"></path></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-offline" style="width:25%"></span></span><span id="dshs-ind-tip-stand-offline" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Облачная · нет связи</span><span class="dshs-ind-tip-line">ещё не синхронизировалась · 500,0 КБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 5</span><span class="stand-row-meta">Нет связи</span></span>
+        </div>
+        <div class="stand-row" data-row-state="local">
+          <span class="dshs-ind" data-state="local" role="img" tabindex="0" aria-label="Локальная сессия · Локальная сессия: не синхронизируется · синхронизация отключена, данные только здесь · размер 1,5 МБ" aria-describedby="dshs-ind-tip-stand-local"><span class="dshs-ind-cloud" aria-hidden="true"><svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true" focusable="false"><rect x="2.6" y="1.6" width="20.8" height="10.4" rx="2" fill="none" stroke="#7E8694" stroke-width="1.6"></rect><path d="M10 14.2h6" stroke="#7E8694" stroke-width="1.6" stroke-linecap="round"></path></svg></span><span class="dshs-ind-bar" aria-hidden="true"><span class="dshs-ind-bar-fill dshs-ind-bar-fill-local" style="width:0%"></span></span><span id="dshs-ind-tip-stand-local" class="dshs-ind-tip" role="tooltip"><span class="dshs-ind-tip-line">Локальная · только здесь</span><span class="dshs-ind-tip-line">1,5 МБ</span></span></span>
+          <span class="stand-row-text"><span class="stand-row-title">Сессия 6</span><span class="stand-row-meta">Локальная</span></span>
+        </div>
+        </aside>
+      </section>
+</main>
+<script>
+var DshsIndicator = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // src/client/indicator-stand-entry.mjs
+  var indicator_stand_entry_exports = {};
+  __export(indicator_stand_entry_exports, {
+    placeIndicatorTip: () => placeIndicatorTip
+  });
+
+  // src/client/sessions.mjs
+  var INDICATOR_TIP_MAX_WIDTH = 220;
+  var INDICATOR_TIP_PAD = 8;
+  function indicatorPanelBounds(el) {
+    if (el === null || el === void 0 || typeof el !== "object") return null;
+    const doc = typeof document !== "undefined" && document !== null ? document : void 0;
+    const viewportWidth = typeof window !== "undefined" ? Number(window.innerWidth) || 0 : 0;
+    let node = el.parentElement ?? null;
+    let narrowFallback = null;
+    let steps = 0;
+    while (node && node !== doc?.body && node !== doc?.documentElement && steps < 40) {
+      steps += 1;
+      const rect = typeof node.getBoundingClientRect === "function" ? node.getBoundingClientRect() : null;
+      if (rect !== null && rect !== void 0 && Number(rect.width) > 0) {
+        const style = typeof window !== "undefined" && typeof window.getComputedStyle === "function" ? window.getComputedStyle(node) : null;
+        const overflow = `${style?.overflowY ?? ""} ${style?.overflow ?? ""}`;
+        const scrolls = /auto|scroll|hidden|clip/.test(overflow);
+        const narrow = Number(rect.width) <= 420 || viewportWidth > 0 && Number(rect.width) < viewportWidth / 2;
+        if (scrolls && narrow) return rect;
+        if (narrow && narrowFallback === null) narrowFallback = rect;
+      }
+      node = node.parentElement ?? null;
+    }
+    return narrowFallback;
+  }
+  function viewportBounds() {
+    const width = typeof window !== "undefined" ? Number(window.innerWidth) || 0 : 0;
+    const height = typeof window !== "undefined" ? Number(window.innerHeight) || 0 : 0;
+    return { left: 0, top: 0, width, height, right: width, bottom: height };
+  }
+  function computeIndicatorTipBox({ anchor, panel, viewport, height, maxWidth = INDICATOR_TIP_MAX_WIDTH, pad = INDICATOR_TIP_PAD } = {}) {
+    const frame = panel ?? viewport ?? { left: 0, top: 0, width: 0, height: 0 };
+    const left0 = Number(frame.left) || 0;
+    const top0 = Number(frame.top) || 0;
+    const width0 = Number(frame.width) || Math.max(0, (Number(frame.right) || 0) - left0);
+    const height0 = Number(frame.height) || Math.max(0, (Number(frame.bottom) || 0) - top0);
+    const frameRight = Number.isFinite(Number(frame.right)) ? Number(frame.right) : left0 + width0;
+    const frameBottom = Number.isFinite(Number(frame.bottom)) ? Number(frame.bottom) : top0 + height0;
+    const width = Math.round(Math.max(60, Math.min(maxWidth, width0 - pad * 2)));
+    const tipHeight = Math.max(0, Number(height) || 0);
+    const minLeft = left0 + pad;
+    const maxLeft = Math.max(minLeft, frameRight - width - pad);
+    let left = (Number(anchor?.right) || 0) + pad;
+    if (left > maxLeft) left = (Number(anchor?.left) || 0) - width - pad;
+    left = Math.min(Math.max(left, minLeft), maxLeft);
+    const minTop = top0 + pad / 2;
+    const maxTop = Math.max(minTop, frameBottom - tipHeight - pad / 2);
+    let top = (Number(anchor?.top) || 0) + (Number(anchor?.height) || 0) / 2 - tipHeight / 2;
+    top = Math.min(Math.max(top, minTop), maxTop);
+    return { left: Math.round(left), top: Math.round(top), width };
+  }
+  function placeIndicatorTip(el) {
+    const tip = el?.querySelector?.(".dshs-ind-tip");
+    if (!tip) return null;
+    const anchor = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+    if (anchor === null || anchor === void 0) return null;
+    const view = viewportBounds();
+    const panel = indicatorPanelBounds(el);
+    const widthProbe = computeIndicatorTipBox({ anchor, panel, viewport: view, height: 0 });
+    if (tip.style) {
+      tip.style.width = `${widthProbe.width}px`;
+      tip.style.maxWidth = `${widthProbe.width}px`;
+    }
+    const height = Number(tip.offsetHeight) || 42;
+    const box = computeIndicatorTipBox({ anchor, panel, viewport: view, height });
+    if (tip.style) {
+      tip.style.left = `${box.left}px`;
+      tip.style.top = `${box.top}px`;
+      tip.style.width = `${box.width}px`;
+      tip.style.maxWidth = `${box.width}px`;
+    }
+    return box;
+  }
+  return __toCommonJS(indicator_stand_entry_exports);
+})();
+
+</script>
+<script>
+(function () {
+  var pin = function (root) {
+    var indicators = root.querySelectorAll('.dshs-ind');
+    for (var index = 0; index < indicators.length; index += 1) {
+      var el = indicators[index];
+      var place = function () { window.DshsIndicator.placeIndicatorTip(el); };
+      el.addEventListener('mouseenter', place);
+      el.addEventListener('focus', place);
+      // Кнопка/фокус: подсказка показывает себя по CSS :hover/:focus-visible,
+      // позицию ставим заранее, чтобы не мигала в углу.
+      place();
+    }
+  };
+  var pinPending = function () {
+    // ?pinned=0 — стенд без закреплённой подсказки (скриншот всех иконок).
+    var pinnedMode = new URLSearchParams(window.location.search).get('pinned') !== '0';
+    var panels = document.querySelectorAll('.stand-panel[data-pin-state]');
+    for (var index = 0; index < panels.length; index += 1) {
+      var panel = panels[index];
+      var wanted = panel.getAttribute('data-pin-state');
+      var el = panel.querySelector('.dshs-ind[data-state="' + wanted + '"]');
+      if (!pinnedMode) {
+        panel.removeAttribute('data-pin-state');
+        continue;
+      }
+      if (el) window.DshsIndicator.placeIndicatorTip(el);
+    }
+  };
+  pin(document);
+  if (document.readyState === 'complete') pinPending();
+  else window.addEventListener('load', function () { pin(document); pinPending(); });
+})();
+</script>
+</body>
+</html>

@@ -304,12 +304,13 @@ export const BASE_CSS = [
             '.dshs-modes-list{display:flex;flex-direction:column;gap:4px;min-width:0;max-height:320px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}',
             '.dshs-ws-hint{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}',
             // --- индикатор синхронизации сессии по макету -------------------
-            // Облако 26×18 со свечением + полоса 24×3 (радиус 1.5) под ним.
-            // Локальная сессия — монитор 20×16 без полосы. Свечение и анимации
-            // выключаются при prefers-reduced-motion, заполнение остаётся.
-            '.dshs-ind{position:relative;display:inline-flex;flex-direction:column;align-items:center;gap:2px;flex:0 0 auto;width:26px;padding:0;border:0;background:transparent;line-height:0;outline:none;margin-right:8px}',
+            // Единый бокс 26×18: облако или монитор + полоса-статус 24×3
+            // (радиус 1.5) в нижних 3 px того же бокса. У локальной сессии
+            // полоса — приглушённый трек без заливки. Ряд не меняет высоту от
+            // состояния. Свечение и анимации выключаются при reduced-motion.
+            '.dshs-ind{position:relative;display:inline-block;flex:0 0 auto;box-sizing:border-box;width:26px;height:18px;margin-right:8px;padding:0;border:0;background:transparent;line-height:0;outline:none;vertical-align:middle}',
             '.dshs-ind:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px;border-radius:6px}',
-            '.dshs-ind-cloud{position:relative;display:block;width:26px;height:18px;filter:drop-shadow(0 0 3px var(--dshs-ind-glow,transparent))}',
+            '.dshs-ind-cloud{position:absolute;left:0;top:0;display:block;width:26px;height:18px;filter:drop-shadow(0 0 3px var(--dshs-ind-glow,transparent))}',
             '.dshs-ind[data-state="synced"]{--dshs-ind-glow:rgba(72,130,255,0.55)}',
             '.dshs-ind[data-state="pending"]{--dshs-ind-glow:rgba(247,190,76,0.45)}',
             '.dshs-ind[data-state="exchanging"]{--dshs-ind-glow:rgba(72,130,255,0.6)}',
@@ -317,26 +318,35 @@ export const BASE_CSS = [
             '.dshs-ind[data-state="offline"]{--dshs-ind-glow:transparent}',
             '.dshs-ind[data-state="local"]{--dshs-ind-glow:transparent}',
             '.dshs-ind svg{display:block;overflow:visible}',
-            '.dshs-ind-bar{position:relative;display:block;width:24px;height:3px;border-radius:1.5px;background:rgba(126,134,148,0.28);overflow:hidden}',
+            '.dshs-ind-bar{position:absolute;left:1px;bottom:0;display:block;width:24px;height:3px;border-radius:1.5px;background:rgba(126,134,148,0.28);overflow:hidden}',
             '.dshs-ind-bar>span{display:block;height:100%;border-radius:1.5px}',
             '.dshs-ind-bar-fill-synced,.dshs-ind-bar-fill-exchanging{background:linear-gradient(90deg,#6EE2FF,#4882FF)}',
             '.dshs-ind-bar-fill-pending{background:#F7BE4C}',
             '.dshs-ind-bar-fill-conflict{background:#EC6064}',
             '.dshs-ind-bar-fill-offline{background:#7E8694}',
-            '.dshs-ind-dot{position:absolute;top:1px;right:0;width:4px;height:4px;border-radius:50%;background:#F7BE4C;opacity:.95}',
-            // «!» у конфликта остаётся и при reduced-motion: одну красную
-            // заливку без анимации иначе не отличить от synced.
-            '.dshs-ind-bang{position:absolute;right:0;top:-1px;font-size:10px;line-height:12px;font-weight:800;color:#EC6064;text-shadow:0 0 6px rgba(236,96,100,.75)}',
+            // Локальная сессия: полоса есть у всех (ряд одной высоты), но это
+            // только приглушённый трек — заливки и анимации нет.
+            '.dshs-ind[data-state="local"] .dshs-ind-bar{background:rgba(126,134,148,0.16)}',
+            '.dshs-ind[data-state="local"] .dshs-ind-bar>span{background:transparent}',
+            // «!» у конфликта выровнен по тому же боксу 26×18 и остаётся при
+            // reduced-motion: одну красную заливку без анимации иначе не
+            // отличить от synced.
+            '.dshs-ind-bang{position:absolute;right:-1px;top:-2px;font-size:9px;line-height:11px;font-weight:800;color:#EC6064;text-shadow:0 0 6px rgba(236,96,100,.75)}',
             '.dshs-ind-run{position:absolute;top:0;left:0;width:3px;height:3px;border-radius:50%;background:#EAF6FF}',
-            '.dshs-ind-tip{position:fixed;left:0;top:0;z-index:2147482000;max-width:264px;padding:5px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:var(--dsw-alias-bg-layer-2,#22242a);color:var(--dsw-alias-label-primary,#f2f2f2);font-size:11px;line-height:15px;font-weight:500;white-space:normal;text-align:left;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s ease}',
+            // Подсказка: ширина и координаты задаёт placeIndicatorTip
+            // (max 220 px и не шире сайдбара − 16 px), здесь — только вид и
+            // две строки без длинных фраз.
+            '.dshs-ind-tip{position:fixed;left:0;top:0;z-index:2147482000;box-sizing:border-box;display:flex;flex-direction:column;gap:1px;min-width:0;width:min(220px,calc(100vw - 16px));max-width:220px;padding:5px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:var(--dsw-alias-bg-layer-2,#22242a);color:var(--dsw-alias-label-primary,#f2f2f2);font-size:11px;line-height:15px;font-weight:500;white-space:normal;overflow-wrap:anywhere;text-align:left;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s ease}',
+            '.dshs-ind-tip-line{display:block;min-width:0}',
+            '.dshs-ind-tip-line:first-child{font-weight:600}',
             '.dshs-ind:hover .dshs-ind-tip,.dshs-ind:focus-visible .dshs-ind-tip{opacity:1;visibility:visible}',
-            '@keyframes dshs-ind-pulse{0%,100%{opacity:.95;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}',
+            '@keyframes dshs-ind-soft-pulse{0%,100%{filter:drop-shadow(0 0 2px rgba(247,190,76,.22));opacity:.86}50%{filter:drop-shadow(0 0 6px rgba(247,190,76,.72));opacity:1}}',
             '@keyframes dshs-ind-run{0%{transform:translateX(0)}100%{transform:translateX(21px)}}',
             '@keyframes dshs-ind-breathe{0%,100%{filter:drop-shadow(0 0 2px rgba(236,96,100,.45))}50%{filter:drop-shadow(0 0 6px rgba(236,96,100,.95))}}',
-            '.dshs-ind[data-state="pending"] .dshs-ind-dot{animation:dshs-ind-pulse 1.6s ease-in-out infinite}',
+            '.dshs-ind[data-state="pending"] .dshs-ind-cloud{animation:dshs-ind-soft-pulse 2.6s ease-in-out infinite}',
             '.dshs-ind[data-state="exchanging"] .dshs-ind-run{animation:dshs-ind-run 1.1s linear infinite}',
             '.dshs-ind[data-state="conflict"] .dshs-ind-cloud{animation:dshs-ind-breathe 2.4s ease-in-out infinite}',
-            '@media(prefers-reduced-motion:reduce){.dshs-ind-dot,.dshs-ind-run,.dshs-ind-cloud{animation:none !important}.dshs-ind-tip{transition:none}}',
+            '@media(prefers-reduced-motion:reduce){.dshs-ind-cloud,.dshs-ind-run,.dshs-ind-bar>span{animation:none !important}.dshs-ind-tip{transition:none}}',
             // Режим по умолчанию для рабочих пространств и подсказка об
             // облачной копии локальной сессии.
             '.dshs-ws-defaults{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}',
