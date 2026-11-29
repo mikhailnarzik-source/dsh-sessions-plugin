@@ -2,6 +2,7 @@
   "version": 1,
   "phase": 1,
   "sha256": "9981f4e2280945b3495313f2e41e127d034f84f83165ad7844ab9725c2bcd310",
-  "bytes": 352724,
-  "note": "Фаза 5 (Task 6, M19): client.js собран из src/client/*.mjs (constants, api, format, locale, styles, icons, primitives, store, sessions, rules, deleted, delete-plugin, profile, sync-card, modes, runtime, shell, sections, test-api, index). Не править вручную: node tools/build-client.mjs"
+  "chars": 352724,
+  "bytes": 382666,
+  "note": "client.js собран из src/client/*.mjs. Не править вручную: node tools/build-client.mjs"
 }

@@ -28,7 +28,7 @@ const BUILD = join(ROOT, 'tools', 'build-client.mjs')
 const NODE = process.execPath
 const CLIENT_MODULES = ['index', 'constants', 'api', 'format', 'locale', 'styles', 'icons', 'primitives', 'store', 'sessions', 'rules', 'deleted', 'delete-plugin', 'profile', 'sync-card', 'modes', 'shell', 'sections', 'runtime', 'test-api']
 
-const { sha256, textBytes, normalizeEol, artifactProblems, readBaseline, buildOnce, EXTERNALS, BUILD_OPTIONS, ARTIFACT_BANNER } = await import('../tools/build-client.mjs')
+const { sha256, textBytes, normalizeEol, artifactSizes, artifactProblems, readBaseline, buildOnce, EXTERNALS, BUILD_OPTIONS, ARTIFACT_BANNER } = await import('../tools/build-client.mjs')
 
 const artifact = await readFile(ARTIFACT, 'utf8')
 // Рабочая копия на Windows отдаётся с CRLF (core.autocrlf=true): сравниваем EOL-нормализованный текст.
@@ -54,7 +54,9 @@ test('client.js: хэш и размер совпадают с tools/client-artif
   assert.equal(baseline.phase, 1, 'в tools/client-artifact.json отметьте phase: 1')
   assert.ok(baseline.sha256, 'в tools/client-artifact.json есть sha256')
   assert.equal(sha256(artifact), baseline.sha256, 'client.js не менялся вручную (SHA-256 с LF-нормализацией); после правок — пересоберите')
-  assert.equal(textBytes(artifact), baseline.bytes, 'bytes в baseline совпадает с длиной артефакта (LF-нормализация)')
+  const sizes = artifactSizes(artifact)
+  assert.equal(baseline.chars, sizes.chars, 'chars в baseline — длина артефакта в символах (LF)')
+  assert.equal(baseline.bytes, sizes.bytes, 'bytes в baseline — длина артефакта в байтах UTF-8')
 })
 
 test('сборщик: конфигурация esbuild, внешние модули и шапка', () => {

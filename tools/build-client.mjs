@@ -67,6 +67,12 @@ export function sha256(text) {
   return createHash('sha256').update(normalizeEol(text), 'utf8').digest('hex')
 }
 
+/** Размеры артефакта: символов (LF-нормализованных) и байт UTF-8. */
+export function artifactSizes(text) {
+  const normalized = normalizeEol(text)
+  return { chars: normalized.length, bytes: Buffer.byteLength(normalized, 'utf8') }
+}
+
 async function loadEsbuild() {
   try {
     const module = await import('esbuild')
@@ -91,6 +97,22 @@ export async function readBaseline() {
   } catch {
     return { sha256: '', phase: 0 }
   }
+}
+
+/** Записать базовый хэш и честные размеры артефакта (chars/bytes). */
+export async function writeBaseline(text, { phase } = {}) {
+  const previous = await readBaseline()
+  const sizes = artifactSizes(text)
+  const data = {
+    version: 1,
+    phase: phase ?? previous.phase ?? 1,
+    sha256: sha256(text),
+    chars: sizes.chars,
+    bytes: sizes.bytes,
+    note: 'client.js собран из src/client/*.mjs. Не править вручную: node tools/build-client.mjs',
+  }
+  await writeFile(BASELINE, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+  return data
 }
 
 /** Артефакт в репозитории: без BOM, начинается с комментария и loader-вызова. */
@@ -143,7 +165,17 @@ async function main(argv) {
       console.error('выполните node tools/build-client.mjs')
       process.exit(1)
     }
-    console.log(`client.js актуален: ${builtHash.slice(0, 12)}… (${built.length} байт)`)
+    const baseline = await readBaseline()
+    const sizes = artifactSizes(artifact)
+    if (baseline.chars !== undefined && baseline.chars !== sizes.chars) {
+      console.error(`baseline.chars устарел: ${baseline.chars}, у артефакта ${sizes.chars} — пересоберите`)
+      process.exit(1)
+    }
+    if (baseline.bytes !== undefined && baseline.bytes !== sizes.bytes) {
+      console.error(`baseline.bytes устарел: ${baseline.bytes}, у артефакта ${sizes.bytes} — пересоберите`)
+      process.exit(1)
+    }
+    console.log(`client.js актуален: ${builtHash.slice(0, 12)}… (${sizes.chars} символов, ${sizes.bytes} байт)`)
     process.exit(0)
   }
   if (outDir) {
@@ -161,7 +193,8 @@ async function main(argv) {
   } finally {
     await rm(tempFile, { force: true })
   }
-  console.log(`собрано: client.js (${built.length} байт, sha256 ${sha256(built).slice(0, 12)}…)`)
+  const baseline = await writeBaseline(built)
+  console.log(`собрано: client.js (${baseline.chars} символов, ${baseline.bytes} байт, sha256 ${baseline.sha256.slice(0, 12)}…)`)
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
