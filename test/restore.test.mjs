@@ -628,7 +628,7 @@ test('маршруты /tombstones и /restore: список, восстанов
     await mkdir(shared, { recursive: true })
     const config = { ...defaultConfig(home), backend: 'folder', deviceId: 'device-routes', repoDir: shared, profile: { enabled: false }, workspace: { enabled: false } }
     config.projects = { alpha: { path: projectPath, title: 'alpha' } }
-    config.autoSync = { enabled: false }
+    config.autoSync = { enabled: false, version: 2 }
     await saveConfig(home, config)
 
     const id = `session-${randomUUID()}`

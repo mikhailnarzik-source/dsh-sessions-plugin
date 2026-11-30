@@ -554,7 +554,7 @@ test('A8: вытеснение видно в статусе, last-run и уве�
       workspace: { enabled: false },
     }
     config.projects = { alpha: { path: projectPath, title: 'alpha' } }
-    config.autoSync = { enabled: false }
+    config.autoSync = { enabled: false, version: 2 }
     config.outbox = { limit: 3 }
     await saveConfig(home, config)
 

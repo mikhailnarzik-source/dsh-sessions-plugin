@@ -176,7 +176,7 @@ test('/sessions: субагенты под родителем получают �
   try {
     const config = { ...defaultConfig(home), backend: 'folder', deviceId: 'device-titles', repoDir: join(root, 'mirror'), profile: { enabled: false }, workspace: { enabled: false } }
     config.projects = { alpha: { path: projectPath, title: 'alpha' } }
-    config.autoSync = { enabled: false }
+    config.autoSync = { enabled: false, version: 2 }
     await saveConfig(home, config)
 
     const parentId = `session-${randomUUID()}`
@@ -299,7 +299,7 @@ test('/sessions и «Правила»: живое название DSH силь�
       workspace: { enabled: false },
     }
     config.projects = { alpha: { path: projectPath, title: 'alpha' } }
-    config.autoSync = { enabled: false }
+    config.autoSync = { enabled: false, version: 2 }
     await saveConfig(home, config)
 
     const id = `session-${randomUUID()}`

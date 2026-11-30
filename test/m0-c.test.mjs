@@ -235,7 +235,7 @@ test('H2: маршрут /sessions отдаёт названия вместо id
     await mkdir(projectPath, { recursive: true })
     const config = { ...defaultConfig(home), backend: 'folder', deviceId: 'device-titles', repoDir: join(root, 'mirror'), profile: { enabled: false }, workspace: { enabled: false } }
     config.projects = { alpha: { path: projectPath, title: 'alpha' } }
-    config.autoSync = { enabled: false }
+    config.autoSync = { enabled: false, version: 2 }
     await saveConfig(home, config)
 
     const namedId = `session-${randomUUID()}`
@@ -276,7 +276,7 @@ test('H2: «Удалённые» и план показывают названи
     await mkdir(projectPath, { recursive: true })
     const config = { ...defaultConfig(home), backend: 'folder', deviceId: 'device-del', repoDir, profile: { enabled: false }, workspace: { enabled: false } }
     config.projects = { alpha: { path: projectPath, title: 'alpha' } }
-    config.autoSync = { enabled: false }
+    config.autoSync = { enabled: false, version: 2 }
     await saveConfig(home, config)
 
     const namedId = `session-${randomUUID()}`
@@ -335,7 +335,7 @@ async function restoreEnvironment(root) {
   await mkdir(projectPath, { recursive: true })
   const config = { ...defaultConfig(home), backend: 'folder', deviceId: 'device-restore', repoDir, profile: { enabled: false }, workspace: { enabled: false } }
   config.projects = { alpha: { path: projectPath, title: 'alpha' } }
-  config.autoSync = { enabled: false }
+  config.autoSync = { enabled: false, version: 2 }
   await saveConfig(home, config)
   return { home, repoDir, projectPath, config }
 }
@@ -548,7 +548,7 @@ test('H6: счётчик «в очереди: N» виден в состояни
   try {
     const config = { ...defaultConfig(home), backend: 'folder', deviceId: 'device-queue', repoDir: join(root, 'mirror'), profile: { enabled: false }, workspace: { enabled: false } }
     config.projects = { alpha: { path: join(root, 'project'), title: 'alpha' } }
-    config.autoSync = { enabled: false }
+    config.autoSync = { enabled: false, version: 2 }
     await mkdir(join(root, 'project'), { recursive: true })
     await saveConfig(home, config)
     await enqueueOutbox(home, { type: 'push', payload: { action: 'push' }, error: 'нет сети' })
@@ -597,7 +597,7 @@ test('H5: flush не зовёт отсутствующий метод резер
     config.projects = { alpha: { path: join(root, 'project'), title: 'alpha' } }
     // Старая конфигурация с резервом, который не умеет операцию.
     config.secondary = { enabled: true, backend: 'ftp', repoDir: join(root, 'replica-ftp') }
-    config.autoSync = { enabled: false }
+    config.autoSync = { enabled: false, version: 2 }
     await mkdir(join(root, 'project'), { recursive: true })
     await saveConfig(home, config)
     await enqueueOutbox(home, { type: 'push', payload: { action: 'push', secondary: true }, error: 'офлайн' })
@@ -626,7 +626,7 @@ test('H5: маршрут удаления облачной копии прохо
     await mkdir(projectPath, { recursive: true })
     const config = { ...defaultConfig(home), backend: 'folder', deviceId: 'device-cloud', repoDir, profile: { enabled: false }, workspace: { enabled: false } }
     config.projects = { alpha: { path: projectPath, title: 'alpha' } }
-    config.autoSync = { enabled: false }
+    config.autoSync = { enabled: false, version: 2 }
     await saveConfig(home, config)
 
     const id = `session-${randomUUID()}`

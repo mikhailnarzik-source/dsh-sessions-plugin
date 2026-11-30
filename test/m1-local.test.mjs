@@ -94,7 +94,8 @@ async function makeEnvironment({ deviceId = 'device-a', shared = undefined } = {
     deviceId,
     profile: { enabled: false },
     workspace: { enabled: false },
-    autoSync: { enabled: false },
+    // Явный отказ от автосинхронизации: v2 не мигрируется (см. lib/config.mjs).
+    autoSync: { enabled: false, version: 2 },
     projects: { [PROJECT]: { path: PROJECT_PATH, title: PROJECT } },
   }
   await saveConfig(home, config)

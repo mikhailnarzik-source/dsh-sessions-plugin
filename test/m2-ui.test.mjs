@@ -87,7 +87,8 @@ async function makeEnvironment() {
     attachments: false,
     profile: { enabled: false },
     workspace: { enabled: false },
-    autoSync: { enabled: false },
+    // Явный отказ от автосинхронизации: v2 не мигрируется (см. lib/config.mjs).
+    autoSync: { enabled: false, version: 2 },
     sync: { autoPrune: false },
   }
   config.projects = { [PROJECT]: { path: PROJECT_PATH, title: PROJECT } }

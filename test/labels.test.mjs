@@ -120,7 +120,8 @@ async function makeEnvironment() {
     attachments: false,
     profile: { enabled: false },
     workspace: { enabled: false },
-    autoSync: { enabled: false },
+    // Явный отказ от автосинхронизации: v2 не мигрируется (см. lib/config.mjs).
+    autoSync: { enabled: false, version: 2 },
   }
   config.projects = { alpha: { path: process.platform === 'win32' ? 'C:\\work\\alpha' : '/work/alpha', title: 'alpha' } }
   await saveConfig(home, config)
