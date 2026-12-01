@@ -21,6 +21,9 @@ export const INITIAL_SNAPSHOT = Object.freeze({
   error: '',
   busy: '',
   notice: '',
+  // Компактная сводка последнего ручного действия (plan/push/pull): её
+  // показывают карточка «Ручная синхронизация» и кнопки в подвале панели.
+  syncResult: null,
   plan: null,
   planError: '',
   planNote: '',

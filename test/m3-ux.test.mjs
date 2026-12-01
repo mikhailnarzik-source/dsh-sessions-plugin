@@ -215,14 +215,16 @@ const buttonTexts = (node) => walk(node)
 
 // --- 1. 4 карточки + 2 аккордеона -----------------------------------------
 
-test('страница настроек: 4 основные карточки и 2 свёрнутых аккордеона', () => {
+test('страница настроек: 4 основные карточки, блок ручного обмена и 2 свёрнутых аккордеона', () => {
   const { main } = renderClient()
   const tree = resolveNode(main.component({}))
   const { children } = pageSections(tree)
   const cards = children.filter((child) => child.type === 'section' && classNameOf(child).includes('dshs-sync-card'))
   const accordions = children.filter((child) => child.type === 'section' && classNameOf(child).includes('dshs-accordion'))
 
-  assert.deepEqual(cards.map(titleOf), ['Хранилище', 'План и синхронизация', 'Сессии и режим', 'Резервный канал'], 'четыре основные карточки по порядку')
+  // 1.1.10: над «Хранилищем» появился блок «Ручная синхронизация» — кнопки
+  // ручного обмена вынесены наверх, чтобы их было видно сразу.
+  assert.deepEqual(cards.map(titleOf), ['Ручная синхронизация', 'Хранилище', 'План и синхронизация', 'Сессии и режим', 'Резервный канал'], 'блок обмена и четыре основные карточки по порядку')
   assert.equal(accordions.length, 2, 'два аккордеона: «Дополнительно» и «Опасная зона»')
   assert.deepEqual(accordions.map(titleOf), ['Дополнительно', 'Опасная зона'])
 

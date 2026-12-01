@@ -140,6 +140,18 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
       // Полоса прогресса полной сверки резерва: для headless-тестов рендера
       // (N из M файлов, X из Y МБ, текущий файл, кнопка «Отменить»).
       ReserveProgress: (props) => (typeof hooks.reserveProgress === 'function' ? hooks.reserveProgress(props ?? {}) : null),
+      // Кнопки ручного обмена в подвале левой панели: компонент создаётся в
+      // apply (makeSections), тесты рисуют его с wide true/false без слота.
+      SyncFooterActions: (props) => (typeof hooks.footerActions === 'function' ? hooks.footerActions(props ?? {}) : null),
+      // Итог последнего ручного действия и busy для тестов карточки и подвала:
+      // в живом интерфейсе их публикуют actions.run/runPlan.
+      setSyncResult: (value) => {
+        store.publish({ syncResult: value ?? null });
+      },
+      readSyncResult: () => store.getSnapshot().syncResult,
+      setSyncBusy: (value) => {
+        store.publish({ busy: typeof value === 'string' ? value : '' });
+      },
       storageDirtyOf,
       // «Хранить вложения в облаке (дней)»: clamp 0–3650 для headless-тестов поля.
       clampRetentionDays,

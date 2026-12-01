@@ -10,9 +10,134 @@
  * вне factory). reserveStatusOf/reserveErrorText/storageDirtyOf — чистые
  * помощники, их можно импортировать напрямую.
  */
-import { ATTACHMENTS_RETENTION_DEFAULT_DAYS, ATTACHMENTS_RETENTION_MAX_DAYS, CREATE_REPO_PATH, DIAG_PATH, DUPLICATES_PATH, DUPLICATES_QUARANTINE_PATH, PLAN_PATH, PRUNE_PATH, SECONDARY_INIT_CANCEL_PATH, SECONDARY_INIT_PATH, SECONDARY_PROBE_PATH, UPDATE_APPLY_PATH, UPDATE_PATH } from './constants.mjs';
+import { ATTACHMENTS_RETENTION_DEFAULT_DAYS, ATTACHMENTS_RETENTION_MAX_DAYS, CREATE_REPO_PATH, DIAG_PATH, DUPLICATES_PATH, DUPLICATES_QUARANTINE_PATH, PRUNE_PATH, SECONDARY_INIT_CANCEL_PATH, SECONDARY_INIT_PATH, SECONDARY_PROBE_PATH, UPDATE_APPLY_PATH, UPDATE_PATH } from './constants.mjs';
 import { post, explain } from './api.mjs';
 import { shortSha, shortSessionId } from './format.mjs';
+import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.mjs';
+
+    /**
+     * Верхний блок «Ручная синхронизация»: три явных шага для панели.
+     *
+     * Пользователь не находил кнопки ручного обмена — они лежали в карточке
+     * «План и синхронизация» ниже настроек. Теперь блок стоит первым в панели:
+     * «Проверить» (только сравнить), «Отправить» (primary) и «Принять».
+     * Состояния берутся из общего store: busy — общий для всех кнопок,
+     * syncResult — итог последнего действия с «что дальше» и «Повторить».
+     */
+    export function makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan }) {
+      /** Подпись-легенда под рядом кнопок: что именно делает шаг. */
+      const hints = [
+        { key: 'plan', text: 'Проверить — только сравнить, ничего не менять' },
+        { key: 'push', text: 'Отправить — ваши изменения уйдут на сервер' },
+        { key: 'pull', text: 'Принять — забрать изменения с сервера' },
+      ];
+      return function ManualSyncCard() {
+        const state = useSnapshot();
+        const busy = state.busy !== '';
+        const result = state.syncResult ?? null;
+        const tone = syncResultTone(result);
+        const automation = state.data?.automation;
+        const automationOn = automation !== null && automation !== undefined && automation.enabled !== false;
+        const trigger = (action) => {
+          if (busy) return;
+          if (action === 'plan') void runPlan();
+          else void run(action);
+        };
+        const retry = () => {
+          if (busy || result === null || result === undefined) return;
+          if (result.action === 'plan') void runPlan();
+          else if (result.action === 'push' || result.action === 'pull') void run(result.action);
+        };
+        const spinner = () => h('span', { className: 'dshs-sync-spinner', 'aria-hidden': 'true' });
+        const button = ({ key, label, busyText, hint, primary }) => h(
+          'button',
+          {
+            key,
+            type: 'button',
+            className: primary ? 'dshs-btn-primary' : undefined,
+            style: primary ? S.primary : S.button,
+            disabled: busy,
+            title: hint,
+            'aria-label': hint,
+            'data-action': key,
+            onClick: () => trigger(key),
+          },
+          state.busy === key ? spinner() : null,
+          state.busy === key ? busyText : label,
+        );
+        // Итог последнего действия: ok/ошибка, «что дальше» и «Повторить».
+        const resultStyle = tone === 'error' ? S.error : tone === 'ok' ? S.ok : S.note;
+        return h(
+          Card,
+          {
+            title: 'Ручная синхронизация',
+            hint: 'Три кнопки — три разных шага. «Проверить» только сравнивает: ничего не отправляется, не принимается и не удаляется.',
+            meta: automationOn
+              ? h(
+                  'span',
+                  {
+                    // На узком окне подпись уходит в многоточие, а не распирает шапку.
+                    style: {
+                      ...S.badge,
+                      // inline-block (а не inline-flex): только так работает
+                      // text-overflow:ellipsis, когда шапка узкая.
+                      display: 'inline-block',
+                      lineHeight: '24px',
+                      minWidth: 0,
+                      maxWidth: '100%',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      background: 'rgba(40,150,80,0.16)',
+                      color: 'var(--dsw-alias-state-success-primary, #2f9e44)',
+                    },
+                    title: 'Автосинхронизация работает в фоне: приём по расписанию и отправка при изменениях. Кнопки ниже запускают обмен вручную.',
+                  },
+                  'автосинхронизация включена',
+                )
+              : null,
+          },
+          h(
+            'div',
+            { className: 'dshs-manual-row', style: { ...S.buttons, gap: 8 } },
+            button({ key: 'plan', label: 'Проверить', busyText: 'Проверяю…', hint: 'Только сравнить, ничего не менять' }),
+            button({ key: 'push', label: 'Отправить', busyText: 'Отправляю…', hint: 'Отправить ваши изменения на сервер', primary: true }),
+            button({ key: 'pull', label: 'Принять', busyText: 'Принимаю…', hint: 'Забрать изменения с сервера' }),
+          ),
+          h(
+            'div',
+            { className: 'dshs-manual-hints', style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } },
+            ...hints.map((item) => h(
+              'span',
+              {
+                key: item.key,
+                style: { fontSize: 11.5, lineHeight: 1.45, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))', overflowWrap: 'normal', wordBreak: 'normal', hyphens: 'auto' },
+              },
+              item.text,
+            )),
+          ),
+          result === null || result === undefined
+            ? null
+            : h(
+                'div',
+                {
+                  className: 'dshs-manual-result',
+                  'data-tone': tone,
+                  'aria-live': 'polite',
+                  style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8, minWidth: 0 },
+                },
+                h('span', { style: { ...resultStyle, minWidth: 0 } }, syncResultText(result)),
+                h('span', { style: { ...S.meta, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } }, syncResultNext(result)),
+                tone === 'error'
+                  ? h(
+                      'button',
+                      { type: 'button', style: { ...S.buttonSmall, alignSelf: 'flex-start' }, disabled: busy, title: 'Повторить последнее действие', onClick: retry },
+                      'Повторить',
+                    )
+                  : null,
+              ),
+        );
+      };
+    }
 
     /**
      * Статус резервного канала для бейджа карточки. Состояния из аудита:
@@ -163,7 +288,9 @@ import { shortSha, shortSessionId } from './format.mjs';
  * Зависимости apply(ctx) (t/publish/refresh/run/save и действия онбординга) и
  * компоненты страницы приходят аргументами, поэтому поведение остаётся прежним.
  */
-export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, refreshTombstones, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, DeletedSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, t, publish, refresh, run, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
+export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, refreshTombstones, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, DeletedSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, t, publish, refresh, run, runPlan, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
+      // Верхний блок «Ручная синхронизация»: три шага и итог последнего запуска.
+      const ManualSyncCard = makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan });
       /**
        * Полоса прогресса полной сверки резерва (П6/П7).
        *
@@ -797,20 +924,11 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         /**
          * «Проверить»: сравнить локальные сессии с зеркалом по id и хвостам
          * логов. Только чтение: ничего не отправляется, не принимается и не
-         * удаляется — даже карантин не чистится.
+         * удаляется — даже карантин не чистится. Логика шага живёт в runtime
+         * (runPlan): её же запускает кнопка «Проверить» из подвала панели.
          */
         const checkPlan = async () => {
-          publish({ busy: 'plan', planError: '', planNote: '' });
-          try {
-            const result = await post(PLAN_PATH, {});
-            if (result?.ok === true) {
-              publish({ busy: '', plan: result, planNote: result.message ?? 'Проверка выполнена: ничего не изменено.' });
-            } else {
-              publish({ busy: '', planError: result?.message ?? 'Не удалось построить план' });
-            }
-          } catch (error) {
-            publish({ busy: '', planError: `Проверка не удалась: ${explain(error)}` });
-          }
+          await runPlan();
         };
 
         /**
@@ -963,6 +1081,11 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
           // видно сразу после нажатия кнопки.
           state.notice ? h('div', { style: S.ok }, state.notice) : null,
           state.error ? h('div', { style: S.error }, state.error) : null,
+
+          // --- 0. «Ручная синхронизация»: три явных шага вверху панели ----
+          // Пользователь не находил кнопки в карточке «План и синхронизация»
+          // ниже настроек, поэтому шаги ручного обмена стоят первыми.
+          h(ManualSyncCard, null),
 
           // --- 1. «Хранилище»: бэкенд, адрес/папка, ветка, проект ---------
           // Поля и «Сохранить» рядом: не нужно искать общую кнопку внизу.
@@ -1263,12 +1386,49 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
               { style: S.buttons },
               h(
                 'button',
-                { type: 'button', className: 'dshs-btn-primary', style: S.primary, disabled: busy, onClick: () => void run('sync') },
+                {
+                  type: 'button',
+                  className: 'dshs-btn-primary',
+                  style: S.primary,
+                  disabled: busy,
+                  title: 'Полная синхронизация: принять изменения с сервера и отправить свои',
+                  onClick: () => void run('sync'),
+                },
                 state.busy === 'sync' ? 'Синхронизация…' : 'Синхронизировать',
               ),
-              h('button', { type: 'button', style: S.button, disabled: busy, onClick: () => void run('pull') }, 'Только принять'),
-              h('button', { type: 'button', style: S.button, disabled: busy, onClick: () => void run('push') }, 'Только отправить'),
-              h('button', { type: 'button', style: S.button, disabled: busy, onClick: () => void refresh() }, 'Обновить'),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: S.button,
+                  disabled: busy,
+                  title: 'Принять — забрать изменения с сервера, свои не отправлять',
+                  onClick: () => void run('pull'),
+                },
+                'Принять',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: S.button,
+                  disabled: busy,
+                  title: 'Отправить — ваши изменения уйдут на сервер, чужие не принимать',
+                  onClick: () => void run('push'),
+                },
+                'Отправить',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: S.button,
+                  disabled: busy,
+                  title: 'Перечитать состояние зеркала без обмена',
+                  onClick: () => void refresh(),
+                },
+                'Обновить',
+              ),
             ),
             last
               ? h(

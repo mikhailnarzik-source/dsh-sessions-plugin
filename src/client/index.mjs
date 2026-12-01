@@ -74,6 +74,9 @@ window.__ModuleLoader__.load({
       update: null,
       reserveProgress: null,
       onboarding: null,
+      // Компонент кнопок в подвале панели: подставляется в apply, чтобы
+      // headless-тесты могли отрисовать его без настоящего слота.
+      footerActions: null,
     };
     // Базовые слои: стили и тема, store, сессии, профиль, правила, «Удалённые»,
     // режимы, встроенный плагин удаления и действия страницы (вне ctx).
@@ -158,6 +161,7 @@ window.__ModuleLoader__.load({
         publish,
         refresh: actions.refresh,
         run: actions.run,
+        runPlan: actions.runPlan,
         save: actions.save,
         refreshOnboarding: actions.refreshOnboarding,
         runOnboardingAction: actions.runOnboardingAction,
@@ -179,6 +183,8 @@ window.__ModuleLoader__.load({
         createPortal,
         t,
         useSnapshot: store.useSnapshot,
+        run: actions.run,
+        runPlan: actions.runPlan,
         SyncCard,
         SyncPageHeader: shell.SyncPageHeader,
         ProgressRow: shell.ProgressRow,
@@ -186,11 +192,27 @@ window.__ModuleLoader__.load({
         SessionRulesDialogHost: rules.SessionRulesDialogHost,
         labels,
       });
-      const { SyncPanel, SyncSidebarIcon, SyncHeaderBadge, DetailSection } = sections;
+      const { SyncPanel, SyncSidebarIcon, SyncHeaderBadge, DetailSection, SyncFooterActions } = sections;
       const { ErrorBoundary } = shell;
       const { SessionSyncIndicator } = sessions;
       const { SessionMenuItems } = rules;
       const { SessionModeToggle } = modes;
+      // Компонент подвала доступен headless-тестам (__test.SyncFooterActions).
+      hooks.footerActions = SyncFooterActions;
+
+      // Кнопки ручного обмена в подвале левой панели: «Проверить», «Отправить»,
+      // «Принять» — выше «Обновить» (order 85 против 90 у dsh-polish). Панель
+      // может быть откреплена, но подвал остаётся: это глобальное действие.
+      try {
+        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+          name: 'sidebar.footer.action',
+          id: 'dsh-sessions-footer-sync',
+          order: 85,
+          locale: NS,
+        }, SyncFooterActions));
+      } catch (error) {
+        console.error('[dsh-sync] кнопки ручной синхронизации в подвале недоступны:', error);
+      }
 
       // На странице плагина карточка не нужна: менеджер показывает описание, а
       // настройки живут в карточке своего плагина в списке. Иначе одна и та же

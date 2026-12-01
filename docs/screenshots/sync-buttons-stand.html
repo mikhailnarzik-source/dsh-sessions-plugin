@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ручная синхронизация: блок панели и кнопки подвала</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font-family:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;background:#14161a;color:#f2f2f2;padding:20px}
+.stand{--dsw-alias-bg-base:#1a1c21;--dsw-alias-bg-layer-1:#1e2126;--dsw-alias-bg-layer-2:#22242a;
+  --dsw-alias-label-primary:#f2f2f2;--dsw-alias-label-secondary:#a7aeb9;--dsw-alias-label-tertiary:#8a919d;
+  --dsw-alias-border-l2:rgba(128,128,128,0.22);--dsw-alias-border-l3:rgba(128,128,128,0.35);
+  --dsw-alias-border-l4:rgba(150,150,150,0.65);--dsw-alias-interactive-bg-hover:rgba(128,128,128,0.16);
+  --dsw-alias-brand-primary:#4a7dcc;--dsw-alias-state-success-primary:#2f9e44;--dsw-alias-state-warn-primary:#e8590c;
+  --dsw-alias-state-error-primary:#EC6064;--dsw-alias-card-fill:#1e2126;--dsw-specific-sidebar-fill:#1a1c21;
+  --dsw-alias-button-elevated-fill:#262a31;--dsw-alias-button-floating-hover:#2d323b;
+  --dsw-radius-md:10px;--dsw-radius-sm:8px;
+  display:flex;flex-wrap:wrap;gap:26px;align-items:flex-start}
+.stand-sidebar-label{padding:0 4px 6px;font-size:12px;font-weight:600;color:#9aa3b2}
+.stand-sidebar-label{max-width:360px}
+.stand-col{display:flex;flex-direction:column;gap:8px;min-width:0}
+/* Геометрия SidebarRoot.module.css хоста (subset). */
+.wtg9ga_root{height:100%;min-height:440px;padding:6px 8px;box-sizing:border-box;background:var(--dsw-specific-sidebar-fill);
+  color:var(--dsw-alias-label-primary);display:flex;flex-direction:column;gap:6px;border-radius:12px;border:1px solid rgba(128,128,128,.28)}
+.wtg9ga_root.wtg9ga_collapsed{padding:18px 10px 6px}
+.stand-sidebar{width:280px}
+.stand-rail{width:56px}
+.stand-brand{padding:6px 4px 10px;font-size:12.5px;font-weight:600;color:#cfd6e2}
+.stand-new{display:flex;align-items:center;justify-content:center;height:34px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3);
+  background:var(--dsw-alias-button-elevated-fill);font-size:12.5px;color:#dfe5ee}
+.stand-panels{display:flex;flex-direction:column;gap:2px;margin-top:6px}
+.stand-panel-row{display:flex;align-items:center;height:30px;padding:0 10px;border-radius:8px;font-size:13px;color:#c6cedb;background:rgba(128,128,128,.06)}
+.stand-spacer{flex:1;min-height:20px}
+.stand-rail-icon{display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:10px;font-size:15px;color:#c6cedb;background:rgba(128,128,128,.06)}
+.wtg9ga_footArea{display:flex;flex-direction:column;flex:none;gap:4px}
+.wtg9ga_footerActions,.wtg9ga_settingsArea{width:100%;min-width:0;box-sizing:border-box}
+.wtg9ga_footerActions{display:flex;flex-direction:column;gap:6px;padding:0 4px}
+.wtg9ga_collapsed .wtg9ga_footArea{align-items:center}
+.wtg9ga_collapsed .wtg9ga_settingsArea,.wtg9ga_collapsed .wtg9ga_footerActions{justify-content:center;width:auto;display:flex}
+.wtg9ga_collapsed .wtg9ga_footerActions{flex-direction:column;align-items:center;gap:4px;width:auto}
+.stand-settings{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:10px;
+  font-size:12.5px;color:var(--dsw-alias-label-secondary);background:rgba(128,128,128,.07)}
+.stand-settings-rail{justify-content:center;width:36px;height:36px;padding:0;background:transparent}
+/* Кнопка «Обновить» dsh-polish: width 100%, 38 px, в свой ряд. */
+[data-dsh-polish-reload]{box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:6px;width:100%;height:38px;
+  margin:0;padding:8px 12px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);
+  background:var(--dsw-alias-button-elevated-fill);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+[class*='collapsed'] [class*='footArea'] [class*='footerActions'] [data-dsh-polish-reload]{width:36px;height:36px;padding:0;gap:0;
+  border-color:transparent;background:transparent;color:var(--dsw-alias-label-secondary)}
+.stand-panel-col{display:flex;flex-direction:column;gap:10px;flex:1 1 520px;min-width:0;max-width:560px}
+.stand-manual{padding:0;border:0;background:transparent}
+.stand-measure-wrap{margin-top:8px;max-width:100%;overflow-x:auto}
+.stand-measure{margin:4px 0 0;border-collapse:collapse;font-size:11px;line-height:1.35;color:#c6cedb}
+.stand-measure th,.stand-measure td{padding:3px 6px;text-align:left;border-bottom:1px solid rgba(128,128,128,.18);white-space:nowrap}
+.stand-measure th{font-weight:600;color:#dfe5ee}
+.stand-measure td[data-ok="false"]{color:#ff9ea1;font-weight:700}
+.stand-measure td[data-ok="true"]{color:#8fe3c0}
+.stand-legend{margin:0 0 10px;max-width:980px;font-size:12px;line-height:1.55;color:#a7aeb9;text-align:justify;hyphens:auto}
+.stand-legend b{color:#e6ebf3}
+@media (max-width:900px){.stand{gap:16px}.stand-panel-col{max-width:none;flex-basis:100%}}
+@keyframes dsh-sync-spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+.dshs-card button{transition:background-color .12s ease,border-color .12s ease,color .12s ease;min-width:0;max-width:100%}
+.dshs-card button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16)) !important;border-color:var(--dsw-alias-border-l4,rgba(150,150,150,0.65))}
+.dshs-card button:active:not(:disabled){background:var(--dsw-alias-interactive-bg-active,rgba(128,128,128,0.24)) !important}
+.dshs-card button.dshs-btn-primary:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 28%,transparent) !important}
+.dshs-card button:disabled{opacity:.55;cursor:default}
+.dshs-card button:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-card input:focus-visible,.dshs-card select:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:1px}
+.dshs-card select:hover{border-color:var(--dsw-alias-border-l4,rgba(150,150,150,0.65))}
+.dshs-card select,.dshs-card select option{color-scheme:inherit;background-color:transparent;color:inherit}
+.dshs-card select option{background:var(--dsw-alias-bg-layer-2,#22242a);color:var(--dsw-alias-label-primary,#f2f2f2)}
+.dshs-card select option:checked{background:var(--dsw-alias-interactive-bg-active,#3a3f4b);color:var(--dsw-alias-label-primary,#ffffff)}
+.dshs-card a{color:inherit}
+.dshs-sync-page{padding:28px 24px 48px;overflow-wrap:anywhere}
+@media (max-width:900px){.dshs-sync-page{padding:20px 18px 36px}}
+@media (max-width:640px){.dshs-sync-page{padding:16px 14px 28px}.dshs-sync-header{gap:10px}.dshs-sync-container{min-width:0}}
+.dshs-sync-card{transition:background-color .15s ease,border-color .15s ease;overflow-wrap:anywhere}
+.dshs-sync-card:hover{border-color:var(--dsw-alias-border-l3,rgba(128,128,128,0.35))}
+.dshs-sync-chip{transition:background-color .15s ease}
+.dshs-menu-item{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;height:32px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:12.5px;font-weight:500;text-align:left;cursor:pointer;white-space:nowrap}
+.dshs-menu-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}
+.dshs-menu-item:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:1px}
+.dshs-menu-separator{height:1px;margin:4px 8px;background:var(--dsw-alias-border-l2,rgba(128,128,128,0.22))}
+.dshs-modes-chip{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+.dshs-modes-chip[data-active="true"]{background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 16%,transparent);border-color:var(--dsw-alias-brand-primary,#4a7dcc)}
+.dshs-modes-chip:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}
+.dshs-modes-row{display:flex;align-items:center;gap:10px;min-width:0;padding:7px 10px;border-radius:10px;border:1px solid transparent}
+.dshs-modes-row:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.1));border-color:var(--dsw-alias-border-l2,rgba(128,128,128,0.22))}
+.dshs-modes-list{display:flex;flex-direction:column;gap:4px;min-width:0;max-height:320px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
+.dshs-ws-hint{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}
+.dshs-ind{position:relative;display:inline-block;flex:0 0 auto;box-sizing:border-box;width:20px;height:14px;margin-right:6px;padding:0;border:0;background:transparent;line-height:0;outline:none;vertical-align:middle}
+.dshs-ind:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px;border-radius:5px}
+.dshs-ind-cloud{position:absolute;left:0;top:0;display:block;width:20px;height:14px;filter:drop-shadow(0 0 2px var(--dshs-ind-glow,transparent))}
+.dshs-ind[data-state="synced"]{--dshs-ind-glow:rgba(72,130,255,0.55)}
+.dshs-ind[data-state="pending"]{--dshs-ind-glow:rgba(247,190,76,0.45)}
+.dshs-ind[data-state="exchanging"]{--dshs-ind-glow:rgba(72,130,255,0.6)}
+.dshs-ind[data-state="conflict"]{--dshs-ind-glow:rgba(236,96,100,0.6)}
+.dshs-ind[data-state="offline"]{--dshs-ind-glow:transparent}
+.dshs-ind[data-state="local"]{--dshs-ind-glow:transparent}
+.dshs-ind svg{display:block;overflow:visible}
+.dshs-ind-bar{position:absolute;left:1px;bottom:0;display:block;width:18px;height:3px;border-radius:1.5px;background:rgba(126,134,148,0.28);overflow:hidden}
+.dshs-ind-bar>span{display:block;height:100%;border-radius:1.5px}
+.dshs-ind-bar-fill-synced,.dshs-ind-bar-fill-exchanging{background:linear-gradient(90deg,#6EE2FF,#4882FF)}
+.dshs-ind-bar-fill-pending{background:#F7BE4C}
+.dshs-ind-bar-fill-conflict{background:#EC6064}
+.dshs-ind-bar-fill-offline{background:#7E8694}
+.dshs-ind[data-state="local"] .dshs-ind-bar{background:rgba(126,134,148,0.16)}
+.dshs-ind[data-state="local"] .dshs-ind-bar>span{background:transparent}
+.dshs-ind-bang{position:absolute;right:-1px;top:-1px;font-size:8px;line-height:9px;font-weight:800;color:#EC6064;text-shadow:0 0 5px rgba(236,96,100,.75)}
+.dshs-ind-run{position:absolute;top:0;left:0;width:3px;height:3px;border-radius:50%;background:#EAF6FF}
+.dshs-ind-tip{position:fixed;left:0;top:0;z-index:2147482000;box-sizing:border-box;display:flex;flex-direction:column;gap:1px;min-width:0;width:min(220px,calc(100vw - 16px));max-width:220px;padding:5px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:var(--dsw-alias-bg-layer-2,#22242a);color:var(--dsw-alias-label-primary,#f2f2f2);font-size:11px;line-height:15px;font-weight:500;white-space:normal;overflow-wrap:anywhere;text-align:left;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s ease}
+.dshs-ind-tip-line{display:block;min-width:0}
+.dshs-ind-tip-line:first-child{font-weight:600}
+.dshs-ind:hover .dshs-ind-tip,.dshs-ind:focus-visible .dshs-ind-tip{opacity:1;visibility:visible}
+@keyframes dshs-ind-soft-pulse{0%,100%{filter:drop-shadow(0 0 2px rgba(247,190,76,.22));opacity:.86}50%{filter:drop-shadow(0 0 6px rgba(247,190,76,.72));opacity:1}}
+@keyframes dshs-ind-run{0%{transform:translateX(0)}100%{transform:translateX(15px)}}
+@keyframes dshs-ind-breathe{0%,100%{filter:drop-shadow(0 0 2px rgba(236,96,100,.45))}50%{filter:drop-shadow(0 0 6px rgba(236,96,100,.95))}}
+.dshs-ind[data-state="pending"] .dshs-ind-cloud{animation:dshs-ind-soft-pulse 2.6s ease-in-out infinite}
+.dshs-ind[data-state="exchanging"] .dshs-ind-run{animation:dshs-ind-run 1.1s linear infinite}
+.dshs-ind[data-state="conflict"] .dshs-ind-cloud{animation:dshs-ind-breathe 2.4s ease-in-out infinite}
+@media(prefers-reduced-motion:reduce){.dshs-ind-cloud,.dshs-ind-run,.dshs-ind-bar>span{animation:none !important}.dshs-ind-tip{transition:none}}
+.dshs-ws-defaults{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}
+.dshs-ws-default-row{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.dshs-ws-default-row>span{flex:1 1 160px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dshs-cloud-copy{display:flex;flex-direction:column;gap:4px;min-width:0;padding:7px 9px;border-radius:8px;border:1px dashed var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:rgba(247,190,76,0.08)}
+.dshs-cloud-copy-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.dshs-mode-toggle{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:12.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;min-width:0;max-width:100%}
+.dshs-mode-toggle:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16));border-color:var(--dsw-alias-border-l4,rgba(150,150,150,0.65))}
+.dshs-mode-toggle:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-mode-toggle:disabled{opacity:.55;cursor:default}
+.dshs-mode-toggle[data-mode="local"]{background:rgba(128,128,128,0.12);border-color:rgba(128,128,128,0.45)}
+.dshs-mode-toggle-chev{font-size:10px;opacity:.7}
+.dshs-mode-layer{position:fixed;inset:0;z-index:70;display:flex;align-items:flex-start;justify-content:flex-end;padding:64px 16px 16px;background:transparent}
+.dshs-mode-menu{display:flex;flex-direction:column;gap:10px;box-sizing:border-box;width:min(340px,calc(100vw - 24px));min-width:0;max-height:min(70vh,520px);overflow-y:auto;overscroll-behavior:contain;padding:14px 16px;border-radius:14px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.28));background:var(--dsw-alias-bg-base,#22242a);color:var(--dsw-alias-label-primary,inherit);box-shadow:0 18px 50px rgba(0,0,0,0.45)}
+.dshs-mode-menu-title{font-size:13.5px;font-weight:600;line-height:1.3}
+.dshs-mode-menu-text{font-size:12px;line-height:1.5;text-align:justify;hyphens:auto;overflow-wrap:normal;word-break:normal;color:var(--dsw-alias-label-secondary,rgba(128,128,128,0.95))}
+.dshs-mode-menu-warn{font-size:12px;line-height:1.5;padding:9px 11px;border-radius:10px;border:1px solid rgba(247,190,76,0.45);background:rgba(247,190,76,0.12)}
+.dshs-mode-menu-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-mode-menu-actions button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:10px;font:inherit;font-size:12.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;border:1px solid var(--dsw-alias-border-l4,rgba(128,128,128,0.35));background:transparent;color:inherit;min-width:0;max-width:100%}
+.dshs-mode-menu-actions button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}
+.dshs-mode-menu-actions button:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-mode-menu-actions button[data-variant="primary"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 18%,transparent);color:var(--dsw-alias-brand-primary,#4a7dcc)}
+.dshs-mode-menu-actions button:disabled{opacity:.55;cursor:default}
+.dshs-mode-toast{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px 8px;box-sizing:border-box;max-width:100%;min-width:0;padding:3px 6px 3px 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.28));background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,0.08));color:var(--dsw-alias-label-primary,inherit);font-size:12px;line-height:1.4}
+.dshs-mode-toast-text{flex:1 1 160px;min-width:0}
+.dshs-mode-toast-left{font-size:11.5px;opacity:.75;white-space:nowrap}
+.dshs-mode-toast button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l4,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer;flex:0 0 auto}
+.dshs-mode-toast button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}
+.dshs-mode-toast button:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+@media (max-width:640px){.dshs-mode-layer{padding:56px 10px 10px;justify-content:center}}
+.dshs-duplicates-card{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}
+.dshs-duplicates-groups{display:flex;flex-direction:column;gap:6px;min-width:0;max-height:260px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
+.dshs-duplicates-group{display:flex;flex-direction:column;gap:2px;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.04)}
+.dshs-duplicates-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-duplicates-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-deleted-list{display:flex;flex-direction:column;gap:4px;min-width:0;max-height:260px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
+.dshs-deleted-row{display:flex;align-items:center;gap:10px;min-width:0;padding:7px 10px;border-radius:10px;border:1px solid transparent}
+.dshs-deleted-row:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.1));border-color:var(--dsw-alias-border-l2,rgba(128,128,128,0.22))}
+.dshs-deleted-text{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 auto}
+.dshs-modes-row[data-subagent="true"]{margin-left:18px;border-left:2px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));border-radius:0 10px 10px 0}
+.dshs-group-toggle{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:4px;height:32px;padding:0 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:12px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap;flex:0 0 auto}
+.dshs-group-toggle:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16));border-color:var(--dsw-alias-border-l4,rgba(150,150,150,0.65))}
+.dshs-group-toggle:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-group-toggle[data-open="true"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 16%,transparent)}
+.dshs-group-badge{box-sizing:border-box;display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius:7px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 12%,transparent);font-size:11px;font-weight:700;line-height:1;white-space:nowrap;flex:0 0 auto}
+.dshs-orphan-badge{box-sizing:border-box;display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius:7px;border:1px dashed rgba(247,190,76,0.6);background:rgba(247,190,76,0.14);font-size:11px;font-weight:600;line-height:1;white-space:nowrap;flex:0 0 auto;cursor:help}
+.dshs-fork-badge{box-sizing:border-box;display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius:7px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4882FF) 42%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4882FF) 12%,transparent);color:var(--dsw-alias-label-primary,inherit);font-size:11px;font-weight:700;line-height:1;white-space:nowrap;flex:0 0 auto;cursor:help}
+.dshs-groups-counter{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;min-height:24px;padding:0 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.06);font-size:11.5px;font-weight:600;line-height:1.2;white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.dshs-sync-card h2{min-width:0;overflow-wrap:anywhere}
+@media (max-width:640px){.dshs-groups-counter{white-space:normal;font-size:11px}.dshs-sync-card h2{flex:1 1 auto}}
+.dshs-accordion{display:flex;flex-direction:column;min-width:0;border-radius:14px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,0.045));overflow:hidden}
+.dshs-accordion-head{width:100%;box-sizing:border-box;justify-content:flex-start;gap:10px;text-align:left}
+.dshs-accordion-head:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16)) !important}
+.dshs-accordion-body{display:flex;flex-direction:column;gap:16px;min-width:0;padding:14px 16px 16px}
+.dshs-accordion-danger{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d1242f) 45%,transparent)}
+.dshs-accordion-danger .dshs-accordion-head{color:var(--dsw-alias-state-error-primary,#d1242f)}
+.dshs-accordion-danger .dshs-accordion-body{border-top:1px solid color-mix(in srgb,var(--dsw-alias-state-error-primary,#d1242f) 28%,transparent);padding-top:14px}
+@media (max-width:640px){.dshs-accordion-body{padding:12px 12px 14px}.dshs-accordion-summary{display:none}}
+.dshs-collapsible{display:flex;flex-direction:column;gap:8px;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid rgba(128,128,128,0.22);background:rgba(128,128,128,0.04)}
+.dshs-collapsible-head{width:100%;box-sizing:border-box;justify-content:flex-start;gap:8px;text-align:left}
+.dshs-collapsible-head:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16)) !important}
+.dshs-collapsible-body{display:flex;flex-direction:column;gap:10px;min-width:0}
+.dshs-save-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.dshs-save-badge{box-sizing:border-box;display:inline-flex;align-items:center;height:24px;padding:0 9px;border-radius:8px;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap}
+.dshs-reserve-status{box-sizing:border-box;display:inline-flex;align-items:center;height:24px;padding:0 9px;border-radius:8px;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap}
+.dshs-reserve-probe{display:flex;flex-direction:column;gap:4px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid rgba(128,128,128,0.24);background:rgba(128,128,128,0.06)}
+.dshs-reserve-progress{display:flex;flex-direction:column;gap:7px;min-width:0;padding:10px 12px;border-radius:10px;border:1px solid rgba(128,128,128,0.24);background:rgba(128,128,128,0.06)}
+.dshs-reserve-progress-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0}
+.dshs-reserve-progress-title{font-size:12.5px;font-weight:600;line-height:1.3;min-width:0}
+.dshs-reserve-progress-count{font-size:11.5px;font-weight:600;line-height:1.3;opacity:.85;white-space:nowrap;flex:0 0 auto}
+.dshs-reserve-progress-track{position:relative;height:6px;border-radius:3px;background:rgba(128,128,128,0.24);overflow:hidden}
+.dshs-reserve-progress-fill{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#6EE2FF,#4882FF);transition:width .3s ease}
+.dshs-reserve-progress[data-state="error"] .dshs-reserve-progress-fill{background:linear-gradient(90deg,#f07070,#d1242f)}
+.dshs-reserve-progress-meta{font-size:11.5px;line-height:1.5;opacity:.82;overflow-wrap:anywhere}
+.dshs-reserve-progress-file{font-size:11.5px;line-height:1.45;opacity:.72;overflow-wrap:anywhere;word-break:break-word}
+.dshs-reserve-progress-error{font-size:11.5px;line-height:1.5;color:var(--dsw-alias-state-error-primary,#d1242f);overflow-wrap:anywhere;text-align:justify;hyphens:auto}
+.dshs-reserve-progress-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:2px}
+@media (prefers-reduced-motion:reduce){.dshs-reserve-progress-fill{transition:none}}
+@media (max-width:480px){.dshs-reserve-progress{padding:9px 10px}.dshs-reserve-progress-count{white-space:normal}}
+.dshs-danger-block{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 12px;border-radius:10px;border:1px solid rgba(209,36,47,0.28);background:rgba(209,36,47,0.06)}
+.dshs-sessions-search{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-sessions-search input{flex:1 1 200px;min-width:0}
+.dshs-sessions-more{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-onboarding-chip{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;min-width:0;max-width:100%}
+.dshs-onboarding-chip:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16));border-color:var(--dsw-alias-border-l4,rgba(150,150,150,0.65))}
+.dshs-onboarding-chip:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-onboarding-chip[data-ready="true"]{border-color:rgba(47,158,68,0.5);background:rgba(47,158,68,0.1);color:var(--dsw-alias-state-success-primary,#2f9e44)}
+.dshs-onboarding-chip[data-count="0"]{opacity:.9}
+.dshs-onboarding-steps{display:flex;flex-direction:column;gap:8px;min-width:0;max-height:420px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
+.dshs-onboarding-step{display:flex;align-items:flex-start;gap:10px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.045)}
+.dshs-onboarding-step[data-status="fail"]{border-color:rgba(209,36,47,0.42);background:rgba(209,36,47,0.075)}
+.dshs-onboarding-step[data-status="warn"]{border-color:rgba(247,190,76,0.42);background:rgba(247,190,76,0.075)}
+.dshs-onboarding-step[data-status="ok"]{border-color:rgba(47,158,68,0.32)}
+.dshs-onboarding-step-text{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 auto}
+.dshs-onboarding-step-title{font-size:12.5px;font-weight:600;line-height:1.3}
+.dshs-onboarding-step-detail{font-size:11.5px;line-height:1.5;color:var(--dsw-alias-label-secondary,rgba(128,128,128,0.95));text-align:justify;hyphens:auto;overflow-wrap:anywhere}
+.dshs-onboarding-badge{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:8px;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;flex:0 0 auto}
+.dshs-onboarding-block{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}
+.dshs-onboarding-block[data-status="off"]{border-color:rgba(247,190,76,0.42);background:rgba(247,190,76,0.07)}
+.dshs-onboarding-block-title{font-size:12.5px;font-weight:600;line-height:1.3}
+.dshs-onboarding-list{margin:0;padding-left:18px;font-size:12px;line-height:1.5}
+.dshs-onboarding-allow{color:var(--dsw-alias-state-success-primary,#2f9e44)}
+.dshs-onboarding-deny{color:var(--dsw-alias-state-error-primary,#d1242f)}
+.dshs-onboarding-commands{display:flex;flex-direction:column;gap:6px;min-width:0}
+.dshs-onboarding-command{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-onboarding-command code{flex:1 1 220px;min-width:0;overflow-wrap:anywhere;font-size:11.5px;line-height:1.45;padding:6px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(0,0,0,0.18)}
+.dshs-secret-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:12px;line-height:1.5}
+@media (max-width:640px){.dshs-onboarding-step{flex-wrap:wrap}.dshs-onboarding-step .dshs-onboarding-badge{order:-1}.dshs-onboarding-steps{max-height:none}.dshs-onboarding-chip{height:32px;font-size:11px;padding:0 10px}}
+.dshs-rules-card{display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px 16px;border-radius:14px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,0.045))}
+.dshs-rules-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-rules-title{margin:0;display:flex;align-items:center;gap:8px;min-width:0;font-size:13.5px;line-height:1.35;font-weight:600;color:var(--dsw-alias-label-primary,inherit)}
+.dshs-rules-accent{width:3px;height:16px;border-radius:2px;background:var(--dsw-alias-brand-primary,rgba(80,120,200,0.75));flex:0 0 auto}
+.dshs-rules-summary{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:0 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.06);font-size:11.5px;font-weight:600;line-height:1.2;white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.dshs-rules-filters{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.dshs-rules-list{display:flex;flex-direction:column;gap:4px;min-width:0;max-height:320px;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
+.dshs-rules-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;padding:7px 10px;border-radius:10px;border:1px solid transparent}
+.dshs-rules-row:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.1));border-color:var(--dsw-alias-border-l2,rgba(128,128,128,0.22))}
+.dshs-rules-row-text{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 180px}
+.dshs-rules-row-title{font-size:12.5px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dshs-rules-shield{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;color:var(--dsw-alias-state-success-primary,#2f9e44)}
+.dshs-rules-shield[data-protected="false"]{color:var(--dsw-alias-label-tertiary,rgba(128,128,128,0.8))}
+.dshs-rules-badge{box-sizing:border-box;display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:7px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:rgba(128,128,128,0.1);font-size:11px;font-weight:600;line-height:1;white-space:nowrap;flex:0 0 auto}
+.dshs-rules-badge[data-tone="preset"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 12%,transparent)}
+.dshs-rules-badge[data-tone="warn"]{border-color:rgba(247,190,76,0.6);background:rgba(247,190,76,0.14)}
+.dshs-rules-badge[data-tone="owner"]{border-color:rgba(112,72,232,0.45);background:rgba(112,72,232,0.12)}
+.dshs-rules-badge[data-tone="info"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 10%,transparent)}
+.dshs-rules-badge[data-tone="limit"]{border-color:rgba(209,36,47,0.5);background:rgba(209,36,47,0.12);color:var(--dsw-alias-state-error-primary,#d1242f)}
+.dshs-rules-notice{display:flex;flex-direction:column;gap:4px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid rgba(247,190,76,0.45);background:rgba(247,190,76,0.1);font-size:11.5px;line-height:1.5;text-align:justify;hyphens:auto}
+.dshs-rules-grow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid rgba(247,190,76,0.5);background:rgba(247,190,76,0.1)}
+.dshs-rules-grow-text{flex:1 1 240px;min-width:0;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.dshs-rules-report{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}
+.dshs-rules-buckets{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;min-width:0}
+.dshs-rules-bucket{display:flex;flex-direction:column;gap:2px;min-width:0;padding:7px 9px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.04)}
+.dshs-rules-bucket-label{font-size:11px;font-weight:600;line-height:1.3;opacity:.85}
+.dshs-rules-bucket-value{font-size:12.5px;font-weight:600;line-height:1.3}
+.dshs-rules-bucket-items{font-size:11px;line-height:1.45;opacity:.8;overflow-wrap:anywhere}
+.dshs-rules-layer{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:32px 16px;background:rgba(0,0,0,0.42)}
+.dshs-rules-dialog{display:flex;flex-direction:column;gap:12px;box-sizing:border-box;width:min(560px,calc(100vw - 24px));min-width:0;max-height:min(86vh,720px);overflow-y:auto;overscroll-behavior:contain;padding:16px 18px;border-radius:14px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.28));background:var(--dsw-alias-bg-base,#22242a);color:var(--dsw-alias-label-primary,inherit);box-shadow:0 18px 50px rgba(0,0,0,0.45)}
+.dshs-rules-dialog-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.dshs-rules-dialog-title{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600;line-height:1.35}
+.dshs-rules-dialog-text{font-size:12px;line-height:1.5;text-align:justify;hyphens:auto;overflow-wrap:normal;word-break:normal;color:var(--dsw-alias-label-secondary,rgba(128,128,128,0.95))}
+.dshs-rules-fields{display:flex;flex-direction:column;gap:8px;min-width:0}
+.dshs-rules-field{display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0;font-size:12.5px;line-height:1.45}
+.dshs-rules-field input[type="checkbox"]{margin:0;flex:0 0 auto;accent-color:var(--dsw-alias-brand-primary,#4a7dcc)}
+.dshs-rules-field input[type="number"]{width:120px;flex:0 0 auto}
+.dshs-rules-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dshs-rules-actions button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--dsw-alias-border-l4,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:12.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;min-width:0;max-width:100%}
+.dshs-rules-actions button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}
+.dshs-rules-actions button:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-rules-actions button[data-variant="primary"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 18%,transparent);color:var(--dsw-alias-brand-primary,#4a7dcc)}
+.dshs-rules-actions button:disabled{opacity:.55;cursor:default}
+.dshs-rules-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.dshs-rules-chip{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));background:transparent;color:inherit;font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;min-width:0;max-width:100%}
+.dshs-rules-chip[data-active="true"]{background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 16%,transparent);border-color:var(--dsw-alias-brand-primary,#4a7dcc)}
+.dshs-rules-chip:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}
+.dshs-rules-chip:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-rules-menu-icon{display:inline-flex;align-items:center;color:inherit;flex:0 0 auto}
+@media (max-width:640px){.dshs-rules-card{padding:12px}.dshs-rules-layer{padding:12px 8px}.dshs-rules-dialog{max-height:calc(100vh - 24px);padding:14px 14px}.dshs-rules-list{max-height:none}.dshs-rules-actions button{flex:1 1 auto}.dshs-rules-field input[type="number"]{width:100%;flex:1 1 120px}}
+.dshs-sync-spinner{display:inline-block;flex:0 0 auto;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:dsh-sync-spin .9s linear infinite}
+@media (max-width:640px){.dshs-manual-hints{flex-direction:column;gap:4px}.dshs-manual-row button{flex:1 1 auto}}
+[class*='footArea'] [class*='footerActions']{flex-wrap:wrap;row-gap:6px}
+.dshs-footer-sync{display:flex;flex-direction:column;gap:6px;box-sizing:border-box;width:100%;min-width:0;container-type:inline-size}
+.dshs-footer-sync-row{display:flex;gap:8px;width:100%;min-width:0}
+.dshs-footer-sync-btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:2px;flex:1 1 0;min-width:0;height:36px;margin:0;padding:0 2px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));border-radius:10px;background:transparent;color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;overflow:hidden;transition:background-color .14s ease,border-color .14s ease,color .14s ease}
+.dshs-footer-sync-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16));border-color:var(--dsw-alias-border-l4,rgba(150,150,150,0.65))}
+.dshs-footer-sync-btn:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}
+.dshs-footer-sync-btn:disabled{opacity:.55;cursor:default}
+.dshs-footer-sync-btn[data-primary="true"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 18%,transparent);color:var(--dsw-alias-brand-primary,#4a7dcc)}
+.dshs-footer-sync-btn[data-primary="true"]:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 28%,transparent)}
+.dshs-footer-sync-btn>svg{flex:0 0 auto;width:11px;height:11px}
+@container (max-width:247px){.dshs-footer-sync[data-wide="true"] .dshs-footer-sync-btn>svg{display:none}}
+.dshs-footer-sync-label{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.dshs-footer-sync-result{font-size:11px;line-height:1.4;color:var(--dsw-alias-label-tertiary,rgba(128,128,128,0.8));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dshs-footer-sync-result[data-tone="ok"]{color:var(--dsw-alias-state-success-primary,#2f9e44)}
+.dshs-footer-sync-result[data-tone="warn"]{color:var(--dsw-alias-state-warn-primary,#e8590c)}
+.dshs-footer-sync-result[data-tone="error"]{color:var(--dsw-alias-state-error-primary,#d1242f)}
+.dshs-footer-sync-spin{display:inline-block;flex:0 0 auto;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:dsh-sync-spin .9s linear infinite}
+[class*='collapsed'] [class*='footArea'] [class*='footerActions']{flex-direction:column;align-items:center;justify-content:center;gap:4px;width:auto}
+.dshs-footer-sync[data-wide="false"]{width:32px;align-items:center}
+.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-row{flex-direction:column;align-items:center;gap:4px;width:32px}
+.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-btn{flex:none;width:32px;height:32px;padding:0;border-color:transparent;background:transparent;color:var(--dsw-alias-label-secondary,rgba(128,128,128,0.95))}
+.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}
+.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-label{display:none}
+.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-btn>svg{width:16px;height:16px}
+@media (prefers-reduced-motion:reduce){.dshs-sync-spinner,.dshs-footer-sync-spin{animation:none}}
+</style>
+</head>
+<body>
+<div class="stand">
+  <p class="stand-legend"><b>Ручная синхронизация dsh-sessions.</b> Слева — кнопки в подвале левой панели
+  (слот <code>sidebar.footer.action</code>, id <code>dsh-sessions-footer-sync</code>, order 85) над «Обновить»
+  dsh-polish (order 90): развёрнутая панель — ряд трёх кнопок 36 px, свёрнутый рельс 56 px — три иконки 32×32.
+  Справа — верхний блок «Ручная синхронизация» на странице панели в четырёх состояниях: без операции,
+  после отправки, ошибка с «Повторить», операция выполняется (спиннер). Тёмная тема; ниже таблица замеров:
+  ничего не должно выходить за ширину панели/экрана.</p>
+  <div class="stand-col">
+      <div class="stand-sidebar-label">Развёрнутая панель · 280 px</div>
+      <div class="wtg9ga_root stand-sidebar" data-stand="expanded">
+        <div class="stand-brand">DeepSeek Harness</div>
+        <div class="stand-new">＋ Новая сессия</div>
+        <nav class="stand-panels">
+          <span class="stand-panel-row">Синхронизация сессий</span>
+          <span class="stand-panel-row">Расходы</span>
+          <span class="stand-panel-row">Плагины</span>
+        </nav>
+        <div class="stand-spacer"></div>
+        <div class="wtg9ga_footArea">
+          <div class="wtg9ga_footerActions"><div class="dshs-footer-sync" data-wide="true" data-tone="idle" title="Ручная синхронизация сессий: проверить, отправить, принять"><div class="dshs-footer-sync-row"><button type="button" class="dshs-footer-sync-btn" data-action="plan" aria-label="Проверить: Только сравнить, ничего не менять" title="Проверить — Только сравнить, ничего не менять"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><path d="M7 3.2a3.8 3.8 0 1 1 0 7.6 3.8 3.8 0 0 1 0-7.6Z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path><path d="M9.8 9.8l3.1 3.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="dshs-footer-sync-label">Проверить</span></button><button type="button" class="dshs-footer-sync-btn" data-action="push" data-primary="true" aria-label="Отправить: Отправить ваши изменения на сервер" title="Отправить — Отправить ваши изменения на сервер"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><path d="M5.2 11.5h5.6a2.4 2.4 0 0 0 .2-4.8 3.4 3.4 0 0 0-6.5-.3 2.8 2.8 0 0 0 .7 5.1Z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path><path d="M8 10.1V7.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path><path d="M6.9 8.4 8 7.3l1.1 1.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="dshs-footer-sync-label">Отправить</span></button><button type="button" class="dshs-footer-sync-btn" data-action="pull" aria-label="Принять: Забрать изменения с сервера" title="Принять — Забрать изменения с сервера"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><path d="M5.2 11.5h5.6a2.4 2.4 0 0 0 .2-4.8 3.4 3.4 0 0 0-6.5-.3 2.8 2.8 0 0 0 .7 5.1Z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path><path d="M8 7.3v2.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path><path d="M6.9 9.1 8 10.2l1.1-1.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="dshs-footer-sync-label">Принять</span></button></div></div><button type="button" class="dsh-polish-reload" data-dsh-polish-reload="button" title="Обновить приложение (dsh-polish, order 90)">↻<span>Обновить</span></button></div>
+          <div class="wtg9ga_settingsArea stand-settings">
+            <span>Настройки</span>
+          </div>
+        </div>
+      </div>
+  </div>
+  <div class="stand-col">
+      <div class="stand-sidebar-label">Свёрнутая панель · 56 px</div>
+      <div class="wtg9ga_root wtg9ga_collapsed stand-sidebar stand-rail" data-stand="collapsed">
+        <div class="stand-rail-icon">◧</div>
+        <div class="stand-rail-icon">＋</div>
+        <div class="stand-spacer"></div>
+        <div class="wtg9ga_footArea">
+          <div class="wtg9ga_footerActions"><div class="dshs-footer-sync" data-wide="false" data-tone="idle" title="Ручная синхронизация сессий: проверить, отправить, принять"><div class="dshs-footer-sync-row"><button type="button" class="dshs-footer-sync-btn" data-action="plan" aria-label="Проверить: Только сравнить, ничего не менять" title="Проверить — Только сравнить, ничего не менять"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><path d="M7 3.2a3.8 3.8 0 1 1 0 7.6 3.8 3.8 0 0 1 0-7.6Z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path><path d="M9.8 9.8l3.1 3.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path></svg></button><button type="button" class="dshs-footer-sync-btn" data-action="push" data-primary="true" aria-label="Отправить: Отправить ваши изменения на сервер" title="Отправить — Отправить ваши изменения на сервер"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><path d="M5.2 11.5h5.6a2.4 2.4 0 0 0 .2-4.8 3.4 3.4 0 0 0-6.5-.3 2.8 2.8 0 0 0 .7 5.1Z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path><path d="M8 10.1V7.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path><path d="M6.9 8.4 8 7.3l1.1 1.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path></svg></button><button type="button" class="dshs-footer-sync-btn" data-action="pull" aria-label="Принять: Забрать изменения с сервера" title="Принять — Забрать изменения с сервера"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><path d="M5.2 11.5h5.6a2.4 2.4 0 0 0 .2-4.8 3.4 3.4 0 0 0-6.5-.3 2.8 2.8 0 0 0 .7 5.1Z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path><path d="M8 7.3v2.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path><path d="M6.9 9.1 8 10.2l1.1-1.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path></svg></button></div></div><button type="button" class="dsh-polish-reload" data-dsh-polish-reload="button" title="Обновить приложение (dsh-polish, order 90)">↻</button></div>
+          <div class="wtg9ga_settingsArea stand-settings stand-settings-rail"><span>⚙</span></div>
+        </div>
+      </div>
+  </div>
+  <div class="stand-col">
+      <div class="stand-panel-col">
+        <div class="stand-sidebar-label">Страница «Синхронизация сессий» · блок сверху панели</div>
+        <div class="dshs-card dshs-sync-sections stand-manual">
+          <section class="dshs-sync-card" style="display:flex;flex-direction:column;gap:12;min-width:0;padding:16px 18px;box-sizing:border-box;border-radius:14;border:1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.22));background:var(--dsw-alias-bg-layer-1, rgba(128,128,128,0.045))"><div style="display:flex;align-items:center;gap:8;min-width:0"><span style="width:3;height:16;border-radius:2;background:var(--dsw-alias-brand-primary, rgba(80,120,200,0.75));flex:0 0 auto"></span><h2 style="margin:0;min-width:0;font-size:14;line-height:1.35;font-weight:600;display:flex;align-items:center;gap:8;color:var(--dsw-alias-label-primary, inherit)">Ручная синхронизация</h2><span style="margin-left:auto;min-width:0;display:flex"><span title="Автосинхронизация работает в фоне: приём по расписанию и отправка при изменениях. Кнопки ниже запускают обмен вручную." style="box-sizing:border-box;display:inline-block;align-items:center;gap:6;height:24;padding:0 9px;border-radius:10;font-size:11.5;font-weight:600;line-height:24px;white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;background:rgba(40,150,80,0.16);color:var(--dsw-alias-state-success-primary, #2f9e44)">автосинхронизация включена</span></span></div><p style="font-size:12;line-height:1.5;color:var(--dsw-alias-label-secondary, rgba(128,128,128,0.95));text-align:justify;hyphens:auto;overflow-wrap:break-word;word-break:normal">Три кнопки — три разных шага. «Проверить» только сравнивает: ничего не отправляется, не принимается и не удаляется.</p><div style="display:flex;flex-direction:column;gap:10;min-width:0"><div class="dshs-manual-row" style="display:flex;gap:8;flex-wrap:wrap;align-items:center;min-width:0"><button type="button" title="Только сравнить, ничего не менять" aria-label="Только сравнить, ничего не менять" data-action="plan" style="box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6;height:36;padding:0 14px;border-radius:10;border:1px solid var(--dsw-alias-border-l4, rgba(128,128,128,0.35));background:transparent;color:var(--dsw-alias-label-primary, inherit);font-size:12.5;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;font-family:inherit;transition:background-color .14s ease, border-color .14s ease, color .14s ease">Проверить</button><button type="button" class="dshs-btn-primary" title="Отправить ваши изменения на сервер" aria-label="Отправить ваши изменения на сервер" data-action="push" style="box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6;height:36;padding:0 14px;border-radius:10;border:1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #4a7dcc) 55%, transparent);background:color-mix(in srgb, var(--dsw-alias-brand-primary, #4a7dcc) 18%, transparent);color:var(--dsw-alias-brand-primary, #4a7dcc);font-size:12.5;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;font-family:inherit;transition:background-color .14s ease, border-color .14s ease, color .14s ease">Отправить</button><button type="button" title="Забрать изменения с сервера" aria-label="Забрать изменения с сервера" data-action="pull" style="box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6;height:36;padding:0 14px;border-radius:10;border:1px solid var(--dsw-alias-border-l4, rgba(128,128,128,0.35));background:transparent;color:var(--dsw-alias-label-primary, inherit);font-size:12.5;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;font-family:inherit;transition:background-color .14s ease, border-color .14s ease, color .14s ease">Принять</button></div><div class="dshs-manual-hints" style="display:flex;flex-direction:column;gap:2;min-width:0"><span style="font-size:11.5;line-height:1.45;color:var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8));overflow-wrap:normal;word-break:normal;hyphens:auto">Проверить — только сравнить, ничего не менять</span><span style="font-size:11.5;line-height:1.45;color:var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8));overflow-wrap:normal;word-break:normal;hyphens:auto">Отправить — ваши изменения уйдут на сервер</span><span style="font-size:11.5;line-height:1.45;color:var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8));overflow-wrap:normal;word-break:normal;hyphens:auto">Принять — забрать изменения с сервера</span></div></div></section>
+        </div>
+        <div class="dshs-card dshs-sync-sections stand-manual">
+          <section class="dshs-sync-card" style="display:flex;flex-direction:column;gap:12;min-width:0;padding:16px 18px;box-sizing:border-box;border-radius:14;border:1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.22));background:var(--dsw-alias-bg-layer-1, rgba(128,128,128,0.045))"><div style="display:flex;align-items:center;gap:8;min-width:0"><span style="width:3;height:16;border-radius:2;background:var(--dsw-alias-brand-primary, rgba(80,120,200,0.75));flex:0 0 auto"></span><h2 style="margin:0;min-width:0;font-size:14;line-height:1.35;font-weight:600;display:flex;align-items:center;gap:8;color:var(--dsw-alias-label-primary, inherit)">Ручная синхронизация</h2><span style="margin-left:auto;min-width:0;display:flex"><span title="Автосинхронизация работает в фоне: приём по расписанию и отправка при изменениях. Кнопки ниже запускают обмен вручную." style="box-sizing:border-box;display:inline-block;align-items:center;gap:6;height:24;padding:0 9px;border-radius:10;font-size:11.5;font-weight:600;line-height:24px;white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;background:rgba(40,150,80,0.16);color:var(--dsw-alias-state-success-primary, #2f9e44)">автосинхронизация включена</span></span></div><p style="font-size:12;line-height:1.5;color:var(--dsw-alias-label-secondary, rgba(128,128,128,0.95));text-align:justify;hyphens:auto;overflow-wrap:break-word;word-break:normal">Три кнопки — три разных шага. «Проверить» только сравнивает: ничего не отправляется, не принимается и не удаляется.</p><div style="display:flex;flex-direction:column;gap:10;min-width:0"><div class="dshs-manual-row" style="display:flex;gap:8;flex-wrap:wrap;align-items:center;min-width:0"><button type="button" title="Только сравнить, ничего не менять" aria-label="Только сравнить, ничего не менять" data-action="plan" style="box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6;height:36;padding:0 14px;border-radius:10;border:1px solid var(--dsw-alias-border-l4, rgba(128,128,128,0.35));background:transparent;color:var(--dsw-alias-label-primary, inherit);font-size:12.5;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;font-family:inherit;transition:background-color .14s ease, border-color .14s ease, color .14s ease">Проверить</button><button type="button" class="dshs-btn-primary" title="Отправить ваши изменения на сервер" aria-label="Отправить ваши изменения на сервер" data-action="push" style="box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6;height:36;padding:0 14px;border-radius:10;border:1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #4a7dcc) 55%, transparent);background:color-mix(in srgb, var(--dsw-alias-brand-primary, #4a7dcc) 18%, transparent);color:var(--dsw-alias-brand-primary, #4a7dcc);font-size:12.5;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;font-family:inherit;transition:background-color .14s ease, border-color .14s ease, color .14s ease">Отправить</button><button type="button" title="Забрать изменения с сервера" aria-label="Забрать изменения с сервера" data-action="pull" style="box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6;height:36;padding:0 14px;border-radius:10;border:1px solid var(--dsw-alias-border-l4, rgba(128,128,128,0.35));background:transparent;color:var(--dsw-alias-label-primary, inherit);font-size:12.5;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;font-family:inherit;transition:background-color .14s ease, border-color .14s ease, color .14s ease">Принять</button></div><div class="dshs-manual-hints" style="display:flex;flex-direction:column;gap:2;min-width:0"><span style="font-size:11.5;line-height:1.45;color:var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8));overflow-wrap:normal;word-break:normal;hyphens:auto">Проверить — только сравнить, ничего не менять</span><span style="font-size:11.5;line-height:1.45;color:var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8));overflow-wrap:normal;word-break:normal;hyphens:auto">Отправить — ваши изменения уйдут на сервер</span><span style="font-size:11.5;line-height:1.45;color:var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8));overflow-wrap:normal;word-break:normal;hyphens:auto">Принять — забрать изменения с сервера</span></div><div class="dshs-manual-result" data-tone="ok" aria-live="polite" style="display:flex;flex-direction:column;align-items:flex-start;gap:8;min-width:0"><span style="font-size:12;line-height:1.5;padding:9px 11px;border-radius:10;background:rgba(40,150,80,0.12);border:1px solid var(--dsw-alias-state-success-primary, rgba(40,150,80,0.35));min-width:0">Готово: принято 2, обновлено 1.</span><span style="font-size:11.5;color:var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8));overflow-wrap:anywhere;min-width:0;text-align:justify;hyphens:auto">Новые сессии появятся в списке после перезапуска DSH.</span></div></div></section>
+        </div>
+        <div class="dshs-card dshs-sync-sections stand-manual">
+          <section class="dshs-sync-card" style="display:flex;flex-direction:column;gap:12;min-width:0;padding:16px 18px;box-sizing:border-box;border-radius:14;border:1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.22));background:var(--dsw-alias-bg-layer-1, rgba(128,128,128,0.045))"><div style="display:flex;align-items:center;gap:8;min-width:0"><span style="width:3;height:16;border-radius:2;background:var(--dsw-alias-brand-primary, rgba(80,120,200,0.75));flex:0 0 auto"></span><h2 style="margin:0;min-width:0;font-size:14;line-height:1.35;font-weight:600;display:flex;align-items:center;gap:8;color:var(--dsw-alias-label-primary, inherit)">Ручная синхронизация</h2><span style="margin-left:auto;min-width:0;display:flex"><span title="Автосинхронизация работает в фоне: приём по расписанию и отправка при изменениях. Кнопки ниже запускают обмен вручную." style="box-sizing:border-box;display:inline-block;align-items:center;gap:6;height:24;padding:0 9px;border-radius:10;font-size:11.5;font-weight:600;line-height:24px;white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;background:rgba(40,150,80,0.16);color:var(--dsw-alias-state-success-primary, #2f9e44)">автосинхронизация включена</span></span></div><p style="font-size:12;line-height:1.5;color:var(--dsw-alias-label-secondary, rgba(128,128,128,0.95));text-align:justify;hyphens:auto;overflow-wrap:break-word;word-break:normal">Три кнопки — три разных шага. «Проверить» только сравнивает: ничего не отправляется, не принимается и не удаляется.</p><div style="display:flex;flex-direction:column;gap:10;min-width:0"><div class="dshs-manual-row" style="display:flex;gap:8;flex-wrap:wrap;align-items:center;min-width:0"><button type="button" title="Только сравнить, ничего не менять" aria-label="Только сравнить, ничего не менять" data-action="plan" style="box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6;height:36;padding:0 14px;border-radius:10;border:1px solid var(--dsw-alias-border-l4, rgba(128,128,128,0.35));background:transparent;color:var(--dsw-alias-label-primary, inherit);font-size:12.5;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;font-family:inherit;transition:background-color .14s ease, border-color .14s ease, color .14s ease">Проверить</button><button type="button" class="dshs-btn-primary" title="Отправить ваши изменения на сервер" aria-label="Отправить ваши изменения на сервер" data-action="push" style="box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6;height:36;padding:0 14px;border-radius:10;border:1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #4a7dcc) 55%, transparent);background:color-mix(in srgb, var(--dsw-alias-brand-primary, #4a7dcc) 18%, transparent);color:var(--dsw-alias-brand-primary, #4a7dcc);font-size:12.5;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;font-family:inherit;transition:background-color .14s ease, border-color .14s ease, color .14s ease">Отправить</button><button type="button" title="Забрать изменения с сервера" aria-label="Забрать изменения с сервера" data-action="pull" style="box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6;height:36;padding:0 14px;border-radius:10;border:1px solid var(--dsw-alias-border-l4, rgba(128,128,128,0.35));background:transparent;color:var(--dsw-alias-label-primary, inherit);font-size:12.5;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;font-family:inherit;transition:background-color .14s ease, border-color .14s ease, color .14s ease">Принять</button></div><div class="dshs-manual-hints" style="display:flex;flex-direction:column;gap:2;min-width:0"><span style="font-size:11.5;line-height:1.45;color:var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8));overflow-wrap:normal;word-break:normal;hyphens:auto">Проверить — только сравнить, ничего не менять</span><span style="font-size:11.5;line-height:1.45;color:var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8));overflow-wrap:normal;word-break:normal;hyphens:auto">Отправить — ваши изменения уйдут на сервер</span><span style="font-size:11.5;line-height:1.45;color:var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8));overflow-wrap:normal;word-break:normal;hyphens:auto">Принять — забрать изменения с сервера</span></div><div class="dshs-manual-result" data-tone="error" aria-live="polite" style="display:flex;flex-direction:column;align-items:flex-start;gap:8;min-width:0"><span style="font-size:12;line-height:1.5;padding:9px 11px;border-radius:10;background:rgba(209,36,47,0.12);border:1px solid var(--dsw-alias-state-error-primary, rgba(209,36,47,0.35));min-width:0">Ошибка: нет доступа к репозиторию</span><span style="font-size:11.5;color:var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8));overflow-wrap:anywhere;min-width:0;text-align:justify;hyphens:auto">Повторите кнопкой «Повторить»; если не помогает — «Проверить» и «Диагностика».</span><button type="button" title="Повторить последнее действие" style="box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6;height:32;padding:0 14px;border-radius:10;border:1px solid var(--dsw-alias-border-l4, rgba(128,128,128,0.35));background:transparent;color:var(--dsw-alias-label-primary, inherit);font-size:12.5;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;font-family:inherit;transition:background-color .14s ease, border-color .14s ease, color .14s ease;align-self:flex-start">Повторить</button></div></div></section>
+        </div>
+        <div class="dshs-card dshs-sync-sections stand-manual">
+          <section class="dshs-sync-card" style="display:flex;flex-direction:column;gap:12;min-width:0;padding:16px 18px;box-sizing:border-box;border-radius:14;border:1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.22));background:var(--dsw-alias-bg-layer-1, rgba(128,128,128,0.045))"><div style="display:flex;align-items:center;gap:8;min-width:0"><span style="width:3;height:16;border-radius:2;background:var(--dsw-alias-brand-primary, rgba(80,120,200,0.75));flex:0 0 auto"></span><h2 style="margin:0;min-width:0;font-size:14;line-height:1.35;font-weight:600;display:flex;align-items:center;gap:8;color:var(--dsw-alias-label-primary, inherit)">Ручная синхронизация</h2><span style="margin-left:auto;min-width:0;display:flex"><span title="Автосинхронизация работает в фоне: приём по расписанию и отправка при изменениях. Кнопки ниже запускают обмен вручную." style="box-sizing:border-box;display:inline-block;align-items:center;gap:6;height:24;padding:0 9px;border-radius:10;font-size:11.5;font-weight:600;line-height:24px;white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;background:rgba(40,150,80,0.16);color:var(--dsw-alias-state-success-primary, #2f9e44)">автосинхронизация включена</span></span></div><p style="font-size:12;line-height:1.5;color:var(--dsw-alias-label-secondary, rgba(128,128,128,0.95));text-align:justify;hyphens:auto;overflow-wrap:break-word;word-break:normal">Три кнопки — три разных шага. «Проверить» только сравнивает: ничего не отправляется, не принимается и не удаляется.</p><div style="display:flex;flex-direction:column;gap:10;min-width:0"><div class="dshs-manual-row" style="display:flex;gap:8;flex-wrap:wrap;align-items:center;min-width:0"><button type="button" disabled title="Только сравнить, ничего не менять" aria-label="Только сравнить, ничего не менять" data-action="plan" style="box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6;height:36;padding:0 14px;border-radius:10;border:1px solid var(--dsw-alias-border-l4, rgba(128,128,128,0.35));background:transparent;color:var(--dsw-alias-label-primary, inherit);font-size:12.5;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;font-family:inherit;transition:background-color .14s ease, border-color .14s ease, color .14s ease">Проверить</button><button type="button" class="dshs-btn-primary" disabled title="Отправить ваши изменения на сервер" aria-label="Отправить ваши изменения на сервер" data-action="push" style="box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6;height:36;padding:0 14px;border-radius:10;border:1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #4a7dcc) 55%, transparent);background:color-mix(in srgb, var(--dsw-alias-brand-primary, #4a7dcc) 18%, transparent);color:var(--dsw-alias-brand-primary, #4a7dcc);font-size:12.5;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;font-family:inherit;transition:background-color .14s ease, border-color .14s ease, color .14s ease"><span class="dshs-sync-spinner" aria-hidden="true"></span>Отправляю…</button><button type="button" disabled title="Забрать изменения с сервера" aria-label="Забрать изменения с сервера" data-action="pull" style="box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6;height:36;padding:0 14px;border-radius:10;border:1px solid var(--dsw-alias-border-l4, rgba(128,128,128,0.35));background:transparent;color:var(--dsw-alias-label-primary, inherit);font-size:12.5;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;font-family:inherit;transition:background-color .14s ease, border-color .14s ease, color .14s ease">Принять</button></div><div class="dshs-manual-hints" style="display:flex;flex-direction:column;gap:2;min-width:0"><span style="font-size:11.5;line-height:1.45;color:var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8));overflow-wrap:normal;word-break:normal;hyphens:auto">Проверить — только сравнить, ничего не менять</span><span style="font-size:11.5;line-height:1.45;color:var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8));overflow-wrap:normal;word-break:normal;hyphens:auto">Отправить — ваши изменения уйдут на сервер</span><span style="font-size:11.5;line-height:1.45;color:var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8));overflow-wrap:normal;word-break:normal;hyphens:auto">Принять — забрать изменения с сервера</span></div></div></section>
+        </div>
+      </div>
+  </div>
+</div>
+<div class="stand-measure-wrap"><table class="stand-measure" id="measure"></table></div>
+<script>
+(function () {
+  // Светлая тема для проверки токенов: открыть стенд с #light.
+  if (window.location.hash === '#light') {
+    var vars = {
+      'dsw-alias-bg-base': '#ffffff',
+      'dsw-alias-bg-layer-1': '#f7f8fa',
+      'dsw-alias-bg-layer-2': '#eef1f5',
+      'dsw-alias-label-primary': '#1f2328',
+      'dsw-alias-label-secondary': '#57606a',
+      'dsw-alias-label-tertiary': '#6e7781',
+      'dsw-alias-border-l2': 'rgba(31,35,40,0.12)',
+      'dsw-alias-border-l3': 'rgba(31,35,40,0.2)',
+      'dsw-alias-border-l4': 'rgba(31,35,40,0.32)',
+      'dsw-alias-interactive-bg-hover': 'rgba(31,35,40,0.08)',
+      'dsw-alias-brand-primary': '#2f6bd8',
+      'dsw-alias-state-success-primary': '#1a7f37',
+      'dsw-alias-state-warn-primary': '#bf6a02',
+      'dsw-alias-state-error-primary': '#cf222e',
+      'dsw-alias-card-fill': '#f7f8fa',
+      'dsw-specific-sidebar-fill': '#f3f4f6',
+      'dsw-alias-button-elevated-fill': '#ffffff',
+      'dsw-alias-button-floating-hover': '#f0f2f5'
+    };
+    var css = '.stand{' + Object.keys(vars).map(function (key) { return '--' + key + ':' + vars[key]; }).join(';') + '}';
+    css += 'body{background:#ffffff;color:#1f2328}.dshs-footer-sync-btn,.dshs-footer-sync-label,.dshs-footer-sync-result{color:inherit}';
+    css += '.stand-sidebar{background:var(--dsw-specific-sidebar-fill);color:var(--dsw-alias-label-primary)}';
+    css += '.stand-legend{color:#404952}.stand-legend b{color:#1f2328}.stand-sidebar-label{color:#57606a}';
+    css += '.stand-measure{color:#404952}.stand-measure th{color:#1f2328}.stand-measure td{border-bottom-color:rgba(31,35,40,.12)}';
+    css += '.stand-brand,.stand-panel-row,.stand-new{color:#1f2328}.stand-settings{color:#57606a}';
+    var style = document.createElement('style');
+    style.textContent = css;
+    document.head.appendChild(style);
+  }
+  var result = { items: [], bodyOverflow: false, viewport: { width: window.innerWidth, height: window.innerHeight } };
+  var checks = [
+    ['expanded footer', '[data-stand="expanded"] .wtg9ga_footerActions'],
+    ['expanded sync row', '[data-stand="expanded"] .dshs-footer-sync-row'],
+    ['expanded sync buttons', '[data-stand="expanded"] .dshs-footer-sync-btn'],
+    ['collapsed footer', '[data-stand="collapsed"] .wtg9ga_footerActions'],
+    ['collapsed sync row', '[data-stand="collapsed"] .dshs-footer-sync-row'],
+    ['collapsed sync buttons', '[data-stand="collapsed"] .dshs-footer-sync-btn'],
+    ['manual card', '.stand-manual .dshs-sync-card'],
+    ['manual buttons', '.dshs-manual-row'],
+    ['manual hints', '.dshs-manual-hints'],
+    ['manual result', '.dshs-manual-result']
+  ];
+  var table = document.getElementById('measure');
+  var head = document.createElement('tr');
+  head.innerHTML = '<th>элемент</th><th>ширина</th><th>контейнер</th><th>вылет, px</th><th>итог</th>';
+  table.appendChild(head);
+  for (var c = 0; c < checks.length; c += 1) {
+    var selector = checks[c][1];
+    var elements = document.querySelectorAll(selector);
+    for (var e = 0; e < elements.length; e += 1) {
+      var node = elements[e];
+      var box = node.getBoundingClientRect();
+      var parent = node.parentElement;
+      var parentBox = parent ? parent.getBoundingClientRect() : box;
+      // Кнопки в ряду делят ширину: сравниваем только сам ряд с контейнером.
+      var target = /btn$/.test(selector) ? parent : node;
+      var targetBox = target.getBoundingClientRect();
+      // Внутри сайдбара ограничение — ширина самой панели (280 px / рельс 56 px):
+      // подвал живёт в её полях, и «вылет» за content-box footArea не вылет с экрана.
+      var sidebar = node.closest('.stand-sidebar');
+      var boundBox = sidebar !== null ? sidebar.getBoundingClientRect() : parentBox;
+      var overflow = Math.max(
+        0,
+        Math.round((targetBox.right - boundBox.right) * 100) / 100,
+        Math.round((boundBox.left - targetBox.left) * 100) / 100
+      );
+      var ok = overflow <= 0.5;
+      var entry = {
+        name: checks[c][0] + (elements.length > 1 ? ' #' + (e + 1) : ''),
+        width: Math.round(targetBox.width * 100) / 100,
+        container: Math.round(boundBox.width * 100) / 100,
+        overflow: overflow,
+        ok: ok
+      };
+      result.items.push(entry);
+      var tr = document.createElement('tr');
+      tr.innerHTML = '<td>' + entry.name + '</td><td>' + entry.width + '</td><td>' + entry.container
+        + '</td><td>' + entry.overflow + '</td><td data-ok="' + ok + '">' + (ok ? 'вписывается' : 'ВЫЛЕЗАЕТ') + '</td>';
+      table.appendChild(tr);
+    }
+  }
+  // Горизонтальный скролл страницы: ни один элемент не должен его вызывать.
+  result.bodyOverflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+  var tr = document.createElement('tr');
+  tr.innerHTML = '<td>document</td><td>' + document.documentElement.scrollWidth + '</td><td>' + window.innerWidth
+    + '</td><td>' + Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+    + '</td><td data-ok="' + (!result.bodyOverflow) + '">' + (result.bodyOverflow ? 'ЕСТЬ СКРОЛЛ' : 'без скролла') + '</td>';
+  table.appendChild(tr);
+  result.summary = {
+    checked: result.items.length,
+    failed: result.items.filter(function (item) { return !item.ok; }).length,
+    bodyOverflow: result.bodyOverflow
+  };
+  window.__SYNC_BUTTONS_STAND__ = result;
+})();
+</script>
+</body>
+</html>

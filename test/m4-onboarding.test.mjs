@@ -647,7 +647,7 @@ function assertM3Cards(main) {
   const { children } = pageSections(tree)
   const cards = children.filter((child) => child.type === 'section' && classNameOf(child).includes('dshs-sync-card'))
   const accordions = children.filter((child) => child.type === 'section' && classNameOf(child).includes('dshs-accordion'))
-  assert.deepEqual(cards.map(titleOf), ['Хранилище', 'План и синхронизация', 'Сессии и режим', 'Резервный канал'], 'M3-карточки на месте')
+  assert.deepEqual(cards.map(titleOf), ['Ручная синхронизация', 'Хранилище', 'План и синхронизация', 'Сессии и режим', 'Резервный канал'], 'M3-карточки на месте')
   assert.equal(accordions.length, 2, 'M3-аккордеоны на месте')
   return { tree, cards, accordions }
 }

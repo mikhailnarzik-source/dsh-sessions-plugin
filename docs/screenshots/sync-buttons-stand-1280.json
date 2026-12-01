@@ -1,0 +1,15 @@
+{
+  "viewport": {
+    "width": 1280,
+    "height": 1000
+  },
+  "content": {
+    "width": 1280,
+    "height": 1885
+  },
+  "measure": {
+    "checked": 24,
+    "failed": 0,
+    "bodyOverflow": false
+  }
+}

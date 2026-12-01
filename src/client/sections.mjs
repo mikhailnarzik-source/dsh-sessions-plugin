@@ -9,6 +9,7 @@
  */
 import { post, explain } from './api.mjs';
 import { STATE_PATH, RUN_PATH } from './constants.mjs';
+import { makeFooterSync } from './footer-sync.mjs';
 
 // Всплывающие карточки: боковая панель отрисована всегда, поэтому
 // уведомления видны с любой страницы и не требуют отдельного слота.
@@ -20,7 +21,11 @@ const TOAST_POLL_MS = 20_000;
  * Фабрика страницы и слоёв: экран пункта панели, секция на странице плагина,
  * всплывающие карточки и окно обновления.
  */
-export function makeSections({ h, React, S, createPortal, t, useSnapshot, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost, labels }) {
+export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, runPlan, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost, labels }) {
+      // Кнопки ручного обмена в подвале левой панели: тот же store и те же
+      // действия, что у карточки «Ручная синхронизация», поэтому busy и итог
+      // совпадают в обоих местах.
+      const { SyncFooterActions } = makeFooterSync({ h, useSnapshot, run, runPlan });
       /**
        * Секция на странице плагина в панели «Плагины».
        *
@@ -576,5 +581,6 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, SyncCa
     SyncHeaderBadge,
     SyncPopover,
     SyncSidebarIcon,
+    SyncFooterActions,
   };
 }

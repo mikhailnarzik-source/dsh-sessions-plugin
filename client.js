@@ -196,6 +196,7 @@
       cardHead: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 },
       cardTitle: {
         margin: 0,
+        minWidth: 0,
         fontSize: 14,
         lineHeight: 1.35,
         fontWeight: 600,
@@ -658,7 +659,43 @@
     ".dshs-rules-chip:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}",
     ".dshs-rules-chip:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}",
     ".dshs-rules-menu-icon{display:inline-flex;align-items:center;color:inherit;flex:0 0 auto}",
-    '@media (max-width:640px){.dshs-rules-card{padding:12px}.dshs-rules-layer{padding:12px 8px}.dshs-rules-dialog{max-height:calc(100vh - 24px);padding:14px 14px}.dshs-rules-list{max-height:none}.dshs-rules-actions button{flex:1 1 auto}.dshs-rules-field input[type="number"]{width:100%;flex:1 1 120px}}'
+    '@media (max-width:640px){.dshs-rules-card{padding:12px}.dshs-rules-layer{padding:12px 8px}.dshs-rules-dialog{max-height:calc(100vh - 24px);padding:14px 14px}.dshs-rules-list{max-height:none}.dshs-rules-actions button{flex:1 1 auto}.dshs-rules-field input[type="number"]{width:100%;flex:1 1 120px}}',
+    // --- Ручная синхронизация: карточка сверху панели и кнопки в подвале
+    // левой панели (sidebar.footer.action). Кнопки карточки — общая система
+    // 36/10 (S.button/S.primary); здесь только спиннер и адаптив подписей.
+    ".dshs-sync-spinner{display:inline-block;flex:0 0 auto;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:dsh-sync-spin .9s linear infinite}",
+    "@media (max-width:640px){.dshs-manual-hints{flex-direction:column;gap:4px}.dshs-manual-row button{flex:1 1 auto}}",
+    // Подвал левой панели: кнопки обмена стоят отдельной строкой выше
+    // «Обновить» (order 85 против 90 у dsh-polish). Ряд переносится по
+    // строкам, чтобы ничего не вылезало за 280 px панели.
+    "[class*='footArea'] [class*='footerActions']{flex-wrap:wrap;row-gap:6px}",
+    ".dshs-footer-sync{display:flex;flex-direction:column;gap:6px;box-sizing:border-box;width:100%;min-width:0;container-type:inline-size}",
+    ".dshs-footer-sync-row{display:flex;gap:8px;width:100%;min-width:0}",
+    ".dshs-footer-sync-btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:2px;flex:1 1 0;min-width:0;height:36px;margin:0;padding:0 2px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));border-radius:10px;background:transparent;color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;overflow:hidden;transition:background-color .14s ease,border-color .14s ease,color .14s ease}",
+    ".dshs-footer-sync-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16));border-color:var(--dsw-alias-border-l4,rgba(150,150,150,0.65))}",
+    ".dshs-footer-sync-btn:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}",
+    ".dshs-footer-sync-btn:disabled{opacity:.55;cursor:default}",
+    '.dshs-footer-sync-btn[data-primary="true"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 18%,transparent);color:var(--dsw-alias-brand-primary,#4a7dcc)}',
+    '.dshs-footer-sync-btn[data-primary="true"]:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 28%,transparent)}',
+    ".dshs-footer-sync-btn>svg{flex:0 0 auto;width:11px;height:11px}",
+    // Панель уже 264 px (минимум драга): иконки убираем, подписи важнее.
+    '@container (max-width:247px){.dshs-footer-sync[data-wide="true"] .dshs-footer-sync-btn>svg{display:none}}',
+    ".dshs-footer-sync-label{min-width:0;overflow:hidden;text-overflow:ellipsis}",
+    ".dshs-footer-sync-result{font-size:11px;line-height:1.4;color:var(--dsw-alias-label-tertiary,rgba(128,128,128,0.8));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+    '.dshs-footer-sync-result[data-tone="ok"]{color:var(--dsw-alias-state-success-primary,#2f9e44)}',
+    '.dshs-footer-sync-result[data-tone="warn"]{color:var(--dsw-alias-state-warn-primary,#e8590c)}',
+    '.dshs-footer-sync-result[data-tone="error"]{color:var(--dsw-alias-state-error-primary,#d1242f)}',
+    ".dshs-footer-sync-spin{display:inline-block;flex:0 0 auto;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:dsh-sync-spin .9s linear infinite}",
+    // Свёрнутая панель — рельс 56 px: три иконки 32×32 в колонку, «Обновить»
+    // встаёт под ними. Именно колонка: в ряд три кнопки шире рельса.
+    "[class*='collapsed'] [class*='footArea'] [class*='footerActions']{flex-direction:column;align-items:center;justify-content:center;gap:4px;width:auto}",
+    '.dshs-footer-sync[data-wide="false"]{width:32px;align-items:center}',
+    '.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-row{flex-direction:column;align-items:center;gap:4px;width:32px}',
+    '.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-btn{flex:none;width:32px;height:32px;padding:0;border-color:transparent;background:transparent;color:var(--dsw-alias-label-secondary,rgba(128,128,128,0.95))}',
+    '.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}',
+    '.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-label{display:none}',
+    '.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-btn>svg{width:16px;height:16px}',
+    "@media (prefers-reduced-motion:reduce){.dshs-sync-spinner,.dshs-footer-sync-spin{animation:none}}"
   ].join("\n");
 
   // src/client/api.mjs
@@ -733,7 +770,202 @@
     return text.replace("T", " ").replace("Z", "").slice(0, 16);
   };
 
+  // src/client/sync-summary.mjs
+  var toNumber = (value) => {
+    const number = Number(value ?? 0);
+    return Number.isFinite(number) ? number : 0;
+  };
+  function summarizeSync(action, result) {
+    const normalized = action === "push" || action === "pull" ? action : "sync";
+    const pull = result?.pull ?? null;
+    const push = result?.push ?? null;
+    return {
+      action: normalized,
+      ok: result?.ok === true,
+      at: (/* @__PURE__ */ new Date()).toISOString(),
+      skipped: result?.skipped === true,
+      busy: result?.busy === true,
+      message: typeof result?.message === "string" ? result.message : "",
+      counts: {
+        pushed: toNumber(push?.pushed),
+        committed: push?.committed === true,
+        failures: toNumber(push?.failures),
+        imported: toNumber(pull?.imported),
+        updated: toNumber(pull?.updated),
+        conflicts: toNumber(pull?.conflicts),
+        deleted: toNumber(pull?.deleted) + toNumber(result?.removed)
+      }
+    };
+  }
+  function summarizePlan(result) {
+    return {
+      action: "plan",
+      ok: result?.ok === true,
+      at: (/* @__PURE__ */ new Date()).toISOString(),
+      skipped: false,
+      busy: false,
+      message: typeof result?.message === "string" ? result.message : "",
+      counts: {
+        onlyLocal: toNumber(result?.counts?.onlyLocal),
+        onlyCloud: toNumber(result?.counts?.onlyCloud),
+        conflicts: toNumber(result?.counts?.conflicts),
+        deletions: toNumber(result?.deletionCount)
+      }
+    };
+  }
+  function syncResultTone(summary) {
+    if (summary === null || summary === void 0) return "idle";
+    if (summary.ok !== true) return "error";
+    if (summary.skipped === true || summary.busy === true) return "warn";
+    return "ok";
+  }
+  function syncResultShort(summary) {
+    const tone = syncResultTone(summary);
+    if (tone === "idle") return "";
+    if (tone === "error") return "Ошибка";
+    if (tone === "warn") return "Уже выполняется";
+    const counts = summary.counts ?? {};
+    if (summary.action === "plan") return `Проверено: к отправке ${counts.onlyLocal}, к приёму ${counts.onlyCloud}`;
+    if (summary.action === "push") return `Готово: отправлено ${counts.pushed}`;
+    if (summary.action === "pull") return `Готово: принято ${counts.imported}`;
+    return "Готово: синхронизировано";
+  }
+  function syncResultText(summary) {
+    const tone = syncResultTone(summary);
+    if (tone === "idle") return "";
+    const message = typeof summary.message === "string" ? summary.message.trim() : "";
+    if (tone === "error") return `Ошибка: ${message !== "" ? message : "действие не выполнено"}`;
+    if (tone === "warn") return `Операция уже выполняется: ${message !== "" ? message : "повторите позже"}`;
+    const counts = summary.counts ?? {};
+    if (summary.action === "plan") {
+      return `Проверено: к отправке ${counts.onlyLocal}, к приёму ${counts.onlyCloud}, конфликтов ${counts.conflicts}${counts.deletions > 0 ? `, к удалению ${counts.deletions}` : ""}. Ничего не изменено.`;
+    }
+    if (summary.action === "push") {
+      return `Готово: отправлено ${counts.pushed}${counts.committed ? ", коммит создан" : ""}${counts.failures > 0 ? `, ошибок чтения: ${counts.failures}` : ""}.`;
+    }
+    if (summary.action === "pull") {
+      return `Готово: принято ${counts.imported}${counts.updated > 0 ? `, обновлено ${counts.updated}` : ""}${counts.conflicts > 0 ? `, конфликтов: ${counts.conflicts}` : ""}${counts.deleted > 0 ? `, удалено по отметкам: ${counts.deleted}` : ""}.`;
+    }
+    return `Готово: синхронизировано${message !== "" ? `; ${message}` : ""}.`;
+  }
+  function syncResultNext(summary) {
+    const tone = syncResultTone(summary);
+    if (tone === "idle") return "";
+    if (tone === "error") return "Повторите кнопкой «Повторить»; если не помогает — «Проверить» и «Диагностика».";
+    if (tone === "warn") return "Дождитесь окончания текущей операции и повторите.";
+    if (summary.action === "plan") return "Дальше: «Отправить», если ваши изменения новее, или «Принять», если новее на сервере.";
+    if (summary.action === "push") return "Изменения на сервере: на других устройствах нажмите «Принять».";
+    if (summary.action === "pull") return "Новые сессии появятся в списке после перезапуска DSH.";
+    return "Проверьте состояние зеркала в карточке «План и синхронизация».";
+  }
+
   // src/client/sync-card.mjs
+  function makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan }) {
+    const hints = [
+      { key: "plan", text: "Проверить — только сравнить, ничего не менять" },
+      { key: "push", text: "Отправить — ваши изменения уйдут на сервер" },
+      { key: "pull", text: "Принять — забрать изменения с сервера" }
+    ];
+    return function ManualSyncCard() {
+      const state = useSnapshot();
+      const busy = state.busy !== "";
+      const result = state.syncResult ?? null;
+      const tone = syncResultTone(result);
+      const automation = state.data?.automation;
+      const automationOn = automation !== null && automation !== void 0 && automation.enabled !== false;
+      const trigger = (action) => {
+        if (busy) return;
+        if (action === "plan") void runPlan();
+        else void run(action);
+      };
+      const retry = () => {
+        if (busy || result === null || result === void 0) return;
+        if (result.action === "plan") void runPlan();
+        else if (result.action === "push" || result.action === "pull") void run(result.action);
+      };
+      const spinner = () => h("span", { className: "dshs-sync-spinner", "aria-hidden": "true" });
+      const button = ({ key, label, busyText, hint, primary }) => h(
+        "button",
+        {
+          key,
+          type: "button",
+          className: primary ? "dshs-btn-primary" : void 0,
+          style: primary ? S.primary : S.button,
+          disabled: busy,
+          title: hint,
+          "aria-label": hint,
+          "data-action": key,
+          onClick: () => trigger(key)
+        },
+        state.busy === key ? spinner() : null,
+        state.busy === key ? busyText : label
+      );
+      const resultStyle = tone === "error" ? S.error : tone === "ok" ? S.ok : S.note;
+      return h(
+        Card,
+        {
+          title: "Ручная синхронизация",
+          hint: "Три кнопки — три разных шага. «Проверить» только сравнивает: ничего не отправляется, не принимается и не удаляется.",
+          meta: automationOn ? h(
+            "span",
+            {
+              // На узком окне подпись уходит в многоточие, а не распирает шапку.
+              style: {
+                ...S.badge,
+                // inline-block (а не inline-flex): только так работает
+                // text-overflow:ellipsis, когда шапка узкая.
+                display: "inline-block",
+                lineHeight: "24px",
+                minWidth: 0,
+                maxWidth: "100%",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                background: "rgba(40,150,80,0.16)",
+                color: "var(--dsw-alias-state-success-primary, #2f9e44)"
+              },
+              title: "Автосинхронизация работает в фоне: приём по расписанию и отправка при изменениях. Кнопки ниже запускают обмен вручную."
+            },
+            "автосинхронизация включена"
+          ) : null
+        },
+        h(
+          "div",
+          { className: "dshs-manual-row", style: { ...S.buttons, gap: 8 } },
+          button({ key: "plan", label: "Проверить", busyText: "Проверяю…", hint: "Только сравнить, ничего не менять" }),
+          button({ key: "push", label: "Отправить", busyText: "Отправляю…", hint: "Отправить ваши изменения на сервер", primary: true }),
+          button({ key: "pull", label: "Принять", busyText: "Принимаю…", hint: "Забрать изменения с сервера" })
+        ),
+        h(
+          "div",
+          { className: "dshs-manual-hints", style: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 } },
+          ...hints.map((item) => h(
+            "span",
+            {
+              key: item.key,
+              style: { fontSize: 11.5, lineHeight: 1.45, color: "var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))", overflowWrap: "normal", wordBreak: "normal", hyphens: "auto" }
+            },
+            item.text
+          ))
+        ),
+        result === null || result === void 0 ? null : h(
+          "div",
+          {
+            className: "dshs-manual-result",
+            "data-tone": tone,
+            "aria-live": "polite",
+            style: { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8, minWidth: 0 }
+          },
+          h("span", { style: { ...resultStyle, minWidth: 0 } }, syncResultText(result)),
+          h("span", { style: { ...S.meta, minWidth: 0, textAlign: "justify", hyphens: "auto" } }, syncResultNext(result)),
+          tone === "error" ? h(
+            "button",
+            { type: "button", style: { ...S.buttonSmall, alignSelf: "flex-start" }, disabled: busy, title: "Повторить последнее действие", onClick: retry },
+            "Повторить"
+          ) : null
+        )
+      );
+    };
+  }
   function reserveStatusOf({ secondary, activeBackend, dirty, probe, init } = {}, labels) {
     const entry = (key) => ({
       key,
@@ -826,7 +1058,8 @@
     if (parts.length <= 2) return text;
     return `…/${parts.slice(-2).join("/")}`;
   }
-  function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, refreshTombstones, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, DeletedSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, t, publish, refresh, run, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
+  function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, refreshTombstones, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, DeletedSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, t, publish, refresh, run, runPlan, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
+    const ManualSyncCard = makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan });
     function ReserveProgress({ init, status, busy, onCancel }) {
       const progress = init?.progress ?? null;
       const running = init?.running === true || status?.running === true;
@@ -1343,17 +1576,7 @@
       const [confirmDeletions, setConfirmDeletions] = React.useState(false);
       const [confirmDuplicates, setConfirmDuplicates] = React.useState(false);
       const checkPlan = async () => {
-        publish({ busy: "plan", planError: "", planNote: "" });
-        try {
-          const result = await post(PLAN_PATH, {});
-          if (result?.ok === true) {
-            publish({ busy: "", plan: result, planNote: result.message ?? "Проверка выполнена: ничего не изменено." });
-          } else {
-            publish({ busy: "", planError: result?.message ?? "Не удалось построить план" });
-          }
-        } catch (error) {
-          publish({ busy: "", planError: `Проверка не удалась: ${explain(error)}` });
-        }
+        await runPlan();
       };
       const applyPlanDeletions = async () => {
         setConfirmDeletions(false);
@@ -1462,6 +1685,10 @@
         // видно сразу после нажатия кнопки.
         state.notice ? h("div", { style: S.ok }, state.notice) : null,
         state.error ? h("div", { style: S.error }, state.error) : null,
+        // --- 0. «Ручная синхронизация»: три явных шага вверху панели ----
+        // Пользователь не находил кнопки в карточке «План и синхронизация»
+        // ниже настроек, поэтому шаги ручного обмена стоят первыми.
+        h(ManualSyncCard, null),
         // --- 1. «Хранилище»: бэкенд, адрес/папка, ветка, проект ---------
         // Поля и «Сохранить» рядом: не нужно искать общую кнопку внизу.
         h(
@@ -1733,12 +1960,49 @@
             { style: S.buttons },
             h(
               "button",
-              { type: "button", className: "dshs-btn-primary", style: S.primary, disabled: busy, onClick: () => void run("sync") },
+              {
+                type: "button",
+                className: "dshs-btn-primary",
+                style: S.primary,
+                disabled: busy,
+                title: "Полная синхронизация: принять изменения с сервера и отправить свои",
+                onClick: () => void run("sync")
+              },
               state.busy === "sync" ? "Синхронизация…" : "Синхронизировать"
             ),
-            h("button", { type: "button", style: S.button, disabled: busy, onClick: () => void run("pull") }, "Только принять"),
-            h("button", { type: "button", style: S.button, disabled: busy, onClick: () => void run("push") }, "Только отправить"),
-            h("button", { type: "button", style: S.button, disabled: busy, onClick: () => void refresh() }, "Обновить")
+            h(
+              "button",
+              {
+                type: "button",
+                style: S.button,
+                disabled: busy,
+                title: "Принять — забрать изменения с сервера, свои не отправлять",
+                onClick: () => void run("pull")
+              },
+              "Принять"
+            ),
+            h(
+              "button",
+              {
+                type: "button",
+                style: S.button,
+                disabled: busy,
+                title: "Отправить — ваши изменения уйдут на сервер, чужие не принимать",
+                onClick: () => void run("push")
+              },
+              "Отправить"
+            ),
+            h(
+              "button",
+              {
+                type: "button",
+                style: S.button,
+                disabled: busy,
+                title: "Перечитать состояние зеркала без обмена",
+                onClick: () => void refresh()
+              },
+              "Обновить"
+            )
           ),
           last ? h(
             "span",
@@ -2817,6 +3081,9 @@
     error: "",
     busy: "",
     notice: "",
+    // Компактная сводка последнего ручного действия (plan/push/pull): её
+    // показывают карточка «Ручная синхронизация» и кнопки в подвале панели.
+    syncResult: null,
     plan: null,
     planError: "",
     planNote: "",
@@ -6255,18 +6522,68 @@
       }
     };
     const run = async (action, extra = {}) => {
-      publish({ busy: action, notice: "", error: "" });
+      publish({ busy: action, notice: "", error: "", syncResult: null });
       try {
         const result = await post(RUN_PATH, { action, ...extra });
+        const summary = summarizeSync(action, result);
         if (result?.ok === true) {
-          publish({ busy: "", notice: result.message || "Готово" });
+          publish({ busy: "", notice: result.message || "Готово", syncResult: summary });
         } else {
-          publish({ busy: "", error: result?.message ?? "Синхронизация не удалась" });
+          publish({ busy: "", error: result?.message ?? "Синхронизация не удалась", syncResult: summary });
         }
         await refresh();
         await refreshTombstones(true);
+        return result;
       } catch (error) {
-        publish({ busy: "", error: `Синхронизация не удалась: ${explain(error)}` });
+        const message = `Синхронизация не удалась: ${explain(error)}`;
+        publish({
+          busy: "",
+          error: message,
+          syncResult: {
+            action: action === "push" || action === "pull" ? action : "sync",
+            ok: false,
+            at: (/* @__PURE__ */ new Date()).toISOString(),
+            skipped: false,
+            busy: false,
+            message,
+            counts: {}
+          }
+        });
+        return null;
+      }
+    };
+    const runPlan = async () => {
+      publish({ busy: "plan", planError: "", planNote: "", syncResult: null });
+      try {
+        const result = await post(PLAN_PATH, {});
+        if (result?.ok === true) {
+          publish({
+            busy: "",
+            plan: result,
+            planNote: result.message ?? "Проверка выполнена: ничего не изменено.",
+            syncResult: summarizePlan(result)
+          });
+        } else {
+          publish({
+            busy: "",
+            planError: result?.message ?? "Не удалось построить план",
+            syncResult: {
+              ...summarizePlan(result),
+              ok: false,
+              message: result?.message ?? "Не удалось построить план"
+            }
+          });
+        }
+        await refresh();
+        return result;
+      } catch (error) {
+        const message = `Проверка не удалась: ${explain(error)}`;
+        publish({
+          busy: "",
+          planError: message,
+          syncResult: { action: "plan", ok: false, at: (/* @__PURE__ */ new Date()).toISOString(), skipped: false, busy: false, message, counts: {} }
+        });
+        return null;
       }
     };
     const onboarding = {
@@ -6281,6 +6598,7 @@
       copyOnboardingCommand,
       save,
       run,
+      runPlan,
       onboarding
     };
   }
@@ -6788,11 +7106,121 @@
     };
   }
 
+  // src/client/footer-sync.mjs
+  var svg = (h, size, path) => h(
+    "svg",
+    {
+      width: size,
+      height: size,
+      viewBox: "0 0 16 16",
+      fill: "none",
+      "aria-hidden": "true",
+      focusable: "false"
+    },
+    ...path.map((d, index) => h("path", {
+      key: `p${index}`,
+      d,
+      stroke: "currentColor",
+      strokeWidth: 1.3,
+      strokeLinecap: "round",
+      strokeLinejoin: "round"
+    }))
+  );
+  function PlanIcon({ h, size }) {
+    return svg(h, size, ["M7 3.2a3.8 3.8 0 1 1 0 7.6 3.8 3.8 0 0 1 0-7.6Z", "M9.8 9.8l3.1 3.1"]);
+  }
+  function PushIcon({ h, size }) {
+    return svg(h, size, [
+      "M5.2 11.5h5.6a2.4 2.4 0 0 0 .2-4.8 3.4 3.4 0 0 0-6.5-.3 2.8 2.8 0 0 0 .7 5.1Z",
+      "M8 10.1V7.3",
+      "M6.9 8.4 8 7.3l1.1 1.1"
+    ]);
+  }
+  function PullIcon({ h, size }) {
+    return svg(h, size, [
+      "M5.2 11.5h5.6a2.4 2.4 0 0 0 .2-4.8 3.4 3.4 0 0 0-6.5-.3 2.8 2.8 0 0 0 .7 5.1Z",
+      "M8 7.3v2.8",
+      "M6.9 9.1 8 10.2l1.1-1.1"
+    ]);
+  }
+  var ITEMS = [
+    { action: "plan", label: "Проверить", hint: "Только сравнить, ничего не менять", Icon: PlanIcon },
+    { action: "push", label: "Отправить", hint: "Отправить ваши изменения на сервер", Icon: PushIcon, primary: true },
+    { action: "pull", label: "Принять", hint: "Забрать изменения с сервера", Icon: PullIcon }
+  ];
+  function makeFooterSync({ h, useSnapshot, run, runPlan }) {
+    const notifyFinished = (action, result) => {
+      try {
+        const target = globalThis.window;
+        if (target === void 0 || target === null || typeof target.dispatchEvent !== "function") return;
+        if (typeof globalThis.CustomEvent !== "function") return;
+        target.dispatchEvent(new globalThis.CustomEvent("dsh-sessions:sync-finished", {
+          detail: {
+            action,
+            ok: result?.ok === true,
+            message: typeof result?.message === "string" ? result.message : ""
+          }
+        }));
+      } catch {
+      }
+    };
+    function SyncFooterActions(props) {
+      const wide = props?.wide !== false;
+      const state = useSnapshot();
+      const busy = typeof state?.busy === "string" ? state.busy : "";
+      const running = busy !== "";
+      const result = state?.syncResult ?? null;
+      const tone = syncResultTone(result);
+      const shortText = result === null || result === void 0 ? "" : syncResultShort(result);
+      const fullText = result === null || result === void 0 ? "" : `${syncResultText(result)} ${syncResultNext(result)}`.trim();
+      const trigger = (action) => {
+        if (running) return;
+        const promise = action === "plan" ? runPlan() : run(action);
+        void Promise.resolve(promise).then((value) => notifyFinished(action, value)).catch(() => {
+        });
+      };
+      return h(
+        "div",
+        {
+          className: "dshs-footer-sync",
+          "data-wide": wide ? "true" : "false",
+          "data-tone": tone,
+          title: fullText !== "" ? fullText : "Ручная синхронизация сессий: проверить, отправить, принять"
+        },
+        h(
+          "div",
+          { className: "dshs-footer-sync-row" },
+          ...ITEMS.map((item) => h(
+            "button",
+            {
+              key: item.action,
+              type: "button",
+              className: "dshs-footer-sync-btn",
+              "data-action": item.action,
+              "data-primary": item.primary === true ? "true" : void 0,
+              "data-busy": busy === item.action ? "true" : void 0,
+              "aria-label": `${item.label}: ${item.hint}`,
+              "aria-busy": busy === item.action ? "true" : void 0,
+              title: `${item.label} — ${item.hint}${fullText !== "" ? `. ${fullText}` : ""}`,
+              disabled: running,
+              onClick: () => trigger(item.action)
+            },
+            busy === item.action ? h("span", { className: "dshs-footer-sync-spin", "aria-hidden": "true" }) : h(item.Icon, { h, size: wide ? 12 : 16 }),
+            wide ? h("span", { className: "dshs-footer-sync-label" }, item.label) : null
+          ))
+        ),
+        wide && shortText !== "" ? h("span", { className: "dshs-footer-sync-result", "data-tone": tone }, shortText) : null
+      );
+    }
+    return { SyncFooterActions };
+  }
+
   // src/client/sections.mjs
   var NOTIFICATIONS_PATH = "/api/dsh-sync/notifications";
   var TOAST_LIFETIME_MS = 12e3;
   var TOAST_POLL_MS = 2e4;
-  function makeSections({ h, React, S, createPortal, t, useSnapshot, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost, labels }) {
+  function makeSections({ h, React, S, createPortal, t, useSnapshot, run, runPlan, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost, labels }) {
+    const { SyncFooterActions } = makeFooterSync({ h, useSnapshot, run, runPlan });
     function DetailSection(props) {
       const subject = props?.subject;
       const packageName = subject?.kind === "bundle" && typeof subject?.pkg?.name === "string" ? subject.pkg.name : typeof subject?.id === "string" ? subject.id : "";
@@ -6807,7 +7235,7 @@
       const [phase, setPhase] = React.useState("idle");
       const [text, setText] = React.useState("");
       const [detail, setDetail] = React.useState("");
-      const run = async () => {
+      const run2 = async () => {
         setPhase("busy");
         setText("Синхронизация сессий…");
         try {
@@ -6834,14 +7262,14 @@
             const lastAt = state?.lastRun?.at ? Date.parse(state.lastRun.at) : 0;
             const fresh = Number.isFinite(lastAt) && Date.now() - lastAt < 6e4;
             if (!fresh) {
-              await run();
+              await run2();
               return;
             }
             setPhase(state.lastRun.ok === true ? "ok" : "error");
             setText(state.lastRun.ok === true ? "Сессии синхронизированы" : "Последняя синхронизация не удалась");
             setDetail(state.lastRun.message ?? "");
           } catch {
-            await run();
+            await run2();
           }
         })();
       }, []);
@@ -6873,7 +7301,7 @@
                 {
                   type: "button",
                   style: S.button,
-                  onClick: () => void run(),
+                  onClick: () => void run2(),
                   disabled: phase === "busy"
                 },
                 phase === "busy" ? t("actionSyncing") : t("actionSyncAgain")
@@ -7256,7 +7684,8 @@
       SyncToasts,
       SyncHeaderBadge,
       SyncPopover,
-      SyncSidebarIcon
+      SyncSidebarIcon,
+      SyncFooterActions
     };
   }
 
@@ -7388,6 +7817,18 @@
       // Полоса прогресса полной сверки резерва: для headless-тестов рендера
       // (N из M файлов, X из Y МБ, текущий файл, кнопка «Отменить»).
       ReserveProgress: (props) => typeof hooks.reserveProgress === "function" ? hooks.reserveProgress(props ?? {}) : null,
+      // Кнопки ручного обмена в подвале левой панели: компонент создаётся в
+      // apply (makeSections), тесты рисуют его с wide true/false без слота.
+      SyncFooterActions: (props) => typeof hooks.footerActions === "function" ? hooks.footerActions(props ?? {}) : null,
+      // Итог последнего ручного действия и busy для тестов карточки и подвала:
+      // в живом интерфейсе их публикуют actions.run/runPlan.
+      setSyncResult: (value) => {
+        store.publish({ syncResult: value ?? null });
+      },
+      readSyncResult: () => store.getSnapshot().syncResult,
+      setSyncBusy: (value) => {
+        store.publish({ busy: typeof value === "string" ? value : "" });
+      },
       storageDirtyOf,
       // «Хранить вложения в облаке (дней)»: clamp 0–3650 для headless-тестов поля.
       clampRetentionDays,
@@ -7534,7 +7975,10 @@
         touched: false,
         update: null,
         reserveProgress: null,
-        onboarding: null
+        onboarding: null,
+        // Компонент кнопок в подвале панели: подставляется в apply, чтобы
+        // headless-тесты могли отрисовать его без настоящего слота.
+        footerActions: null
       };
       const runtime = makeRuntime({ h, React, createPortal, require: require2 });
       const { S, store, labels, sessions, profile, rules, deleted, modes, deleteClient, icons, actions } = runtime;
@@ -7603,6 +8047,7 @@
           publish,
           refresh: actions.refresh,
           run: actions.run,
+          runPlan: actions.runPlan,
           save: actions.save,
           refreshOnboarding: actions.refreshOnboarding,
           runOnboardingAction: actions.runOnboardingAction,
@@ -7622,6 +8067,8 @@
           createPortal,
           t,
           useSnapshot: store.useSnapshot,
+          run: actions.run,
+          runPlan: actions.runPlan,
           SyncCard,
           SyncPageHeader: shell.SyncPageHeader,
           ProgressRow: shell.ProgressRow,
@@ -7629,11 +8076,22 @@
           SessionRulesDialogHost: rules.SessionRulesDialogHost,
           labels
         });
-        const { SyncPanel, SyncSidebarIcon, SyncHeaderBadge, DetailSection } = sections;
+        const { SyncPanel, SyncSidebarIcon, SyncHeaderBadge, DetailSection, SyncFooterActions } = sections;
         const { ErrorBoundary } = shell;
         const { SessionSyncIndicator } = sessions;
         const { SessionMenuItems } = rules;
         const { SessionModeToggle } = modes;
+        hooks.footerActions = SyncFooterActions;
+        try {
+          ctx.slots.inject("sidebar.footer.action", () => ctx.slots.register({
+            name: "sidebar.footer.action",
+            id: "dsh-sessions-footer-sync",
+            order: 85,
+            locale: NS
+          }, SyncFooterActions));
+        } catch (error) {
+          console.error("[dsh-sync] кнопки ручной синхронизации в подвале недоступны:", error);
+        }
         try {
           ctx.slots.inject("main", () => {
             const SafePanel = () => h(ErrorBoundary, null, h(SyncPanel));

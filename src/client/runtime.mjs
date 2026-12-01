@@ -7,8 +7,9 @@
  * (refresh/save/run/онбординг) живут здесь же, потому что не зависят от ctx.
  * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
  */
-import { STATE_PATH, CONFIG_PATH, RUN_PATH, LOCAL_ONLY_MIGRATION_PATH, PROFILE_APPLY_PATH, ONBOARDING_PATH } from './constants.mjs';
+import { STATE_PATH, CONFIG_PATH, RUN_PATH, PLAN_PATH, LOCAL_ONLY_MIGRATION_PATH, PROFILE_APPLY_PATH, ONBOARDING_PATH } from './constants.mjs';
 import { post, get, explain } from './api.mjs';
+import { summarizeSync, summarizePlan } from './sync-summary.mjs';
 import { makeStyles } from './styles.mjs';
 import { makeIcons } from './icons.mjs';
 import { makePrimitives } from './primitives.mjs';
@@ -136,19 +137,82 @@ function makeActions({ publish, store, refreshSessionStates, refreshTombstones }
         }
       };
 
+      /**
+       * Запуск обмена: push/pull/sync. Рядом с notice/error публикуется
+       * компактная сводка `syncResult` — её показывают верхний блок «Ручная
+       * синхронизация» и кнопки в подвале левой панели (итог + «Повторить»).
+       * Возвращает ответ host-части (или null при сетевой ошибке).
+       */
       const run = async (action, extra = {}) => {
-        publish({ busy: action, notice: '', error: '' });
+        publish({ busy: action, notice: '', error: '', syncResult: null });
         try {
           const result = await post(RUN_PATH, { action, ...extra });
+          const summary = summarizeSync(action, result);
           if (result?.ok === true) {
-            publish({ busy: '', notice: result.message || 'Готово' });
+            publish({ busy: '', notice: result.message || 'Готово', syncResult: summary });
           } else {
-            publish({ busy: '', error: result?.message ?? 'Синхронизация не удалась' });
+            publish({ busy: '', error: result?.message ?? 'Синхронизация не удалась', syncResult: summary });
           }
           await refresh();
           await refreshTombstones(true);
+          return result;
         } catch (error) {
-          publish({ busy: '', error: `Синхронизация не удалась: ${explain(error)}` });
+          const message = `Синхронизация не удалась: ${explain(error)}`;
+          publish({
+            busy: '',
+            error: message,
+            syncResult: {
+              action: action === 'push' || action === 'pull' ? action : 'sync',
+              ok: false,
+              at: new Date().toISOString(),
+              skipped: false,
+              busy: false,
+              message,
+              counts: {},
+            },
+          });
+          return null;
+        }
+      };
+
+      /**
+       * «Проверить» (plan): только чтение — сравнить локальные сессии с
+       * зеркалом. Ходит в отдельный маршрут PLAN_PATH: в run неизвестный
+       * action приводится host-частью к полному sync, а проверка не должна
+       * ничего менять. Публикует plan/planNote/planError и сводку syncResult.
+       */
+      const runPlan = async () => {
+        publish({ busy: 'plan', planError: '', planNote: '', syncResult: null });
+        try {
+          const result = await post(PLAN_PATH, {});
+          if (result?.ok === true) {
+            publish({
+              busy: '',
+              plan: result,
+              planNote: result.message ?? 'Проверка выполнена: ничего не изменено.',
+              syncResult: summarizePlan(result),
+            });
+          } else {
+            publish({
+              busy: '',
+              planError: result?.message ?? 'Не удалось построить план',
+              syncResult: {
+                ...summarizePlan(result),
+                ok: false,
+                message: result?.message ?? 'Не удалось построить план',
+              },
+            });
+          }
+          await refresh();
+          return result;
+        } catch (error) {
+          const message = `Проверка не удалась: ${explain(error)}`;
+          publish({
+            busy: '',
+            planError: message,
+            syncResult: { action: 'plan', ok: false, at: new Date().toISOString(), skipped: false, busy: false, message, counts: {} },
+          });
+          return null;
         }
       };
 
@@ -166,6 +230,7 @@ function makeActions({ publish, store, refreshSessionStates, refreshTombstones }
     copyOnboardingCommand,
     save,
     run,
+    runPlan,
     onboarding,
   };
 }

@@ -111,6 +111,7 @@ export function makeStyles(themeScheme) {
       cardHead: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 },
       cardTitle: {
         margin: 0,
+        minWidth: 0,
         fontSize: 14,
         lineHeight: 1.35,
         fontWeight: 600,
@@ -579,4 +580,40 @@ export const BASE_CSS = [
             '.dshs-rules-chip:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}',
             '.dshs-rules-menu-icon{display:inline-flex;align-items:center;color:inherit;flex:0 0 auto}',
             '@media (max-width:640px){.dshs-rules-card{padding:12px}.dshs-rules-layer{padding:12px 8px}.dshs-rules-dialog{max-height:calc(100vh - 24px);padding:14px 14px}.dshs-rules-list{max-height:none}.dshs-rules-actions button{flex:1 1 auto}.dshs-rules-field input[type="number"]{width:100%;flex:1 1 120px}}',
+            // --- Ручная синхронизация: карточка сверху панели и кнопки в подвале
+            // левой панели (sidebar.footer.action). Кнопки карточки — общая система
+            // 36/10 (S.button/S.primary); здесь только спиннер и адаптив подписей.
+            '.dshs-sync-spinner{display:inline-block;flex:0 0 auto;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:dsh-sync-spin .9s linear infinite}',
+            '@media (max-width:640px){.dshs-manual-hints{flex-direction:column;gap:4px}.dshs-manual-row button{flex:1 1 auto}}',
+            // Подвал левой панели: кнопки обмена стоят отдельной строкой выше
+            // «Обновить» (order 85 против 90 у dsh-polish). Ряд переносится по
+            // строкам, чтобы ничего не вылезало за 280 px панели.
+            "[class*='footArea'] [class*='footerActions']{flex-wrap:wrap;row-gap:6px}",
+            '.dshs-footer-sync{display:flex;flex-direction:column;gap:6px;box-sizing:border-box;width:100%;min-width:0;container-type:inline-size}',
+            '.dshs-footer-sync-row{display:flex;gap:8px;width:100%;min-width:0}',
+            '.dshs-footer-sync-btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:2px;flex:1 1 0;min-width:0;height:36px;margin:0;padding:0 2px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.35));border-radius:10px;background:transparent;color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;overflow:hidden;transition:background-color .14s ease,border-color .14s ease,color .14s ease}',
+            '.dshs-footer-sync-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16));border-color:var(--dsw-alias-border-l4,rgba(150,150,150,0.65))}',
+            '.dshs-footer-sync-btn:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}',
+            '.dshs-footer-sync-btn:disabled{opacity:.55;cursor:default}',
+            '.dshs-footer-sync-btn[data-primary="true"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 18%,transparent);color:var(--dsw-alias-brand-primary,#4a7dcc)}',
+            '.dshs-footer-sync-btn[data-primary="true"]:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 28%,transparent)}',
+            '.dshs-footer-sync-btn>svg{flex:0 0 auto;width:11px;height:11px}',
+            // Панель уже 264 px (минимум драга): иконки убираем, подписи важнее.
+            '@container (max-width:247px){.dshs-footer-sync[data-wide="true"] .dshs-footer-sync-btn>svg{display:none}}',
+            '.dshs-footer-sync-label{min-width:0;overflow:hidden;text-overflow:ellipsis}',
+            '.dshs-footer-sync-result{font-size:11px;line-height:1.4;color:var(--dsw-alias-label-tertiary,rgba(128,128,128,0.8));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+            '.dshs-footer-sync-result[data-tone="ok"]{color:var(--dsw-alias-state-success-primary,#2f9e44)}',
+            '.dshs-footer-sync-result[data-tone="warn"]{color:var(--dsw-alias-state-warn-primary,#e8590c)}',
+            '.dshs-footer-sync-result[data-tone="error"]{color:var(--dsw-alias-state-error-primary,#d1242f)}',
+            '.dshs-footer-sync-spin{display:inline-block;flex:0 0 auto;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:dsh-sync-spin .9s linear infinite}',
+            // Свёрнутая панель — рельс 56 px: три иконки 32×32 в колонку, «Обновить»
+            // встаёт под ними. Именно колонка: в ряд три кнопки шире рельса.
+            "[class*='collapsed'] [class*='footArea'] [class*='footerActions']{flex-direction:column;align-items:center;justify-content:center;gap:4px;width:auto}",
+            '.dshs-footer-sync[data-wide="false"]{width:32px;align-items:center}',
+            '.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-row{flex-direction:column;align-items:center;gap:4px;width:32px}',
+            '.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-btn{flex:none;width:32px;height:32px;padding:0;border-color:transparent;background:transparent;color:var(--dsw-alias-label-secondary,rgba(128,128,128,0.95))}',
+            '.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}',
+            '.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-label{display:none}',
+            '.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-btn>svg{width:16px;height:16px}',
+            '@media (prefers-reduced-motion:reduce){.dshs-sync-spinner,.dshs-footer-sync-spin{animation:none}}',
 ].join('\n')

@@ -345,9 +345,13 @@ test('поля настроек и кнопки сохранены', () => {
   const backends = selects[0].children.map((option) => option?.props?.value)
   assert.deepEqual(backends, ['git', 'folder', 'webdav', 'yandex'], 'все типы хранилищ сохранены')
 
-  for (const label of ['Синхронизировать', 'Только принять', 'Только отправить', 'Сохранить', 'Создать репозиторий', 'Диагностика', 'Сверить']) {
+  for (const label of ['Синхронизировать', 'Принять', 'Отправить', 'Сохранить', 'Создать репозиторий', 'Диагностика', 'Сверить']) {
     assert.ok(buttonTexts.includes(label), `кнопка «${label}» на месте`)
   }
+  // 1.1.10: старые «Только отправить»/«Только принять» переименованы в
+  // «Отправить»/«Принять», чтобы совпадать с блоком «Ручная синхронизация».
+  assert.equal(buttonTexts.includes('Только принять'), false, 'старое имя «Только принять» убрано')
+  assert.equal(buttonTexts.includes('Только отправить'), false, 'старое имя «Только отправить» убрано')
 })
 
 test('карточка «Резервный канал»: переключатель folder/webdav, статус и «Сверить»', () => {
@@ -1370,4 +1374,174 @@ test('карточка «Проверка»: план из шести корзи
   assert.equal(noDeletions.includes('Применить удаления'), false, 'кнопка удалений скрыта, когда удалений нет')
 
   exported.__test.setPlan(null)
+})
+
+// ---- ручная синхронизация: карточка сверху панели --------------------------
+test('верхний блок «Ручная синхронизация»: три шага, подписи и стиль 36/10', () => {
+  exported.__test.setSyncBusy('')
+  exported.__test.setSyncResult(null)
+  const manualNodes = walk(resolveNode(main.component({})))
+  const manual = manualNodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+  assert.ok(manual, 'карточка «Ручная синхронизация» есть на странице')
+
+  // Блок стоит первым в панели — до «Хранилища» и «Плана и синхронизации».
+  const cards = manualNodes.filter((node) => typeof node.props?.className === 'string' && String(node.props.className).split(' ').includes('dshs-sync-card'))
+  assert.ok(cards.length >= 5, `карточек на странице: ${cards.length}`)
+  assert.equal(cards[0], manual, 'блок ручного обмена — первый в панели')
+  const manualText = textOf(manual)
+  assert.match(manualText, /Проверить — только сравнить, ничего не менять/)
+  assert.match(manualText, /Отправить — ваши изменения уйдут на сервер/)
+  assert.match(manualText, /Принять — забрать изменения с сервера/)
+
+  const manualButtons = walk(manual).filter((node) => node.type === 'button')
+  assert.deepEqual(
+    manualButtons.map((button) => textOf(button).trim()),
+    ['Проверить', 'Отправить', 'Принять'],
+    'три кнопки в порядке шагов',
+  )
+  for (const button of manualButtons) {
+    assert.equal(button.props.style.height, 36, 'кнопка блока — 36 px')
+    assert.equal(button.props.style.borderRadius, 10, 'кнопка блока — radius 10')
+    assert.equal(button.props.style.fontSize, 12.5, 'кнопка блока — 12.5')
+    assert.equal(button.props.style.whiteSpace, 'nowrap', 'подпись не переносится')
+    assert.equal(button.props.disabled, false, 'без операции кнопки активны')
+  }
+  assert.equal(manualButtons[0].props.title, 'Только сравнить, ничего не менять')
+  assert.equal(manualButtons[1].props.title, 'Отправить ваши изменения на сервер')
+  assert.equal(manualButtons[2].props.title, 'Забрать изменения с сервера')
+  assert.equal(manualButtons[1].props.className, 'dshs-btn-primary', '«Отправить» — primary')
+  assert.equal(manualButtons[0].props.className, undefined, '«Проверить» — secondary')
+  // Кнопки вызывают существующие действия: checkPlan и run(push/pull).
+  const onClickOf = (action) => manualButtons.find((button) => button.props['data-action'] === action).props.onClick
+  assert.equal(typeof onClickOf('plan'), 'function')
+  assert.equal(typeof onClickOf('push'), 'function')
+  assert.equal(typeof onClickOf('pull'), 'function')
+})
+
+test('во время операции: disabled у всех, спиннер и «Проверяю…/Отправляю…/Принимаю…»', () => {
+  for (const [busy, busyLabel] of [['plan', 'Проверяю…'], ['push', 'Отправляю…'], ['pull', 'Принимаю…']]) {
+    exported.__test.setSyncBusy(busy)
+    const nodes = walk(resolveNode(main.component({})))
+    const manual = nodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+    const buttons = walk(manual).filter((node) => node.type === 'button')
+    assert.ok(buttons.every((button) => button.props.disabled === true), `все кнопки disabled при busy=${busy}`)
+    assert.equal(buttons.filter((button) => textOf(button).includes(busyLabel)).length, 1, `подпись «${busyLabel}» у нажатой кнопки`)
+    const spinners = walk(manual).filter((node) => node.props?.className === 'dshs-sync-spinner')
+    assert.equal(spinners.length, 1, 'спиннер только на нажатой кнопке')
+  }
+  exported.__test.setSyncBusy('')
+})
+
+test('итог действия: счётчики, «что дальше», ошибка с «Повторить»', () => {
+  // push: «Готово: отправлено N, коммит создан» и подсказка про «Принять».
+  exported.__test.setSyncResult({ action: 'push', ok: true, at: '2026-12-01T20:00:00.000Z', skipped: false, busy: false, message: '', counts: { pushed: 3, committed: true, failures: 0 } })
+  let nodes = walk(resolveNode(main.component({})))
+  let manual = nodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+  let text = textOf(manual)
+  assert.match(text, /Готово: отправлено 3, коммит создан\./)
+  assert.match(text, /на других устройствах нажмите «Принять»/)
+  assert.equal(walk(manual).some((node) => node.type === 'button' && textOf(node).trim() === 'Повторить'), false, 'при успехе «Повторить» нет')
+
+  // pull: принятые сессии и «перезапустите DSH».
+  exported.__test.setSyncResult({ action: 'pull', ok: true, at: '2026-12-01T20:01:00.000Z', skipped: false, busy: false, message: '', counts: { imported: 2, updated: 1, conflicts: 1, deleted: 0 } })
+  nodes = walk(resolveNode(main.component({})))
+  manual = nodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+  text = textOf(manual)
+  assert.match(text, /Готово: принято 2, обновлено 1, конфликтов: 1\./)
+  assert.match(text, /перезапуска DSH/)
+
+  // plan: только чтение — подписано «Ничего не изменено».
+  exported.__test.setSyncResult({ action: 'plan', ok: true, at: '2026-12-01T20:02:00.000Z', skipped: false, busy: false, message: '', counts: { onlyLocal: 4, onlyCloud: 2, conflicts: 0, deletions: 1 } })
+  nodes = walk(resolveNode(main.component({})))
+  manual = nodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+  text = textOf(manual)
+  assert.match(text, /Проверено: к отправке 4, к приёму 2, конфликтов 0, к удалению 1\. Ничего не изменено\./)
+  assert.match(text, /Дальше: «Отправить»/)
+
+  // Ошибка: текст ошибки и кнопка «Повторить» (32 px, radius 10).
+  exported.__test.setSyncResult({ action: 'push', ok: false, at: '2026-12-01T20:03:00.000Z', skipped: false, busy: false, message: 'нет доступа к репозиторию', counts: {} })
+  nodes = walk(resolveNode(main.component({})))
+  manual = nodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+  text = textOf(manual)
+  assert.match(text, /Ошибка: нет доступа к репозиторию/)
+  const retry = walk(manual).find((node) => node.type === 'button' && textOf(node).trim() === 'Повторить')
+  assert.ok(retry, 'при ошибке есть «Повторить»')
+  assert.equal(retry.props.style.height, 32, '«Повторить» — 32 px')
+  assert.equal(retry.props.style.borderRadius, 10)
+  assert.equal(typeof retry.props.onClick, 'function', 'повтор подключён')
+
+  exported.__test.setSyncResult(null)
+})
+
+// ---- кнопки в подвале левой панели (sidebar.footer.action) -----------------
+test('подвал левой панели: регистрация dsh-sessions-footer-sync, order 85 (выше «Обновить»)', () => {
+  const registration = registrations.find((entry) => entry.options.name === 'sidebar.footer.action')
+  assert.ok(registration, 'компонент в слоте sidebar.footer.action зарегистрирован')
+  assert.equal(registration.options.id, 'dsh-sessions-footer-sync', 'id как в ТЗ')
+  assert.equal(registration.options.order, 85, 'order 85 — выше «Обновить» у dsh-polish (90)')
+  assert.ok(registration.options.order < 90, 'кнопки идут выше «Обновить»')
+  assert.equal(registration.options.locale, 'dshSync', 'подписи из своего словаря')
+  assert.equal(typeof registration.component, 'function', 'зарегистрирован компонент')
+  assert.equal(typeof exported.__test.SyncFooterActions, 'function', 'компонент доступен тестам')
+})
+
+test('подвал: развёрнутая панель — три кнопки 36 px с подписями и title', () => {
+  exported.__test.setSyncBusy('')
+  exported.__test.setSyncResult(null)
+  const nodes = walk(resolveNode(exported.__test.SyncFooterActions({ wide: true })))
+  const buttons = nodes.filter((node) => node.type === 'button')
+  assert.equal(buttons.length, 3, 'три кнопки в ряду')
+  assert.deepEqual(buttons.map((button) => textOf(button).trim()), ['Проверить', 'Отправить', 'Принять'])
+  assert.equal(buttons[1].props['data-primary'], 'true', '«Отправить» — primary')
+  assert.equal(buttons[0].props['data-primary'], undefined, '«Проверить» — secondary')
+  for (const button of buttons) {
+    assert.equal(button.props.disabled, false, 'без операции кнопки активны')
+    assert.match(String(button.props.title), /Проверить — Только сравнить, ничего не менять|Отправить — Отправить ваши изменения на сервер|Принять — Забрать изменения с сервера/, 'title объясняет шаг')
+    assert.ok(String(button.props['aria-label']).length > 0, 'есть aria-label')
+  }
+  assert.equal(buttons[0].props.title, 'Проверить — Только сравнить, ничего не менять')
+  assert.equal(buttons[2].props.title, 'Принять — Забрать изменения с сервера')
+  // CSS: кнопки 36 px radius 10, ряд переносится, свёрнутый вариант 32×32.
+  const footerCss = styles.find((text) => typeof text === 'string' && text.includes('.dshs-footer-sync-btn'))
+  assert.ok(footerCss, 'стили подвала внедряются')
+  assert.match(footerCss, /\.dshs-footer-sync-btn\{[^}]*height:36px/, 'кнопка подвала — 36 px')
+  assert.match(footerCss, /\.dshs-footer-sync-btn\{[^}]*border-radius:10px/, 'кнопка подвала — radius 10')
+  assert.match(footerCss, /\[data-wide="false"\] \.dshs-footer-sync-btn\{[^}]*width:32px/, 'свёрнутый вариант — 32 px')
+  assert.match(footerCss, /\[class\*='footArea'\] \[class\*='footerActions'\]\{[^}]*flex-wrap:wrap/, 'ряд в подвале переносится')
+  assert.match(footerCss, /dshs-footer-sync-spin/, 'спиннер описан')
+})
+
+test('подвал: свёрнутая панель — три иконки без текста, title и aria-label', () => {
+  exported.__test.setSyncBusy('')
+  const nodes = walk(resolveNode(exported.__test.SyncFooterActions({ wide: false })))
+  const buttons = nodes.filter((node) => node.type === 'button')
+  assert.equal(buttons.length, 3, 'три иконки на рельсе')
+  for (const button of buttons) {
+    assert.equal(textOf(button).trim(), '', 'в свёрнутом виде подписи скрыты')
+    assert.ok(String(button.props.title).length > 0, 'title остаётся')
+    assert.ok(String(button.props['aria-label']).length > 0, 'aria-label остаётся')
+  }
+  const wrapper = nodes.find((node) => node.props?.className === 'dshs-footer-sync')
+  assert.equal(wrapper.props['data-wide'], 'false', 'компонент знает про свёрнутый режим')
+  const svgs = nodes.filter((node) => node.type === 'svg')
+  assert.equal(svgs.length, 3, 'иконки — inline SVG, без эмодзи')
+  for (const icon of svgs) {
+    assert.equal(icon.props.width, 16, 'иконка свёрнутого режима — 16 px')
+    assert.equal(icon.props.fill, 'none', 'иконки одного стиля (линии)')
+  }
+})
+
+test('подвал: busy отключает кнопки и показывает спиннер; итог виден в развёрнутом', () => {
+  exported.__test.setSyncBusy('pull')
+  let nodes = walk(resolveNode(exported.__test.SyncFooterActions({ wide: true })))
+  let buttons = nodes.filter((node) => node.type === 'button')
+  assert.ok(buttons.every((button) => button.props.disabled === true), 'во время операции все disabled')
+  assert.ok(nodes.some((node) => node.props?.className === 'dshs-footer-sync-spin'), 'спиннер на нажатой кнопке')
+  assert.equal(buttons.filter((button) => button.props['data-busy'] === 'true').length, 1, 'data-busy только у одной')
+
+  exported.__test.setSyncBusy('')
+  exported.__test.setSyncResult({ action: 'push', ok: true, at: '2026-12-01T20:05:00.000Z', skipped: false, busy: false, message: '', counts: { pushed: 3 } })
+  nodes = walk(resolveNode(exported.__test.SyncFooterActions({ wide: true })))
+  assert.match(textOf(nodes[nodes.length - 1]) + ' ' + nodes.map(textOf).join(' '), /Готово: отправлено 3/, 'итог под рядом')
+  exported.__test.setSyncResult(null)
 })
