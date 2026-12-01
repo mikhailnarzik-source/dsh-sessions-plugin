@@ -443,7 +443,7 @@ export function normalizePlan(plan, env) {
           result[key] = sizeMark(raw)
           continue
         }
-        if (key === 'sizes' && raw !== null && typeof raw === 'object') {
+        if ((key === 'sizes' || key === 'pushSizes') && raw !== null && typeof raw === 'object') {
           result[key] = Object.fromEntries(Object.entries(raw).map(([bucket, size]) => [bucket, sizeMark(size)]))
           continue
         }

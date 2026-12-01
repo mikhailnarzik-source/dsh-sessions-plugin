@@ -1473,6 +1473,64 @@ test('итог действия: счётчики, «что дальше», ош
   exported.__test.setSyncResult(null)
 })
 
+test('план с pull-only: «к отправке» по pushCounts, пояснение про pull-only', () => {
+  // Баг 1.1.13: общие корзины считают все проекты, включая pull-only-алиас того
+  // же пути, поэтому UI писал «к отправке 58», хотя push отправлял 1 сессию.
+  const summary = exported.__test.summarizePlan({
+    ok: true,
+    counts: { onlyLocal: 58, onlyCloud: 2, same: 0, localAhead: 0, cloudAhead: 0, conflicts: 0, duplicates: 0 },
+    pushCounts: { onlyLocal: 1, onlyCloud: 0, same: 0, localAhead: 0, cloudAhead: 0, conflicts: 0, duplicates: 0 },
+    pullOnlyCounts: { onlyLocal: 57, onlyCloud: 0, same: 0, localAhead: 0, cloudAhead: 0, conflicts: 0, duplicates: 0 },
+    pullOnlyProjects: ['home-alias'],
+    deletionCount: 0,
+  })
+  assert.equal(summary.counts.toPush, 1, 'к отправке — только writable-часть')
+  assert.equal(summary.counts.pullOnlyLocal, 57, 'вклад pull-only для пояснения')
+  exported.__test.setSyncResult(summary)
+
+  const nodes = walk(resolveNode(main.component({})))
+  const manual = nodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+  assert.ok(manual, 'карточка «Ручная синхронизация» на странице')
+  assert.match(
+    textOf(manual),
+    /Проверено: к отправке 1 \(pull-only не отправляется: 57\), к приёму 2, конфликтов 0\. Ничего не изменено\./,
+    'реальное число к отправке и пояснение про pull-only',
+  )
+
+  // Короткая строка подвала — те же числа, без ложного «58».
+  const short = textOf(resolveNode(exported.__test.SyncFooterActions({ wide: true })))
+  assert.match(short, /Проверено: к отправке 1 \(pull-only не отправляется: 57\), к приёму 2/)
+  assert.doesNotMatch(short, /к отправке 58/)
+
+  // Без примечания (pull-only нет) текст остаётся прежним.
+  const plain = exported.__test.summarizePlan({
+    ok: true,
+    counts: { onlyLocal: 3, onlyCloud: 1, conflicts: 0 },
+    pushCounts: { onlyLocal: 3, localAhead: 0 },
+    pullOnlyCounts: { onlyLocal: 0, localAhead: 0 },
+    pullOnlyProjects: [],
+    deletionCount: 0,
+  })
+  assert.equal(plain.counts.toPush, 3)
+  assert.equal(plain.counts.pullOnlyLocal, 0)
+  exported.__test.setSyncResult(plain)
+  const plainNodes = walk(resolveNode(main.component({})))
+  const plainManual = plainNodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+  const plainText = textOf(plainManual)
+  assert.match(plainText, /Проверено: к отправке 3, к приёму 1, конфликтов 0\. Ничего не изменено\./)
+  assert.doesNotMatch(plainText, /pull-only не отправляется/)
+
+  // Старый ответ без pushCounts: счёт прежний — по общим локальным корзинам.
+  const legacy = exported.__test.summarizePlan({
+    ok: true,
+    counts: { onlyLocal: 4, onlyCloud: 2, conflicts: 0 },
+    deletionCount: 0,
+  })
+  assert.equal(legacy.counts.toPush, 4, 'совместимость со старой host-частью')
+
+  exported.__test.setSyncResult(null)
+})
+
 // ---- кнопки в подвале левой панели (sidebar.footer.action) -----------------
 test('подвал левой панели: регистрация dsh-sessions-footer-sync, order 85 (выше «Обновить»)', () => {
   const registration = registrations.find((entry) => entry.options.name === 'sidebar.footer.action')

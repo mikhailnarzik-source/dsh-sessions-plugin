@@ -91,6 +91,17 @@ assert.equal(typeof planCall.body.counts, 'object', 'корзины плана �
 assert.deepEqual(Object.keys(planCall.body.counts), PLAN_BUCKETS, 'все семь корзин в ответе host')
 assert.deepEqual(Object.keys(planCall.body.sizes), PLAN_BUCKETS)
 assert.deepEqual(Object.keys(planCall.body.buckets), PLAN_BUCKETS)
+// 1.1.14: «к отправке» не включает pull-only. Здесь pull-only-проектов нет,
+// поэтому pushCounts совпадает с общими локальными корзинами, а вклад — пуст.
+assert.deepEqual(Object.keys(planCall.body.pushCounts), PLAN_BUCKETS, 'pushCounts пришли в ответ /plan')
+assert.deepEqual(Object.keys(planCall.body.pushSizes), PLAN_BUCKETS)
+assert.deepEqual(Object.keys(planCall.body.pullOnlyCounts), PLAN_BUCKETS)
+assert.ok(Array.isArray(planCall.body.pullOnlyProjects), 'pullOnlyProjects — массив')
+assert.equal(planCall.body.pushCounts.onlyLocal, planCall.body.counts.onlyLocal, 'без pull-only счёт тот же')
+assert.equal(planCall.body.pushCounts.localAhead, planCall.body.counts.localAhead)
+assert.equal(planCall.body.pushCounts.onlyCloud, 0, 'приём — не отправка')
+assert.equal(planCall.body.pullOnlyProjects.length, 0)
+assert.equal(planCall.body.pullOnlyCounts.onlyLocal, 0)
 assert.ok(Array.isArray(planCall.body.deletions), 'список удалений — массив')
 assert.equal(typeof planCall.body.deletionCount, 'number')
 assert.ok(Array.isArray(planCall.body.deletionIds))

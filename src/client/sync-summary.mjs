@@ -45,8 +45,23 @@ export function summarizeSync(action, result) {
 /**
  * Сводка плана «Проверить»: сколько уедет, сколько приедет, сколько удалений
  * ждёт подтверждения. План ничего не меняет — это подписано в тексте.
+ *
+ * «К отправке» — из `pushCounts` (только writable-проекты, корзины «только
+ * локально» + «локально новее»), а не из общих `counts`: в общие корзины входят
+ * pull-only-проекты, которые push не отправляет. Их вклад — `pullOnlyCounts`:
+ * он идёт в пояснение «(pull-only не отправляется: M)». Если ответ пришёл от
+ * старой host-части без pushCounts, счёт остаётся прежним — по counts.
  */
 export function summarizePlan(result) {
+  const counts = result?.counts ?? {};
+  const push = result?.pushCounts;
+  const pullOnly = result?.pullOnlyCounts;
+  const toPush = push === null || push === undefined
+    ? toNumber(counts.onlyLocal) + toNumber(counts.localAhead)
+    : toNumber(push.onlyLocal) + toNumber(push.localAhead);
+  const pullOnlyLocal = pullOnly === null || pullOnly === undefined
+    ? 0
+    : toNumber(pullOnly.onlyLocal) + toNumber(pullOnly.localAhead);
   return {
     action: 'plan',
     ok: result?.ok === true,
@@ -55,12 +70,29 @@ export function summarizePlan(result) {
     busy: false,
     message: typeof result?.message === 'string' ? result.message : '',
     counts: {
-      onlyLocal: toNumber(result?.counts?.onlyLocal),
-      onlyCloud: toNumber(result?.counts?.onlyCloud),
-      conflicts: toNumber(result?.counts?.conflicts),
+      onlyLocal: toNumber(counts.onlyLocal),
+      onlyCloud: toNumber(counts.onlyCloud),
+      conflicts: toNumber(counts.conflicts),
       deletions: toNumber(result?.deletionCount),
+      toPush,
+      pullOnlyLocal,
     },
   };
+}
+
+/** Пояснение к «к отправке», если часть локальных сессий лежит в pull-only. */
+function pullOnlyNote(counts) {
+  const skipped = toNumber(counts?.pullOnlyLocal);
+  return skipped > 0 ? ` (pull-only не отправляется: ${skipped})` : '';
+}
+
+/**
+ * «К отправке» из сводки: готовое `toPush` (посчитано по pushCounts), иначе —
+ * прежний счёт по локальным корзинам (старые сводки и сохранённое состояние).
+ */
+function pushTotal(counts) {
+  if (counts?.toPush !== undefined && counts?.toPush !== null) return toNumber(counts.toPush);
+  return toNumber(counts?.onlyLocal) + toNumber(counts?.localAhead);
 }
 
 /** Тон итога: ok / warn (операция уже идёт) / error. */
@@ -78,7 +110,7 @@ export function syncResultShort(summary) {
   if (tone === 'error') return 'Ошибка';
   if (tone === 'warn') return 'Уже выполняется';
   const counts = summary.counts ?? {};
-  if (summary.action === 'plan') return `Проверено: к отправке ${counts.onlyLocal}, к приёму ${counts.onlyCloud}`;
+  if (summary.action === 'plan') return `Проверено: к отправке ${pushTotal(counts)}${pullOnlyNote(counts)}, к приёму ${counts.onlyCloud}`;
   if (summary.action === 'push') return `Готово: отправлено ${counts.pushed}`;
   if (summary.action === 'pull') return `Готово: принято ${counts.imported}`;
   return 'Готово: синхронизировано';
@@ -93,7 +125,7 @@ export function syncResultText(summary) {
   if (tone === 'warn') return `Операция уже выполняется: ${message !== '' ? message : 'повторите позже'}`;
   const counts = summary.counts ?? {};
   if (summary.action === 'plan') {
-    return `Проверено: к отправке ${counts.onlyLocal}, к приёму ${counts.onlyCloud}, конфликтов ${counts.conflicts}`
+    return `Проверено: к отправке ${pushTotal(counts)}${pullOnlyNote(counts)}, к приёму ${counts.onlyCloud}, конфликтов ${counts.conflicts}`
       + `${counts.deletions > 0 ? `, к удалению ${counts.deletions}` : ''}. Ничего не изменено.`;
   }
   if (summary.action === 'push') {

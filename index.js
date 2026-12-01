@@ -2038,6 +2038,18 @@ export async function decoratePlanTitles(plan, { home, config } = {}) {
 }
 
 /**
+ * Довести план до ответа /plan: названия сессий и поля «что реально отправится»
+ * (`pushCounts`/`pushSizes`, `pullOnlyProjects`/`pullOnlyCounts`). Поля считает
+ * buildPlan; `ensurePlanPushFields` страхует их на обоих путях (child и host) —
+ * клиент не должен показывать «к отправке» по общим корзинам, включая pull-only.
+ */
+async function finishPlan(plan, { home, config } = {}) {
+  await decoratePlanTitles(plan, { home, config })
+  const { ensurePlanPushFields } = await import('./lib/plan.mjs')
+  return ensurePlanPushFields(plan, config)
+}
+
+/**
  * План «Проверить»: только чтение.
  *
  * Сравнивает локальные сессии с зеркалом по id и хвостам логов и возвращает
@@ -2074,8 +2086,8 @@ async function runPlan(ctx) {
     // Синхронизация уже идёт другим процессом — это не план, а отказ.
     if (viaChild.skipped === true) return { ok: false, action: 'plan', message: viaChild.message }
     // H2: названия вместо id — в списке удалений и корзинах плана.
-    await decoratePlanTitles(viaChild, { home, config })
-    return viaChild
+    // P0-3 (1.1.14): плюс поля pushCounts/pushSizes/pullOnly* — их читает клиент.
+    return finishPlan(viaChild, { home, config })
   }
 
   // Запасной путь без отдельного Node: host-процесс тоже умеет читать zstd,
@@ -2084,8 +2096,7 @@ async function runPlan(ctx) {
   try {
     const { buildPlan } = await import('./lib/plan.mjs')
     const plan = await buildPlan({ home, config, dshVersion: await hostDshVersion() })
-    await decoratePlanTitles(plan, { home, config })
-    return { ...plan, mode: 'host', durationMs: Date.now() - started }
+    return finishPlan({ ...plan, mode: 'host', durationMs: Date.now() - started }, { home, config })
   } catch (error) {
     return {
       ok: false,

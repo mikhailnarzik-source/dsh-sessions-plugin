@@ -17,7 +17,7 @@ import { existsSync } from 'node:fs'
 import { loadConfig, normalizeProjectId, resolveDshHome, saveConfig, validateProjects } from './lib/config.mjs'
 import { listLocalSessions, listMirrorSessions, sessionsOfProject } from './lib/store.mjs'
 import { pull, push, applyDeletions, collectDuplicateGroups } from './lib/sync.mjs'
-import { buildPlan } from './lib/plan.mjs'
+import { buildPlan, PLAN_PUSH_BUCKETS } from './lib/plan.mjs'
 import { ensureRepo, git, setRemote } from './lib/git.mjs'
 import { collectDiagnostics } from './lib/diagnostics.mjs'
 import { repairLog } from './lib/repair.mjs'
@@ -441,17 +441,32 @@ const PLAN_BUCKET_LABELS = {
 
 /**
  * `dsh-sync plan` — проверка без изменений: корзины и список удалений.
+ * `dsh-sync push --dry-run` — тот же план плюс строка «к отправке»: сколько
+ * реально уедет (только writable-проекты; pull-only не отправляется).
  * Сравнение идёт с локальной копией зеркала (сеть не используется).
- */async function cmdPlan(opts) {
+ */
+async function cmdPlan(opts, { pushDryRun = false } = {}) {
   const dshHome = home(opts)
   const config = await loadConfig(dshHome)
   if (Object.keys(config.projects).length === 0) throw new Error('проекты не настроены: dsh-sync project add <id> --path <путь>')
   const plan = await buildPlan({ home: dshHome, config, project: opts.project })
+  // Общие корзины считаются по всем проектам (приём идёт из любого зеркала),
+  // но push отправляет только writable-проекты: «к отправке» — по pushCounts,
+  // а вклад pull-only показываем отдельным пояснением.
+  const sumBuckets = (counts) => PLAN_PUSH_BUCKETS.reduce((total, bucket) => total + (Number(counts?.[bucket] ?? 0) || 0), 0)
+  const toPush = sumBuckets(plan.pushCounts)
+  const pullOnlySkipped = sumBuckets(plan.pullOnlyCounts)
   console.log('проверка: ничего не изменено — это план, а не действие')
+  if (pushDryRun) {
+    console.log(`к отправке: ${toPush}${pullOnlySkipped > 0 ? ` (pull-only пропущено: ${pullOnlySkipped})` : ''}`)
+  }
   for (const [bucket, label] of Object.entries(PLAN_BUCKET_LABELS)) {
     const count = plan.counts[bucket] ?? 0
     const size = plan.sizes[bucket] ?? 0
     console.log(`${label}: ${count}${size > 0 ? ` (${(size / 1024).toFixed(1)} КБ)` : ''}`)
+  }
+  if (!pushDryRun && pullOnlySkipped > 0) {
+    console.log(`в pull-only не отправляется: ${pullOnlySkipped}`)
   }
   const deletions = plan.deletions ?? []
   if (deletions.length === 0) {
@@ -566,9 +581,10 @@ async function main() {
     const config = await loadConfig(dshHome)
     if (Object.keys(config.projects).length === 0) throw new Error('проекты не настроены: dsh-sync project add <id> --path <путь>')
     if (command === 'push') {
-      // `--dry-run` показывает тот же план, что и `dsh-sync plan`: общий модуль
-      // планирования, ничего не меняется и не удаляется.
-      if (opts['dry-run']) return cmdPlan(opts)
+      // `--dry-run` показывает тот же план, что и `dsh-sync plan` (общий модуль
+      // планирования, ничего не меняется и не удаляется), плюс строку «к
+      // отправке»: push шлёт только writable-проекты, pull-only пропускается.
+      if (opts['dry-run']) return cmdPlan(opts, { pushDryRun: true })
       // push ничего не удаляет из зеркала: только добавляет и обновляет.
       const result = await push({ home: dshHome, config, project: opts.project, prune: opts['no-prune'] ? false : true })
       console.log(`отправлено сессий: ${result.pushed}`)

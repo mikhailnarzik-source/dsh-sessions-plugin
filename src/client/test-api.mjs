@@ -9,6 +9,7 @@
  */
 import { shortSessionId, formatBytesShort, formatMbValue } from './format.mjs';
 import { reserveStatusOf, reserveErrorText, storageDirtyOf, clampRetentionDays } from './sync-card.mjs';
+import { summarizePlan } from './sync-summary.mjs';
 
 /** Собрать объект exports.__test из ссылок модулей и hooks-подмен. */
 export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icons, deleteClient }) {
@@ -148,6 +149,9 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
       setSyncResult: (value) => {
         store.publish({ syncResult: value ?? null });
       },
+      // Сводка плана «Проверить» из сырого ответа /plan: тесты проверяют, что
+      // «к отправке» считается по pushCounts, а pull-only идёт в пояснение.
+      summarizePlan,
       readSyncResult: () => store.getSnapshot().syncResult,
       setSyncBusy: (value) => {
         store.publish({ busy: typeof value === 'string' ? value : '' });

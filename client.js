@@ -798,6 +798,11 @@
     };
   }
   function summarizePlan(result) {
+    const counts = result?.counts ?? {};
+    const push = result?.pushCounts;
+    const pullOnly = result?.pullOnlyCounts;
+    const toPush = push === null || push === void 0 ? toNumber(counts.onlyLocal) + toNumber(counts.localAhead) : toNumber(push.onlyLocal) + toNumber(push.localAhead);
+    const pullOnlyLocal = pullOnly === null || pullOnly === void 0 ? 0 : toNumber(pullOnly.onlyLocal) + toNumber(pullOnly.localAhead);
     return {
       action: "plan",
       ok: result?.ok === true,
@@ -806,12 +811,22 @@
       busy: false,
       message: typeof result?.message === "string" ? result.message : "",
       counts: {
-        onlyLocal: toNumber(result?.counts?.onlyLocal),
-        onlyCloud: toNumber(result?.counts?.onlyCloud),
-        conflicts: toNumber(result?.counts?.conflicts),
-        deletions: toNumber(result?.deletionCount)
+        onlyLocal: toNumber(counts.onlyLocal),
+        onlyCloud: toNumber(counts.onlyCloud),
+        conflicts: toNumber(counts.conflicts),
+        deletions: toNumber(result?.deletionCount),
+        toPush,
+        pullOnlyLocal
       }
     };
+  }
+  function pullOnlyNote(counts) {
+    const skipped = toNumber(counts?.pullOnlyLocal);
+    return skipped > 0 ? ` (pull-only не отправляется: ${skipped})` : "";
+  }
+  function pushTotal(counts) {
+    if (counts?.toPush !== void 0 && counts?.toPush !== null) return toNumber(counts.toPush);
+    return toNumber(counts?.onlyLocal) + toNumber(counts?.localAhead);
   }
   function syncResultTone(summary) {
     if (summary === null || summary === void 0) return "idle";
@@ -825,7 +840,7 @@
     if (tone === "error") return "Ошибка";
     if (tone === "warn") return "Уже выполняется";
     const counts = summary.counts ?? {};
-    if (summary.action === "plan") return `Проверено: к отправке ${counts.onlyLocal}, к приёму ${counts.onlyCloud}`;
+    if (summary.action === "plan") return `Проверено: к отправке ${pushTotal(counts)}${pullOnlyNote(counts)}, к приёму ${counts.onlyCloud}`;
     if (summary.action === "push") return `Готово: отправлено ${counts.pushed}`;
     if (summary.action === "pull") return `Готово: принято ${counts.imported}`;
     return "Готово: синхронизировано";
@@ -838,7 +853,7 @@
     if (tone === "warn") return `Операция уже выполняется: ${message !== "" ? message : "повторите позже"}`;
     const counts = summary.counts ?? {};
     if (summary.action === "plan") {
-      return `Проверено: к отправке ${counts.onlyLocal}, к приёму ${counts.onlyCloud}, конфликтов ${counts.conflicts}${counts.deletions > 0 ? `, к удалению ${counts.deletions}` : ""}. Ничего не изменено.`;
+      return `Проверено: к отправке ${pushTotal(counts)}${pullOnlyNote(counts)}, к приёму ${counts.onlyCloud}, конфликтов ${counts.conflicts}${counts.deletions > 0 ? `, к удалению ${counts.deletions}` : ""}. Ничего не изменено.`;
     }
     if (summary.action === "push") {
       return `Готово: отправлено ${counts.pushed}${counts.committed ? ", коммит создан" : ""}${counts.failures > 0 ? `, ошибок чтения: ${counts.failures}` : ""}.`;
@@ -7857,6 +7872,9 @@
       setSyncResult: (value) => {
         store.publish({ syncResult: value ?? null });
       },
+      // Сводка плана «Проверить» из сырого ответа /plan: тесты проверяют, что
+      // «к отправке» считается по pushCounts, а pull-only идёт в пояснение.
+      summarizePlan,
       readSyncResult: () => store.getSnapshot().syncResult,
       setSyncBusy: (value) => {
         store.publish({ busy: typeof value === "string" ? value : "" });

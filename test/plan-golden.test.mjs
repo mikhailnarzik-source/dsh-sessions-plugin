@@ -118,13 +118,19 @@ test('формат плана: поля, корзины и записи удал
     assert.deepEqual(Object.keys(plan).sort(), [
       'action', 'at', 'buckets', 'counts', 'deletionCount', 'deletionIds', 'deletions',
       'duplicateCount', 'duplicates', 'durationMs', 'groups', 'hasChanges', 'known',
-      'localSkipped', 'message', 'mode', 'ok', 'projects', 'readOnly',
+      'localSkipped', 'message', 'mode', 'ok', 'projects', 'pullOnlyCounts',
+      'pullOnlyProjects', 'pushCounts', 'pushSizes', 'readOnly',
       'requireConfirmation', 'sizes', 'subagents', 'unknownProjects', 'warnings',
     ].sort(), 'состав полей плана не изменился')
 
     assert.deepEqual(Object.keys(plan.buckets), PLAN_BUCKETS, 'корзины в порядке интерфейса')
     assert.deepEqual(Object.keys(plan.counts), PLAN_BUCKETS)
     assert.deepEqual(Object.keys(plan.sizes), PLAN_BUCKETS)
+    // Разделение «что реально отправится» (только writable) и вклада pull-only.
+    assert.deepEqual(Object.keys(plan.pushCounts), PLAN_BUCKETS, 'pushCounts — те же корзины')
+    assert.deepEqual(Object.keys(plan.pushSizes), PLAN_BUCKETS, 'pushSizes — те же корзины')
+    assert.deepEqual(Object.keys(plan.pullOnlyCounts), PLAN_BUCKETS, 'pullOnlyCounts — те же корзины')
+    assert.ok(Array.isArray(plan.pullOnlyProjects), 'pullOnlyProjects — массив id')
     for (const bucket of PLAN_BUCKETS) {
       assert.ok(Array.isArray(plan.buckets[bucket]), `корзина ${bucket} — список`)
     }
