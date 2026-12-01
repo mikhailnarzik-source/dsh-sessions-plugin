@@ -2369,7 +2369,7 @@ async function computeFingerprint(ctx) {
   try {
     const list = await persistence.list()
     return (list ?? [])
-      .map(snapshot => `${snapshot?.header?.id ?? '?'}:${snapshot?.sizeBytes ?? 0}`)
+      .map(snapshot => `${snapshot?.header?.id ?? '?'}:${snapshot?.sizeBytes ?? 0}:${Math.trunc(Number(snapshot?.mtimeMs) || 0)}`)
       .sort()
       .join('|')
   } catch {
@@ -5577,3 +5577,4 @@ async function writeStatus(patch) {
 
 // Отметка о загрузке модуля: по ней видно, дошло ли дело до host-части вообще.
 void writeStatus({ imported: true })
+

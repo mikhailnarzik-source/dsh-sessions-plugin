@@ -28,6 +28,7 @@ import { createRemote } from './lib/remote.mjs'
 import { hasChanges } from './lib/git.mjs'
 import { listTombstones, restoreTombstones } from './lib/tombstones.mjs'
 import { applyWorkspaceDefaults } from './lib/session-modes.mjs'
+import { formatVerifyReport, verifyMirror } from './lib/verify.mjs'
 import { recordRun, LAST_RUN_FILE } from './lib/history.mjs'
 
 const VALUE_FLAGS = new Set(['home', 'remote', 'repo', 'branch', 'path', 'title', 'project', 'backend', 'months', 'yandex-token', 'yandex-path'])
@@ -134,6 +135,15 @@ async function cmdDiagnostics(opts) {
   }
 }
 
+async function cmdVerify(opts) {
+  const dshHome = home(opts)
+  const config = await loadConfig(dshHome)
+  if (!config.repoDir || !existsSync(config.repoDir)) throw new Error('зеркало ещё не создано')
+  const projectId = normalizeProjectId(opts.project || config.defaultProject || 'harness')
+  const result = await verifyMirror({ repoDir: config.repoDir, projectId })
+  console.log(formatVerifyReport(result))
+  if (result.mismatched.length > 0) process.exitCode = 1
+}
 async function cmdDevice(sub, rest, opts) {
   const dshHome = home(opts)
   const config = await loadConfig(dshHome)
@@ -585,6 +595,7 @@ async function main() {
   if (command === 'prune-attachments') return cmdPruneAttachments(opts)
   if (command === 'device') return cmdDevice(sub, rest, opts)
   if (command === 'diagnostics') return cmdDiagnostics(opts)
+  if (command === 'verify') return cmdVerify(opts)
 
   console.log('использование:')
   console.log('  dsh-sync init --backend git|folder --repo <каталог> [--remote <git-url>] [--branch main]')
@@ -592,6 +603,7 @@ async function main() {
   console.log('  dsh-sync project list | remove <id>')
   console.log('  dsh-sync status')
   console.log('  dsh-sync diagnostics [--save]')
+  console.log('  dsh-sync verify [--project <id>] — сверить логи зеркала с logHash')
   console.log('  dsh-sync device list | forget <id>')
   console.log('  dsh-sync compact [--months 36] [--dry-run]')
   console.log('  dsh-sync repair [--dry-run]')
@@ -617,3 +629,4 @@ main().catch((error) => {
   console.error(`ошибка: ${error.message}`)
   process.exitCode = 1
 })
+
