@@ -5573,7 +5573,7 @@ export function apply(ctx) {
         lines.push(`профиль: ${profile.available ? profile.profileDir : 'каталог профиля не найден'}`)
         if (profile.available) {
           lines.push(`  патч: ${(profile.patch?.entries ?? []).join(', ') || 'нет безопасных записей'}; плагинов: ${profile.bundles?.count ?? 0}; конфликтов: ${profile.conflictCount ?? 0}`)
-          lines.push(`  доп. данные: расходов ${profile.extras?.expenses ?? 0}, задач ${profile.extras?.schedule ?? 0}, «Входящие»: настроек ${profile.extras?.inbox ?? 0}`)
+          lines.push(`  доп. данные: расходов ${profile.extras?.expenses ?? 0}, задач ${profile.extras?.schedule ?? 0}, «Входящие»: настроек ${profile.extras?.inbox ?? 0}, файлов плагинов ${profile.extras?.files ?? 0}`)
           lines.push(`  применение профиля: ${profile.autoApply ? 'авто без конфликтов' : 'вручную (кнопка «Применить»)'}; ${profile.plan?.present ? `план ждёт применения: ${profile.plan.files} файлов` : 'плана нет'}`)
         }
       }
