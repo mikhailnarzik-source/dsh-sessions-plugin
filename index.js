@@ -94,7 +94,7 @@ import {
   setSessionRule,
   writeRulesProfile,
 } from './lib/session-rules.mjs'
-import { WORKSPACE_STORE, clearWorkspacePending, planWorkspace, readLocalWorkspaces, readWorkspacePending } from './lib/workspace.mjs'
+import { WORKSPACE_STORE, clearWorkspacePending, planWorkspace, readLocalWorkspaces, readWorkspacePending, restoreWorkspaceSessionIds, snapshotWorkspaceStore } from './lib/workspace.mjs'
 import { applyPendingProfile, clearPendingBrowserSettings, discardProfilePlan, readJournal, readPendingBrowserSettings, readProfileStatus, refreshProfilePlan, writeBrowserSettings } from './lib/profile.mjs'
 import { QUARANTINE_DAYS, TOMBSTONES_FILE, isActiveTombstone, listTombstones, readTombstones, restoreTombstones, writeTombstones } from './lib/tombstones.mjs'
 import {
@@ -3458,22 +3458,53 @@ async function saveSessionRulesAction(ctx, payload) {
 }
 
 /**
+ * Страховка `workspace.json` вокруг операций привязки: host может переписать
+ * документ своим снимком и потерять часть sessionIds. Снимаем список id до
+ * действия и после него возвращаем только недостающие (union, без удалений).
+ */
+async function withWorkspaceGuard(action) {
+  const home = dshHome()
+  let snapshot = null
+  try {
+    snapshot = await snapshotWorkspaceStore(home)
+  } catch {
+    snapshot = null
+  }
+  try {
+    return await action()
+  } finally {
+    if (snapshot !== null) {
+      try {
+        const restored = await restoreWorkspaceSessionIds({ home, snapshot })
+        if (Array.isArray(restored?.restoredIds) && restored.restoredIds.length > 0) {
+          console.warn(`[dsh-sync] workspace.json: возвращено ${restored.restoredIds.length} потерянных sessionId после привязки`)
+        }
+      } catch {
+        // Страховка не должна ломать привязку: ошибка записи — только предупреждение.
+      }
+    }
+  }
+}
+
+/**
  * Применить очередь привязки из workspace.json через реестр DSH.
  * Очередь строится в `lib/workspace.mjs` при приёме зеркала.
  */
 async function applyWorkspacePending(ctx, config) {
-  const pending = await readWorkspacePending(dshHome())
-  if (pending.pendingAttach.length === 0) return 0
-  let attached = 0
-  for (const item of pending.pendingAttach) {
-    if (typeof item.path !== 'string' || !Array.isArray(item.sessionIds)) continue
-    attached += await attachSessions(ctx, item.path, item.sessionIds)
-  }
-  if (attached > 0) {
-    await clearWorkspacePending(dshHome())
-    invalidateSessionStates()
-  }
-  return attached
+  return withWorkspaceGuard(async () => {
+    const pending = await readWorkspacePending(dshHome())
+    if (pending.pendingAttach.length === 0) return 0
+    let attached = 0
+    for (const item of pending.pendingAttach) {
+      if (typeof item.path !== 'string' || !Array.isArray(item.sessionIds)) continue
+      attached += await attachSessions(ctx, item.path, item.sessionIds)
+    }
+    if (attached > 0) {
+      await clearWorkspacePending(dshHome())
+      invalidateSessionStates()
+    }
+    return attached
+  })
 }
 
 /** Заметки профильного слоя для главной карточки: статус и план привязки. */
@@ -3505,19 +3536,21 @@ async function profileStatus(ctx) {
 /**
  * Привязать сессии всех настроенных проектов к их рабочим пространствам. */
 async function attachAllProjects(ctx, config) {
-  let attached = 0
-  for (const entry of Object.values(config.projects ?? {})) {
-    const path = typeof entry?.path === 'string' ? entry.path : ''
-    if (path === '') continue
-    try {
-      const located = await localSessionsFor(ctx, dshHome(), path)
-      const ids = located.sessions.filter(session => !session.parent).map(session => session.id)
-      attached += await attachSessions(ctx, path, ids)
-    } catch {
-      // один проект не должен мешать остальным
+  return withWorkspaceGuard(async () => {
+    let attached = 0
+    for (const entry of Object.values(config.projects ?? {})) {
+      const path = typeof entry?.path === 'string' ? entry.path : ''
+      if (path === '') continue
+      try {
+        const located = await localSessionsFor(ctx, dshHome(), path)
+        const ids = located.sessions.filter(session => !session.parent).map(session => session.id)
+        attached += await attachSessions(ctx, path, ids)
+      } catch {
+        // один проект не должен мешать остальным
+      }
     }
-  }
-  return attached
+    return attached
+  })
 }
 
 /** Убрать удалённые сессии из рабочих пространств, чтобы они исчезли из списка. */
