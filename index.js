@@ -12,13 +12,13 @@ import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/pr
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PLACEHOLDER, WEBDAV_SECRET, hasSecret, readSecret, writeSecret } from './lib/secrets.mjs'
 import { mkdtemp, open, rm } from 'node:fs/promises'
 import { readFile as readFileText } from 'node:fs/promises'
 
-import { CONFIG_FILE, canonicalCwd, defaultConfig, filterConflictsForBadge, isPullOnlyProject, loadConfig, normalizeAttachmentsRetentionDays, normalizeProjectId, primaryProjectEntry, projectSummaries, saveConfig, validateProjects } from './lib/config.mjs'
+import { CONFIG_FILE, canonicalCwd, defaultConfig, filterConflictsForBadge, isPullOnlyProject, loadConfig, normalizeAttachmentsRetentionDays, normalizeBlankQuarantineHours, normalizeProjectId, primaryProjectEntry, projectSummaries, saveConfig, validateProjects } from './lib/config.mjs'
 import { encodeSegment, isForkHeader, projectKey, samePath } from './lib/format.mjs'
 import { collectDiagnostics } from './lib/diagnostics.mjs'
 import { HISTORY_FILE, readHistory, localSkipStats, recordRun, removalDetails, subagentStats } from './lib/history.mjs'
@@ -33,6 +33,11 @@ import { listLocalSessions, listMirrorSessionsCached, localSessionDir, remapTo, 
 import { canonicalRestoreId, chooseCanonical, findQuarantineProject, quarantineSupersededCopy, rankCandidates, resolveTombstoneIds, restoredFromOf } from './lib/deletions.mjs'
 import { deriveSubagentTitles, resolveSessionTitle, resolveTombstoneTitle } from './lib/titles.mjs'
 import { collectDuplicateGroups, quarantineDuplicates, quarantineSessionCopies } from './lib/sync.mjs'
+import {
+  clearBlankCache,
+  inspectBlankLogFile,
+  quarantineBlankSessions,
+} from './lib/blank.mjs'
 import {
   OUTBOX_DROPPED_FILE,
   OUTBOX_FILE,
@@ -88,13 +93,14 @@ import {
   readRulesProfile,
   readSessionRules,
   resolveRulesForSession,
+  resolveRulesForSessions,
   ruleFields,
   rulesCounts,
   rulesHistoryPath,
   setSessionRule,
   writeRulesProfile,
 } from './lib/session-rules.mjs'
-import { WORKSPACE_STORE, clearWorkspacePending, planWorkspace, readLocalWorkspaces, readWorkspacePending, restoreWorkspaceSessionIds, snapshotWorkspaceStore } from './lib/workspace.mjs'
+import { WORKSPACE_STORE, clearWorkspacePending, planWorkspace, readLocalWorkspaces, readWorkspacePending, restoreWorkspaceSessionIds, snapshotWorkspaceStore, workspaceAttachedSessionIds } from './lib/workspace.mjs'
 import { applyPendingProfile, clearPendingBrowserSettings, discardProfilePlan, formatScheduleProtection, readJournal, readPendingBrowserSettings, readProfileStatus, refreshProfilePlan, writeBrowserSettings } from './lib/profile.mjs'
 import { QUARANTINE_DAYS, TOMBSTONES_FILE, isActiveTombstone, listTombstones, readTombstones, restoreTombstones, writeTombstones } from './lib/tombstones.mjs'
 import {
@@ -163,6 +169,9 @@ const SECONDARY_PROBE_PATH = '/api/dsh-sync/secondary-probe'
 // M4: онбординг нового устройства — только чтение, без секретов в ответе.
 // GET: карточка «Это новое устройство» забирает шаги по кнопке «Проверить».
 const ONBOARDING_PATH = '/api/dsh-sync/onboarding'
+// P1-4: «Убрать пустые сейчас» — пустые сессии (только заголовок, без названия)
+// в карантин. Без confirm возвращает план и просит подтверждение.
+const BLANK_QUARANTINE_PATH = '/api/dsh-sync/blank-quarantine'
 
 // --- уведомления -----------------------------------------------------------
 // Кольцевой буфер: клиент забирает всё, что появилось после его курсора, и
@@ -228,6 +237,10 @@ const automation = {
   lastPullOk: true,
   lastPushOk: true,
   timer: null,
+  // P1-4: авто-карантин пустых сессий (часовой проход host-части).
+  blankRunning: false,
+  lastBlankAt: 0,
+  lastBlankError: '',
 }
 
 /** Кеш сетевого опроса зеркала (ls-remote дорогой). */
@@ -910,6 +923,21 @@ async function readState(ctx) {
   scanned = located.total
   scanError = located.error
   for (const session of located.sessions) cwds.add(session.cwd)
+  // P1-4: пустые сессии (только заголовок) не считаем «ждут отправки»: push их
+  // не отправляет, а через blankQuarantineHours часов локальная копия уходит в
+  // карантин. Отдельный счётчик для строки статуса.
+  const blankIds = []
+  for (const session of located.sessions) {
+    if (typeof session.path !== 'string' || session.path === '') continue
+    try {
+      const inspected = await inspectBlankLogFile(session.path)
+      if (inspected.blank) blankIds.push(session.id)
+    } catch {
+      // нечитаемый лог не считаем пустым
+    }
+  }
+  const blankSet = new Set(blankIds)
+  const blankHours = normalizeBlankQuarantineHours(config.blankQuarantineHours)
   // Группы «родитель + субагенты» — по заголовкам локальных сессий, без чтения
   // логов: этого достаточно для счётчиков в шапке карточки.
   const groupStats = computeSessionGroupStats(located.sessions.map(session => ({
@@ -927,7 +955,7 @@ async function readState(ctx) {
       mirror = mirrored.length
       const localIds = new Set(mine.map(session => session.id))
       const mirrorIds = new Set(mirrored.map(session => session.id))
-      onlyLocal = mine.filter(session => !mirrorIds.has(session.id)).length
+      onlyLocal = mine.filter(session => !mirrorIds.has(session.id) && !blankSet.has(session.id)).length
       onlyMirror = mirrored.filter(session => !localIds.has(session.id)).length
       // Субагенты: сессии с родителем в заголовке. «Доступны» — те, что уже
       // лежат локально. Заголовок уже разобран при чтении списка — байты лога
@@ -1071,6 +1099,9 @@ async function readState(ctx) {
       // Срок хранения вложений в облаке: 0 — не хранить (только локально),
       // максимум 3650 дней. Значение нормализуется на чтении и записи.
       attachmentsRetentionDays: normalizeAttachmentsRetentionDays(config.attachmentsRetentionDays),
+      // P1-4: через сколько часов пустые сессии уходят в авто-карантин.
+      // 0 — авто-карантин выключен; push/pull пустые всё равно пропускают.
+      blankQuarantineHours: normalizeBlankQuarantineHours(config.blankQuarantineHours),
       useExternal: config.useExternal !== false,
       // Автоочистка зеркала: по умолчанию выключена, удаления — только по
       // подтверждённой кнопке «Применить удаления».
@@ -1107,6 +1138,8 @@ async function readState(ctx) {
       groups: groupStats.groups,
       orphans: groupStats.orphans,
       groupLine: groupStats.groupLine,
+      // P1-4: пустые сессии основного проекта, часы авто-карантина и id.
+      blank: { count: blankIds.length, ids: blankIds.slice(0, 100), hours: blankHours },
     },
     modes,
     profile,
@@ -1163,6 +1196,9 @@ async function readState(ctx) {
       lastPullAt: automation.lastPullAt === 0 ? null : new Date(automation.lastPullAt).toISOString(),
       lastPushAt: automation.lastPushAt === 0 ? null : new Date(automation.lastPushAt).toISOString(),
       lastError: automation.lastError,
+      // P1-4: когда последний раз проходил авто-карантин пустых сессий.
+      lastBlankAt: automation.lastBlankAt === 0 ? null : new Date(automation.lastBlankAt).toISOString(),
+      lastBlankError: automation.lastBlankError,
       settings: config.autoSync ?? {},
     },
     debug: { home, sessionsScanned: scanned, cwds: [...cwds], projectPath: project?.path ?? '', scanError, source: located.source },
@@ -1317,6 +1353,14 @@ async function saveSettings(ctx, payload) {
     config.attachmentsRetentionDays = normalizeAttachmentsRetentionDays(
       payload.attachmentsRetentionDays,
       normalizeAttachmentsRetentionDays(config.attachmentsRetentionDays),
+    )
+  }
+  // P1-4: «Убирать пустые сессии через (часов)»: 0 — авто-карантин выключен.
+  // Пустое/нечисловое поле не сбрасывает сохранённое значение.
+  if (payload.blankQuarantineHours !== undefined) {
+    config.blankQuarantineHours = normalizeBlankQuarantineHours(
+      payload.blankQuarantineHours,
+      normalizeBlankQuarantineHours(config.blankQuarantineHours),
     )
   }
   config.autoUpdate = payload.autoUpdate === true
@@ -1796,6 +1840,7 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
       if ((result.pull.deleted ?? 0) > 0) messages.push(`удалено по отметкам других устройств: ${result.pull.deleted}${(result.pull.childrenDeleted ?? 0) > 0 ? ` (субагентов вместе с родителями: ${result.pull.childrenDeleted})` : ''}`)
       if ((result.pull.subagents ?? 0) > 0) messages.push(`субагентов принято: ${result.pull.subagents}`)
       if (result.pull.childrenMissing?.length) messages.push(`субагентов нет локально: ${result.pull.childrenMissing.length} (защищены от удаления)`)
+      if ((result.pull.blank?.skipped ?? 0) > 0) messages.push(`пустых копий из зеркала не принято: ${result.pull.blank.skipped}`)
       if (result.pull.warning) messages.push(result.pull.warning)
 
       // В зеркале могут быть проекты, которых здесь ещё нет: подхватываем по имени.
@@ -1857,6 +1902,7 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
       if (result.push.childrenMissing?.length) messages.push(`субагентов нет локально: ${result.push.childrenMissing.length} (в зеркале оставлены)`)
       if (result.push.orphansProtected?.length) messages.push(`осиротевших субагентов не удаляем: ${result.push.orphansProtected.length}`)
       if ((result.push.localSkipped ?? 0) > 0) messages.push(`локальных сессий не отправлено: ${result.push.localSkipped}`)
+      if ((result.push.blank?.skipped ?? 0) > 0) messages.push(`пустых сессий не отправлено: ${result.push.blank.skipped}`)
       if (Array.isArray(result.push.pullOnlySkipped) && result.push.pullOnlySkipped.length > 0) {
         messages.push(`только приём (pull-only): отправка пропущена — ${result.push.pullOnlySkipped.join(', ')}`)
       }
@@ -1949,6 +1995,17 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
     duplicatesSkipped,
     duplicateIds,
     localOnly,
+    // P1-4: итог по пустым сессиям за прогон (push/pull). Карантин — отдельный
+    // часовой проход host-части, здесь quarantined всегда 0.
+    blank: {
+      skipped: (result.pull?.blank?.skipped ?? 0) + (result.push?.blank?.skipped ?? 0),
+      quarantined: 0,
+      ids: [...new Set([
+        ...(Array.isArray(result.pull?.blank?.ids) ? result.pull.blank.ids : []),
+        ...(Array.isArray(result.push?.blank?.ids) ? result.push.blank.ids : []),
+      ])].slice(0, 100),
+      hours: normalizeBlankQuarantineHours(config.blankQuarantineHours),
+    },
     message: `дочерний Node не найден, работал host-процесс. ${messages.join('; ')}`,
     durationMs: Date.now() - started,
     removed,
@@ -2709,6 +2766,201 @@ function workspaceAttachedIds(ctx) {
   }
 }
 
+// --- P1-4: пустые сессии -----------------------------------------------------
+
+/**
+ * Открытые сейчас сессии: пустой лог живой сессии не трогаем даже после
+ * порога. Берём и реестр сессий, и реестр агентов (id совпадают).
+ */
+function activeSessionIds(ctx) {
+  const ids = new Set()
+  try {
+    const sessions = ctx?.get?.('sessions')
+    if (sessions !== undefined && sessions !== null && typeof sessions.list === 'function') {
+      for (const session of sessions.list() ?? []) {
+        const id = normalizeSessionId(typeof session?.id === 'string' ? session.id : '')
+        if (id !== '') ids.add(id)
+      }
+    }
+  } catch {
+    // реестр сессий недоступен — защищает хотя бы lock файла
+  }
+  try {
+    const agents = ctx?.get?.('agents')
+    if (agents !== undefined && agents !== null && typeof agents.list === 'function') {
+      for (const agent of agents.list() ?? []) {
+        const raw = typeof agent?.id === 'string'
+          ? agent.id
+          : typeof agent?.session?.header?.id === 'string' ? agent.session.header.id : ''
+        const id = normalizeSessionId(raw)
+        if (id !== '') ids.add(id)
+      }
+    }
+  } catch {
+    // реестр агентов необязателен
+  }
+  return ids
+}
+
+/**
+ * Всё, что нужно авто-карантину пустых сессий: локальные сессии, привязка к
+ * рабочим пространствам, защита правилом/объявлением, активные сессии и
+ * активные метки удаления.
+ */
+async function blankQuarantineSources(ctx, home, config) {
+  const sessions = []
+  const seen = new Set()
+  for (const [projectId, entry] of Object.entries(config.projects ?? {})) {
+    const projectPath = typeof entry?.path === 'string' ? entry.path : ''
+    if (projectPath === '') continue
+    let located
+    try {
+      located = await localSessionsFor(ctx, home, projectPath)
+    } catch {
+      continue
+    }
+    for (const session of located.sessions) {
+      if (typeof session.path !== 'string' || session.path === '') continue
+      const id = normalizeSessionId(session.id)
+      if (id === '' || seen.has(id)) continue
+      seen.add(id)
+      const dir = dirname(session.path)
+      sessions.push({
+        id,
+        path: session.path,
+        dir,
+        title: typeof session.title === 'string' ? session.title : '',
+        // Связь субагента: нужна для наследования правил (protect у родителя).
+        parent: typeof session.parent === 'string' ? session.parent : '',
+        projectId,
+        // Lock-файл есть у открытой DSH сессии: даже если реестр недоступен,
+        // текущую сессию карантин не тронет.
+        locked: existsSync(join(dir, 'session.lock')),
+      })
+    }
+  }
+
+  const attached = await workspaceAttachedSessionIds(home).catch(() => new Set())
+  const registryAttached = workspaceAttachedIds(ctx)
+  if (registryAttached !== undefined) {
+    for (const id of registryAttached) attached.add(normalizeSessionId(id))
+  }
+
+  // Защита правилом (protect/пресет) и режимом «локальная навсегда».
+  const protectedIds = new Set()
+  try {
+    const rules = await readSessionRules(home)
+    for (const [projectId] of Object.entries(config.projects ?? {})) {
+      const projectSessions = sessions.filter(session => session.projectId === projectId)
+      if (projectSessions.length === 0) continue
+      const groups = buildSessionGroups(projectSessions.map(session => ({
+        id: session.id,
+        header: { id: session.id, parentSession: session.parent ?? '' },
+      })))
+      const resolved = resolveRulesForSessions({
+        rules,
+        sessions: projectSessions,
+        groups,
+        workspaceId: projectId,
+        deviceId: config.deviceId,
+      })
+      for (const [sessionId, rule] of resolved) {
+        if (rule?.protect === true || rule?.syncMode === 'local') protectedIds.add(normalizeSessionId(sessionId))
+      }
+    }
+  } catch {
+    // правила недоступны: защита не сработает, но остальные проверки на месте
+  }
+  try {
+    const localOnly = await localOnlyState({ home, config })
+    for (const id of localOnly?.ids ?? []) protectedIds.add(normalizeSessionId(id))
+  } catch {
+    // объявления локальности необязательны
+  }
+
+  const tombstoneIds = new Set()
+  try {
+    const tombstones = await readTombstones(config.repoDir)
+    for (const [sessionId, mark] of Object.entries(tombstones.sessions ?? {})) {
+      if (isActiveTombstone(mark)) tombstoneIds.add(normalizeSessionId(sessionId))
+    }
+  } catch {
+    // метки недоступны — карантин всё равно проверит остальное
+  }
+
+  return { sessions, active: activeSessionIds(ctx), attached, protectedIds, tombstoneIds }
+}
+
+/**
+ * Авто-карантин пустых сессий: часовой проход в host-части и ручная кнопка
+ * «Убрать пустые сейчас». Без `confirm` возвращает план и `confirmRequired`.
+ *
+ * Пустые сессии не отправляются в зеркало (push) и не принимаются из него
+ * (pull); здесь локальная копия через `blankQuarantineHours` часов уходит в
+ * `dsh-sync/deleted/<stamp>/<id>` с причиной `blank`.
+ */
+export async function runBlankQuarantine(ctx, options = {}) {
+  const home = dshHome()
+  const config = await loadConfig(home)
+  const configuredHours = normalizeBlankQuarantineHours(config.blankQuarantineHours)
+  const manual = options.manual === true
+  // 0 — авто-карантин выключен, но кнопка «Убрать пустые сейчас» работает:
+  // она убирает пустые независимо от возраста (после подтверждения).
+  if (!manual && configuredHours === 0 && options.hours === undefined) {
+    return {
+      ok: true,
+      off: true,
+      hours: 0,
+      quarantined: 0,
+      ids: [],
+      candidates: [],
+      skipped: {},
+      configuredHours: 0,
+    }
+  }
+  const hours = normalizeBlankQuarantineHours(
+    options.hours !== undefined ? options.hours : configuredHours,
+    configuredHours,
+  )
+  const sources = await blankQuarantineSources(ctx, home, config)
+  const result = await quarantineBlankSessions({
+    home,
+    sessions: sources.sessions,
+    hours,
+    now: Number.isFinite(options.now) ? Number(options.now) : Date.now(),
+    dryRun: options.dryRun === true,
+    confirm: options.confirm === true,
+    manual,
+    attachedIds: sources.attached,
+    protectedIds: sources.protectedIds,
+    activeIds: sources.active,
+    tombstoneIds: sources.tombstoneIds,
+    deviceId: config.deviceId,
+  })
+  if ((result.quarantined ?? 0) > 0 || options.dryRun === true) {
+    clearBlankCache()
+    invalidateSessionStates()
+  }
+  return { ...result, configuredHours }
+}
+
+/** Часовой проход авто-карантина: без наложения и без падения таймера. */
+async function blankQuarantineTick(ctx) {
+  if (automation.blankRunning === true) return
+  automation.blankRunning = true
+  try {
+    const result = await runBlankQuarantine(ctx, { confirm: true })
+    if (result.off !== true) automation.lastBlankAt = Date.now()
+    if ((result.quarantined ?? 0) > 0) {
+      pushNotice('info', `Пустых сессий убрано в карантин: ${result.quarantined}`)
+    }
+  } catch (error) {
+    automation.lastBlankError = error instanceof Error ? error.message : String(error)
+  } finally {
+    automation.blankRunning = false
+  }
+}
+
 /**
  * Рабочие пространства и карта «сессия → пространство».
  *
@@ -2834,6 +3086,14 @@ async function sessionStates(ctx) {
   // sessionPersistence его нет — тогда берём время рождения лога (mtime только
   // как последний вариант: он меняется при каждой записи).
   const createdTimes = new Map()
+  // P1-4: пустые сессии — для строки статуса и кнопки «Убрать пустые сейчас».
+  const blankIds = []
+  let blankHours = 24
+  try {
+    blankHours = normalizeBlankQuarantineHours(config.blankQuarantineHours)
+  } catch {
+    blankHours = 24
+  }
 
   for (const [projectId, entry] of Object.entries(config.projects ?? {})) {
     const projectPath = typeof entry?.path === 'string' ? entry.path : ''
@@ -2853,6 +3113,15 @@ async function sessionStates(ctx) {
         info = undefined
       }
       const baseState = sessionState(session.id, info, ledger)
+      // P1-4: пустой лог (только заголовок) — в статус и отдельный счётчик.
+      // Размер и mtime уже получены: файл > BLANK_MAX_LOG_BYTES не читается.
+      let blank = false
+      try {
+        blank = (await inspectBlankLogFile(session.path, { size: info?.size, mtimeMs: info?.mtimeMs })).blank
+      } catch {
+        blank = false
+      }
+      if (blank) blankIds.push(session.id)
       const mode = sessionModeOf(modes, session.id)
       const unattached = attached !== undefined && !attached.has(session.id)
       const badge = sessionBadge({
@@ -2919,6 +3188,10 @@ async function sessionStates(ctx) {
         mode,
         state: baseState,
         badge,
+        // P1-4: пустая сессия (только заголовок, без названия и переписки).
+        // Такая строка не уходит в зеркало и через blankQuarantineHours часов
+        // убирается в карантин.
+        blank,
         attached: attached === undefined ? null : !unattached,
         // Подсказка индикатора: дата последней синхронизации и размер лога.
         bytes: info?.size ?? (typeof ledgerRecord?.size === 'number' ? ledgerRecord.size : undefined),
@@ -3045,6 +3318,12 @@ async function sessionStates(ctx) {
       defaultMode: workspaceDefaultMode(modes, workspace.id),
     })),
     unattached,
+    // P1-4: пустые сессии — сколько, какие и через сколько часов карантин.
+    blank: {
+      count: blankIds.length,
+      ids: blankIds.slice(0, 100),
+      hours: blankHours,
+    },
     syncing,
     cloud: {
       offline,
@@ -4701,6 +4980,18 @@ function startAutomation(ctx) {
     }, 90_000)
     outboxTimer.unref?.()
 
+    // P1-4: авто-карантин пустых сессий — раз в час (независимо от того,
+    // включена ли автосинхронизация: настройка blankQuarantineHours своя).
+    // Первый проход через 20 секунд после старта, чтобы не мешать загрузке.
+    const blankStart = setTimeout(() => {
+      void blankQuarantineTick(ctx)
+    }, 20_000)
+    blankStart.unref?.()
+    const blankTimer = setInterval(() => {
+      void blankQuarantineTick(ctx)
+    }, 60 * 60_000)
+    blankTimer.unref?.()
+
     // Быстрый сторож удалений: плагин удаления сессий убирает её из рабочего
     // пространства, а список меняется сразу. Проверяем каждые 5 секунд, чтобы
     // удаление уезжало в зеркало почти мгновенно, без ожидания минуты.
@@ -4731,6 +5022,8 @@ function startAutomation(ctx) {
       clearInterval(watcher)
       clearTimeout(outboxStart)
       clearInterval(outboxTimer)
+      clearTimeout(blankStart)
+      clearInterval(blankTimer)
       automation.enabled = false
       // Последний разбор очереди при закрытии: короткий таймаут (5–10 с),
       // выход DSH не блокируем — операция останется в файле до следующего старта.
@@ -5202,6 +5495,24 @@ export function apply(ctx) {
       const { value } = await stateSnapshot.get()
       if (value.sessionsError !== '') throw new Error(value.sessionsError)
       return json(value.sessions)
+    } catch (error) {
+      return json({ ok: false, message: error instanceof Error ? error.message : String(error) }, 500)
+    }
+  })
+
+  // P1-4: «Убрать пустые сейчас». Без confirm отвечает планом и
+  // `confirmRequired` — кнопка в панели сначала спрашивает, потом повторяет с
+  // подтверждением. Только пустые, не защищённые и не привязанные сессии.
+  route('blank-quarantine', BLANK_QUARANTINE_PATH, async (request) => {
+    try {
+      const payload = await body(request)
+      const result = await runBlankQuarantine(ctx, {
+        confirm: payload.confirm === true,
+        dryRun: payload.dryRun === true,
+        manual: payload.manual === true,
+        ...(payload.hours !== undefined ? { hours: payload.hours } : {}),
+      })
+      return json(result, result?.ok === false ? 500 : 200)
     } catch (error) {
       return json({ ok: false, message: error instanceof Error ? error.message : String(error) }, 500)
     }

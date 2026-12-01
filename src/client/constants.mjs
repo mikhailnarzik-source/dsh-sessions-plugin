@@ -11,6 +11,11 @@ export const RUN_PATH = '/api/dsh-sync/run';
     // «Хранить вложения в облаке (дней)»: 0 — не хранить, максимум 3650.
 export const ATTACHMENTS_RETENTION_DEFAULT_DAYS = 30;
 export const ATTACHMENTS_RETENTION_MAX_DAYS = 3650;
+    // Пустые сессии: через сколько часов авто-карантин, 0 — выключено.
+export const BLANK_QUARANTINE_DEFAULT_HOURS = 24;
+export const BLANK_QUARANTINE_MAX_HOURS = 24 * 365;
+    // «Убрать пустые сейчас»: без confirm — план, с confirm — карантин.
+export const BLANK_QUARANTINE_PATH = '/api/dsh-sync/blank-quarantine';
     // План «Проверить»: только чтение.
 export const PLAN_PATH = '/api/dsh-sync/plan';
     // Подтверждённые удаления: единственный путь удаления из зеркала.

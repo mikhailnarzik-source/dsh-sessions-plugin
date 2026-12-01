@@ -8,7 +8,7 @@
  * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
  */
 import { shortSessionId, formatBytesShort, formatMbValue } from './format.mjs';
-import { reserveStatusOf, reserveErrorText, storageDirtyOf, clampRetentionDays } from './sync-card.mjs';
+import { reserveStatusOf, reserveErrorText, storageDirtyOf, clampRetentionDays, clampBlankQuarantineHours } from './sync-card.mjs';
 import { summarizePlan } from './sync-summary.mjs';
 
 /** Собрать объект exports.__test из ссылок модулей и hooks-подмен. */
@@ -159,6 +159,8 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
       storageDirtyOf,
       // «Хранить вложения в облаке (дней)»: clamp 0–3650 для headless-тестов поля.
       clampRetentionDays,
+      // P1-4: «Убирать пустые сессии через (часов)» — clamp 0–8760.
+      clampBlankQuarantineHours,
       // План «Проверить» для тестов карточки: в живом интерфейсе его приносит
       // маршрут /api/dsh-sync/plan по кнопке.
       setPlan: (value) => {

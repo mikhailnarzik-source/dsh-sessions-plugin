@@ -74,6 +74,11 @@
     "subagents": 0,
     "known": 0,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -121,7 +126,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -215,6 +224,11 @@
     "subagents": 0,
     "known": 0,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -273,7 +287,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -367,6 +385,11 @@
     "subagents": 0,
     "known": 0,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -425,7 +448,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -514,6 +541,11 @@
     "subagents": 0,
     "known": 1,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -567,7 +599,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -656,6 +692,11 @@
     "subagents": 0,
     "known": 1,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -709,7 +750,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -798,6 +843,11 @@
     "subagents": 0,
     "known": 1,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -851,7 +901,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -940,6 +994,11 @@
     "subagents": 0,
     "known": 1,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -993,7 +1052,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -1112,6 +1175,11 @@
     "subagents": 0,
     "known": 4,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -1195,7 +1263,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -1284,6 +1356,11 @@
     "subagents": 0,
     "known": 0,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -1337,7 +1414,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [
@@ -1446,6 +1527,11 @@
     "subagents": 0,
     "known": 2,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -1515,7 +1601,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -1634,6 +1724,11 @@
     "subagents": 0,
     "known": 2,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -1703,7 +1798,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -1810,6 +1909,11 @@
     "subagents": 0,
     "known": 2,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -1869,7 +1973,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -2001,6 +2109,11 @@
     "subagents": 1,
     "known": 3,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -2085,7 +2198,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -2195,6 +2312,11 @@
     "subagents": 0,
     "known": 1,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -2249,6 +2371,10 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        },
         "warning": "каталог сессий проекта недоступен — удаление из зеркала пропущено"
       }
     ],
@@ -2378,6 +2504,11 @@
     "subagents": 0,
     "known": 0,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -2468,7 +2599,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -2596,6 +2731,11 @@
     "subagents": 0,
     "known": 0,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -2687,7 +2827,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -2776,6 +2920,11 @@
     "subagents": 0,
     "known": 0,
     "localSkipped": 1,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -2829,7 +2978,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 1
+        "localSkipped": 1,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -2918,6 +3071,11 @@
     "subagents": 0,
     "known": 1,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -2971,7 +3129,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -3062,6 +3224,11 @@
     "subagents": 0,
     "known": 1,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -3115,7 +3282,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -3206,6 +3377,11 @@
     "subagents": 0,
     "known": 1,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -3259,7 +3435,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],
@@ -3348,6 +3528,11 @@
     "subagents": 0,
     "known": 1,
     "localSkipped": 0,
+    "blank": {
+      "count": 0,
+      "ids": [],
+      "hours": 24
+    },
     "projects": [
       {
         "id": "alpha",
@@ -3401,7 +3586,11 @@
           "orphansProtected": 0,
           "localMirrorProtected": 0
         },
-        "localSkipped": 0
+        "localSkipped": 0,
+        "blank": {
+          "count": 0,
+          "ids": []
+        }
       }
     ],
     "unknownProjects": [],

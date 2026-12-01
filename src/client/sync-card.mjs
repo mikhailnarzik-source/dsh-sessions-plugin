@@ -10,7 +10,7 @@
  * вне factory). reserveStatusOf/reserveErrorText/storageDirtyOf — чистые
  * помощники, их можно импортировать напрямую.
  */
-import { ATTACHMENTS_RETENTION_DEFAULT_DAYS, ATTACHMENTS_RETENTION_MAX_DAYS, CREATE_REPO_PATH, DIAG_PATH, DUPLICATES_PATH, DUPLICATES_QUARANTINE_PATH, PRUNE_PATH, SECONDARY_INIT_CANCEL_PATH, SECONDARY_INIT_PATH, SECONDARY_PROBE_PATH, UPDATE_APPLY_PATH, UPDATE_PATH } from './constants.mjs';
+import { ATTACHMENTS_RETENTION_DEFAULT_DAYS, ATTACHMENTS_RETENTION_MAX_DAYS, BLANK_QUARANTINE_DEFAULT_HOURS, BLANK_QUARANTINE_MAX_HOURS, BLANK_QUARANTINE_PATH, CREATE_REPO_PATH, DIAG_PATH, DUPLICATES_PATH, DUPLICATES_QUARANTINE_PATH, PRUNE_PATH, SECONDARY_INIT_CANCEL_PATH, SECONDARY_INIT_PATH, SECONDARY_PROBE_PATH, UPDATE_APPLY_PATH, UPDATE_PATH } from './constants.mjs';
 import { post, explain } from './api.mjs';
 import { shortSha, shortSessionId } from './format.mjs';
 import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.mjs';
@@ -24,7 +24,7 @@ import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.m
      * Состояния берутся из общего store: busy — общий для всех кнопок,
      * syncResult — итог последнего действия с «что дальше» и «Повторить».
      */
-    export function makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan }) {
+    export function makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan, useState }) {
       /** Подпись-легенда под рядом кнопок: что именно делает шаг. */
       const hints = [
         { key: 'plan', text: 'Проверить — только сравнить, ничего не менять' },
@@ -38,6 +38,13 @@ import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.m
         const tone = syncResultTone(result);
         const automation = state.data?.automation;
         const automationOn = automation !== null && automation !== undefined && automation.enabled !== false;
+        // P1-4: пустые сессии — сколько их, через сколько часов авто-карантин.
+        const blank = state.data?.status?.blank ?? null;
+        const blankCount = Number(blank?.count ?? 0) || 0;
+        const blankHours = Number(blank?.hours ?? BLANK_QUARANTINE_DEFAULT_HOURS);
+        const [blankConfirm, setBlankConfirm] = useState(false);
+        const [blankBusy, setBlankBusy] = useState(false);
+        const [blankNote, setBlankNote] = useState('');
         const trigger = (action) => {
           if (busy) return;
           if (action === 'plan') void runPlan();
@@ -47,6 +54,37 @@ import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.m
           if (busy || result === null || result === undefined) return;
           if (result.action === 'plan') void runPlan();
           else if (result.action === 'push' || result.action === 'pull') void run(result.action);
+        };
+        /**
+         * «Убрать пустые сейчас»: два шага. Первый клик показывает
+         * подтверждение (ничего не меняет), второй — отправляет confirm:true.
+         * Только пустые, не защищённые и не привязанные сессии; host-часть
+         * перепроверяет это на своей стороне.
+         */
+        const removeBlanks = async () => {
+          if (busy || blankBusy) return;
+          if (!blankConfirm) {
+            setBlankConfirm(true);
+            setBlankNote('');
+            return;
+          }
+          setBlankBusy(true);
+          setBlankNote('Убираю пустые в карантин…');
+          try {
+            const payload = await post(BLANK_QUARANTINE_PATH, { confirm: true, manual: true });
+            if (payload?.ok === false) {
+              setBlankNote(payload?.message ?? 'Не удалось убрать пустые сессии');
+            } else if ((payload?.quarantined ?? 0) > 0) {
+              setBlankNote(`Убрано в карантин: ${payload.quarantined}${payload?.workspace?.backup ? '; workspace.json сохранён с бэкапом' : ''}.`);
+            } else {
+              setBlankNote('Пустых сессий для удаления нет.');
+            }
+          } catch (error) {
+            setBlankNote(`Не удалось убрать пустые: ${explain(error)}`);
+          } finally {
+            setBlankBusy(false);
+            setBlankConfirm(false);
+          }
         };
         const spinner = () => h('span', { className: 'dshs-sync-spinner', 'aria-hidden': 'true' });
         const button = ({ key, label, busyText, hint, primary }) => h(
@@ -115,6 +153,53 @@ import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.m
               item.text,
             )),
           ),
+          // P1-4: пустые сессии — строка статуса и кнопка «Убрать пустые
+          // сейчас» с подтверждением. Видна, когда пустые есть или когда
+          // авто-карантин выключен (0): иначе строка была бы шумом.
+          blank !== null && (blankCount > 0 || blankHours === 0)
+            ? h(
+                'div',
+                {
+                  className: 'dshs-blank-line',
+                  'data-blank-count': String(blankCount),
+                  style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, minWidth: 0, fontSize: 12 },
+                },
+                h(
+                  'span',
+                  { style: { minWidth: 0, textAlign: 'justify', hyphens: 'auto' } },
+                  blankCount > 0
+                    ? `Пустых: ${blankCount}, будут убраны через ${blankHours} ч`
+                    : `Пустых сессий нет${blankHours === 0 ? '; авто-карантин выключен' : ''}`,
+                  blankCount > 0 && blankHours === 0 ? ' — авто-карантин выключен' : '',
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dshs-btn-small',
+                    style: S.buttonSmall,
+                    disabled: busy || blankBusy || blankCount === 0,
+                    title: 'Убрать пустые сессии в карантин. Потребует подтверждения; непустые, защищённые и привязанные не трогаются.',
+                    'aria-label': 'Убрать пустые сессии сейчас',
+                    'data-action': 'blank-quarantine',
+                    onClick: () => void removeBlanks(),
+                  },
+                  blankBusy ? 'Убираю…' : 'Убрать пустые сейчас',
+                ),
+                blankConfirm
+                  ? h(
+                      'span',
+                      { style: { ...S.note, display: 'inline-flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }, 'aria-live': 'polite' },
+                      `Убрать ${blankCount} пустых сессий в карантин?`,
+                      h('button', { type: 'button', style: S.buttonSmall, disabled: blankBusy, onClick: () => void removeBlanks() }, 'Да, убрать'),
+                      h('button', { type: 'button', style: S.buttonSmall, disabled: blankBusy, onClick: () => setBlankConfirm(false) }, 'Отмена'),
+                    )
+                  : null,
+                blankNote !== ''
+                  ? h('span', { style: S.note, 'aria-live': 'polite' }, blankNote)
+                  : null,
+              )
+            : null,
           result === null || result === undefined
             ? null
             : h(
@@ -251,6 +336,9 @@ import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.m
         // Срок вложений: пустое поле в черновике не считается изменением.
         && Number(clampRetentionDays(current.attachmentsRetentionDays, stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS))
           === Number(clampRetentionDays(stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS))
+        // Пустые сессии: часы авто-карантина — часть настроек «Хранилища».
+        && Number(clampBlankQuarantineHours(current.blankQuarantineHours, stored.blankQuarantineHours ?? BLANK_QUARANTINE_DEFAULT_HOURS))
+          === Number(clampBlankQuarantineHours(stored.blankQuarantineHours ?? BLANK_QUARANTINE_DEFAULT_HOURS))
       );
     }
 
@@ -268,6 +356,22 @@ import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.m
       const days = Number(value);
       if (!Number.isFinite(days)) return base;
       return Math.min(ATTACHMENTS_RETENTION_MAX_DAYS, Math.max(0, Math.trunc(days)));
+    }
+
+    /**
+     * «Убирать пустые сессии через (часов)»: целое 0–8760, 0 — выключено.
+     * Пустое/нечисловое значение не сбрасывает настройку: возвращается
+     * `fallback` (в форме — сохранённое или 24).
+     */
+    export function clampBlankQuarantineHours(value, fallback = BLANK_QUARANTINE_DEFAULT_HOURS) {
+      const base = Number.isFinite(Number(fallback))
+        ? Math.min(BLANK_QUARANTINE_MAX_HOURS, Math.max(0, Math.trunc(Number(fallback))))
+        : BLANK_QUARANTINE_DEFAULT_HOURS;
+      if (value === undefined || value === null) return base;
+      if (typeof value === 'string' && value.trim() === '') return base;
+      const hours = Number(value);
+      if (!Number.isFinite(hours)) return base;
+      return Math.min(BLANK_QUARANTINE_MAX_HOURS, Math.max(0, Math.trunc(hours)));
     }
 
       /** «1,4 МБ» из байт — как в остальных подписях страницы. */
@@ -290,7 +394,7 @@ import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.m
  */
 export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, refreshTombstones, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, DeletedSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, t, publish, refresh, run, runPlan, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
       // Верхний блок «Ручная синхронизация»: три шага и итог последнего запуска.
-      const ManualSyncCard = makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan });
+      const ManualSyncCard = makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan, useState: React.useState });
       /**
        * Полоса прогресса полной сверки резерва (П6/П7).
        *
@@ -680,7 +784,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         const [probe, setProbe] = React.useState(null);
         // Результат лёгкой сверки резерва («Сверить» → secondary-probe).
         const [secondaryProbe, setSecondaryProbe] = React.useState(null);
-        const [draft, setDraft] = React.useState(() => ({ backend: 'git', branch: 'main', remote: '', repoDir: '', yandexToken: '', yandexPath: 'dsh-sync', webdavLogin: '', webdavPassword: '', webdavPath: 'dsh-sync', secondaryBackend: 'none', secondaryRemote: '', secondaryLogin: '', secondaryPassword: '', secondaryPath: 'dsh-sync', secondaryFolder: '', projectPath: '', projectId: '', pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, autoUpdate: false, useExternal: true, ...(cardHooks.draft() ?? {}) }));
+        const [draft, setDraft] = React.useState(() => ({ backend: 'git', branch: 'main', remote: '', repoDir: '', yandexToken: '', yandexPath: 'dsh-sync', webdavLogin: '', webdavPassword: '', webdavPath: 'dsh-sync', secondaryBackend: 'none', secondaryRemote: '', secondaryLogin: '', secondaryPassword: '', secondaryPath: 'dsh-sync', secondaryFolder: '', projectPath: '', projectId: '', pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, blankQuarantineHours: BLANK_QUARANTINE_DEFAULT_HOURS, autoUpdate: false, useExternal: true, ...(cardHooks.draft() ?? {}) }));
         const [touched, setTouched] = React.useState(cardHooks.touched());
 
         React.useEffect(() => {
@@ -731,6 +835,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             pullOnly: data.config.pullOnly === true,
             attachments: data.config.attachments === true,
             attachmentsRetentionDays: clampRetentionDays(data.config.attachmentsRetentionDays),
+            blankQuarantineHours: clampBlankQuarantineHours(data.config.blankQuarantineHours),
             autoUpdate: data.config.autoUpdate === true,
             yandexToken: data.config.yandexToken ?? '',
             yandexPath: data.config.yandexPath ?? 'dsh-sync',
@@ -745,7 +850,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             secondaryFolder: data.config.secondary?.folderDir ?? data.secondary?.folderDir ?? '',
             useExternal: data.config.useExternal !== false,
           });
-        }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.pullOnly, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.useExternal, touched]);
+        }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.pullOnly, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.blankQuarantineHours, data?.config?.useExternal, touched]);
 
         if (view === 'summary') {
           const status = data?.status;
@@ -1069,7 +1174,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             publish({ error: 'Настройки ещё загружаются — подождите пару секунд.' });
             return;
           }
-          const ok = await save({ ...draft, attachmentsRetentionDays: clampRetentionDays(draft.attachmentsRetentionDays) });
+          const ok = await save({ ...draft, attachmentsRetentionDays: clampRetentionDays(draft.attachmentsRetentionDays), blankQuarantineHours: clampBlankQuarantineHours(draft.blankQuarantineHours) });
           if (ok) setTouched(false);
         };
 
@@ -1330,6 +1435,29 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                 '0 — не хранить вложения в облаке; локальные копии не трогаются. Максимум 3650 дней.',
               ),
             ),
+            // P1-4: пустые сессии (только заголовок, без названия) не уходят в
+            // облако; локальная копия через N часов убирается в карантин.
+            h(
+              'label',
+              { style: S.field, title: 'Пустые сессии — только заголовок лога, без названия и переписки. Через N часов локальная копия убирается в карантин. 0 — не убирать автоматически.' },
+              h('span', { style: S.label }, 'Убирать пустые сессии через (часов)'),
+              h('input', {
+                style: { ...S.input, maxWidth: 160, colorScheme: themeScheme() },
+                type: 'number',
+                inputMode: 'numeric',
+                min: 0,
+                max: BLANK_QUARANTINE_MAX_HOURS,
+                step: 1,
+                title: 'От 0 до 8760 часов. 0 — авто-карантин пустых сессий выключен, 24 — значение по умолчанию.',
+                value: draft.blankQuarantineHours,
+                onChange: (event) => set({ blankQuarantineHours: clampBlankQuarantineHours(event.target.value) }),
+              }),
+              h(
+                'span',
+                { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
+                'Пустые сессии (только заголовок, без названия и сообщений) в облако не отправляются. 0 — не убирать их автоматически; кнопка «Убрать пустые сейчас» работает всегда.',
+              ),
+            ),
             h(
               'div',
               { style: S.row },
@@ -1357,7 +1485,11 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                   'span',
                   { style: S.hint },
                   `Сессий локально: ${status.local}, в зеркале: ${status.mirror}. Только локально: ${status.onlyLocal}, только в зеркале: ${status.onlyMirror}.`
-                  + ((status.subagents ?? 0) > 0 ? ` Субагентов: ${status.subagents}, доступны ${status.subagentsAvailable ?? 0}.` : ''),
+                  + ((status.subagents ?? 0) > 0 ? ` Субагентов: ${status.subagents}, доступны ${status.subagentsAvailable ?? 0}.` : '')
+                  + ((status.blank?.count ?? 0) > 0
+                    ? ` Пустых: ${status.blank.count} — в облако не отправляются`
+                      + ((status.blank.hours ?? 24) > 0 ? `, карантин через ${status.blank.hours} ч.` : '; авто-карантин выключен.')
+                    : ''),
                 )
               : h('span', { style: S.hint }, state.loading ? 'Читаем состояние…' : 'Состояние пока неизвестно — обновите страницу.'),
             h(

@@ -74,7 +74,8 @@ assert.ok(['dshSync', 'sessionDelete'].includes(boundNs), 'пространст�
 // 7 регистраций карточки синхронизации (main — три: канонический ключ
 // plugin-dsh-sessions и два старых ради совместимости) плюс 2 пункта удаления
 // сессии и пункт меню режима сессии.
-assert.equal(registrations.length, 11, 'все слоты зарегистрированы')
+assert.equal(registrations.length, 12, 'все слоты зарегистрированы')
+assert.ok(registrations.some((entry) => entry.options.name === 'sidebar.footer.action'), 'кнопки синхронизации в подвале левой панели')
 const mainEntries = registrations.filter((entry) => entry.options.name === 'main')
 assert.deepEqual(mainEntries.map((entry) => entry.options.key).sort(), ['dsh-sessions', 'dsh-sync', 'plugin-dsh-sessions'])
 assert.ok(registrations.some((entry) => entry.options.name === 'sidebar.panellist'), 'пункт в левой панели')

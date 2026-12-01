@@ -1603,3 +1603,71 @@ test('подвал: busy отключает кнопки и показывает
   assert.match(textOf(nodes[nodes.length - 1]) + ' ' + nodes.map(textOf).join(' '), /Готово: отправлено 3/, 'итог под рядом')
   exported.__test.setSyncResult(null)
 })
+
+test('P1-4: строка «Пустых: N» и кнопка «Убрать пустые сейчас» в «Ручной синхронизации»', () => {
+  const withBlank = {
+    ...readyState,
+    config: { ...readyState.config, blankQuarantineHours: 24 },
+    status: { ...readyState.status, blank: { count: 3, ids: ['session-a'], hours: 24 } },
+  }
+  exported.__test.setHostState(withBlank)
+  const nodes = walk(resolveNode(main.component({})))
+  const manual = nodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+  assert.ok(manual, 'карточка «Ручная синхронизация» есть')
+  const manualNodes = walk(manual)
+  const line = manualNodes.find((node) => node.props?.className === 'dshs-blank-line')
+  assert.ok(line, 'строка пустых сессий есть')
+  assert.equal(line.props['data-blank-count'], '3', 'счётчик пустых в data-атрибуте')
+  assert.match(textOf(line), /Пустых: 3, будут убраны через 24 ч/, 'строка «пустых: N, будут убраны через X ч»')
+  const button = manualNodes.find((node) => node.type === 'button' && textOf(node).trim() === 'Убрать пустые сейчас')
+  assert.ok(button, 'кнопка «Убрать пустые сейчас» есть')
+  assert.match(String(button.props.title), /подтвержден/i, 'кнопка предупреждает о подтверждении')
+  assert.equal(button.props.disabled, false, 'при наличии пустых кнопка доступна')
+
+  // 0 часов: авто-карантин выключен — строка объясняет, кнопка не активна без пустых.
+  exported.__test.setHostState({
+    ...withBlank,
+    config: { ...withBlank.config, blankQuarantineHours: 0 },
+    status: { ...withBlank.status, blank: { count: 0, ids: [], hours: 0 } },
+  })
+  const offNodes = walk(resolveNode(main.component({})))
+  const offManual = offNodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+  const offLine = walk(offManual).find((node) => node.props?.className === 'dshs-blank-line')
+  assert.ok(offLine, 'строка есть и при выключенном авто-карантине')
+  assert.match(textOf(offLine), /авто-карантин выключен/i, 'строка объясняет 0')
+  const offButton = walk(offManual).find((node) => node.type === 'button' && textOf(node).trim() === 'Убрать пустые сейчас')
+  assert.equal(offButton.props.disabled, true, 'без пустых кнопка disabled')
+
+  exported.__test.setHostState(readyState)
+})
+
+test('P1-4: поле «Убирать пустые сессии через (часов)» в «Хранилище» и clamp 0–8760', () => {
+  exported.__test.setHostState({
+    ...readyState,
+    config: { ...readyState.config, blankQuarantineHours: 24 },
+  })
+  const nodes = walk(resolveNode(main.component({})))
+  const storage = nodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
+  assert.ok(storage, 'карточка «Хранилище»')
+  const storageText = walk(storage).map(textOf).join('\n')
+  assert.match(storageText, /Убирать пустые сессии через \(часов\)/, 'подпись поля есть')
+  const field = walk(storage).find((node) => node.type === 'input'
+    && Number(node.props?.max) === 8760)
+  assert.ok(field, 'числовое поле с максимумом 8760')
+  assert.equal(Number(field.props.min), 0, 'минимум 0')
+  assert.equal(Number(field.props.value), 24, 'значение по умолчанию 24 ч')
+  assert.match(String(field.props.title), /0 до 8760/, 'title объясняет диапазон')
+
+  // Clamp одинаковый у клиента и host-части: 0 — выключено.
+  const clamp = exported.__test.clampBlankQuarantineHours
+  assert.equal(clamp(0), 0)
+  assert.equal(clamp('48'), 48)
+  assert.equal(clamp(''), 24, 'пустое поле не сбрасывает настройку')
+  assert.equal(clamp('abc', 12), 12)
+  assert.equal(clamp(-5), 0)
+  assert.equal(clamp(12.9), 12)
+  assert.equal(clamp(100000), 8760, 'не больше года')
+  assert.equal(exported.__test.storageDirtyOf({ blankQuarantineHours: 0 }, { blankQuarantineHours: 24 }), true, 'изменение поля делает карточку «грязной»')
+  assert.equal(exported.__test.storageDirtyOf({ blankQuarantineHours: 24 }, { blankQuarantineHours: 24 }), false)
+  exported.__test.setHostState(readyState)
+})

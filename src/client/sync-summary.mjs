@@ -38,6 +38,8 @@ export function summarizeSync(action, result) {
       updated: toNumber(pull?.updated),
       conflicts: toNumber(pull?.conflicts),
       deleted: toNumber(pull?.deleted) + toNumber(result?.removed),
+      // P1-4: пустые сессии, которые не отправлены/не приняты.
+      blankSkipped: toNumber(result?.blank?.skipped),
     },
   };
 }
@@ -130,13 +132,15 @@ export function syncResultText(summary) {
   }
   if (summary.action === 'push') {
     return `Готово: отправлено ${counts.pushed}${counts.committed ? ', коммит создан' : ''}`
-      + `${counts.failures > 0 ? `, ошибок чтения: ${counts.failures}` : ''}.`;
+      + `${counts.failures > 0 ? `, ошибок чтения: ${counts.failures}` : ''}`
+      + `${toNumber(counts.blankSkipped) > 0 ? `, пустых не отправлено: ${counts.blankSkipped}` : ''}.`;
   }
   if (summary.action === 'pull') {
     return `Готово: принято ${counts.imported}`
       + `${counts.updated > 0 ? `, обновлено ${counts.updated}` : ''}`
       + `${counts.conflicts > 0 ? `, конфликтов: ${counts.conflicts}` : ''}`
-      + `${counts.deleted > 0 ? `, удалено по отметкам: ${counts.deleted}` : ''}.`;
+      + `${counts.deleted > 0 ? `, удалено по отметкам: ${counts.deleted}` : ''}`
+      + `${toNumber(counts.blankSkipped) > 0 ? `, пустых копий не принято: ${counts.blankSkipped}` : ''}.`;
   }
   return `Готово: синхронизировано${message !== '' ? `; ${message}` : ''}.`;
 }

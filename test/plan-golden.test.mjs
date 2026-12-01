@@ -116,7 +116,7 @@ test('формат плана: поля, корзины и записи удал
     assert.equal(typeof plan.durationMs, 'number')
 
     assert.deepEqual(Object.keys(plan).sort(), [
-      'action', 'at', 'buckets', 'counts', 'deletionCount', 'deletionIds', 'deletions',
+      'action', 'at', 'blank', 'buckets', 'counts', 'deletionCount', 'deletionIds', 'deletions',
       'duplicateCount', 'duplicates', 'durationMs', 'groups', 'hasChanges', 'known',
       'localSkipped', 'message', 'mode', 'ok', 'projects', 'pullOnlyCounts',
       'pullOnlyProjects', 'pushCounts', 'pushSizes', 'readOnly',
@@ -164,7 +164,7 @@ test('формат плана: поля, корзины и записи удал
     const project = plan.projects[0]
     assert.equal(project.id, PROJECT)
     assert.deepEqual(Object.keys(project).sort(), [
-      'buckets', 'counts', 'deletionCount', 'deletions', 'duplicates', 'id', 'local',
+      'blank', 'buckets', 'counts', 'deletionCount', 'deletions', 'duplicates', 'id', 'local',
       'localSkipped', 'mirror', 'path', 'protected', 'sizes', 'warning',
     ].sort())
     assert.deepEqual(Object.keys(project.protected).sort(), ['childrenMissing', 'localMirrorProtected', 'orphansProtected'])
