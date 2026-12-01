@@ -48,6 +48,24 @@ import { pull, push } from '../lib/sync.mjs'
 import { outboxSummary, readOutbox } from '../lib/outbox.mjs'
 import { __setRunnerForTest } from '../lib/git.mjs'
 
+/**
+ * Удаление временного каталога с повтором: фоновые writer'ы outbox могут
+ * дописать файл между обходом и rmdir, из-за чего rm падает с ENOTEMPTY.
+ * Тест не должен зависеть от этой гонки.
+ */
+async function removeTree(dir) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      await rm(dir, { recursive: true, force: true })
+      return
+    } catch (error) {
+      const code = String(error?.code ?? '')
+      if ((code !== 'ENOTEMPTY' && code !== 'EPERM' && code !== 'EBUSY') || attempt === 7) throw error
+      await new Promise((resolve) => setTimeout(resolve, 40 * (attempt + 1)))
+    }
+  }
+}
+
 const PROJECT = 'alpha'
 const PROJECT_PATH = process.platform === 'win32' ? 'C:\\work\\alpha' : '/work/alpha'
 
@@ -207,7 +225,7 @@ test('L1: «убрать копию из облака» — объявление
     const finalDeclarations = await readLocalOnly(env.repoDir)
     assert.equal(Object.keys(finalDeclarations.sessions).length, 1, 'объявления объединены по id')
   } finally {
-    await rm(env.root, { recursive: true, force: true })
+    await removeTree(env.root)
   }
 })
 
@@ -233,7 +251,7 @@ test('L1: enforceLocalOnly идемпотентен — три прогона н
     assert.equal(Object.keys((await readLocalOnly(join(env.home, 'dsh-sync'))).sessions).length, 1)
     assert.equal(Object.keys((await readTombstones(env.repoDir)).sessions).length, 1)
   } finally {
-    await rm(env.root, { recursive: true, force: true })
+    await removeTree(env.root)
   }
 })
 
@@ -251,7 +269,7 @@ test('L4: снятое на другом устройстве объявлени
     try {
       await makeSessionCloud({ home: other.home, config: other.config, sessionId: id })
     } finally {
-      await rm(other.root, { recursive: true, force: true })
+      await removeTree(other.root)
     }
     assert.equal(isDeclaredLocalOnly(await readLocalOnly(env.repoDir), id), false, 'в зеркале объявления нет')
 
@@ -261,7 +279,7 @@ test('L4: снятое на другом устройстве объявлени
     assert.equal(isDeclaredLocalOnly(await readLocalOnly(env.repoDir), id), false)
     assert.equal(isDeclaredLocalOnly(await readLocalOnly(join(env.home, 'dsh-sync')), id), false, 'домашний реестр очищен')
   } finally {
-    await rm(env.root, { recursive: true, force: true })
+    await removeTree(env.root)
   }
 })
 
@@ -287,7 +305,7 @@ test('L2: чужой push возвращает копию, но pull её не �
       const tombstones = await readTombstones(env.repoDir)
       assert.equal(tombstones.sessions[id].reason, MADE_LOCAL_REASON, 'метка made-local не снята чужим push')
     } finally {
-      await rm(other.root, { recursive: true, force: true })
+      await removeTree(other.root)
     }
 
     // Наше устройство: pull не импортирует сессию, пока метка made-local.
@@ -309,7 +327,7 @@ test('L2: чужой push возвращает копию, но pull её не �
     assert.equal(asked.body.count, 0, 'копий локальных сессий не осталось')
   } finally {
     boot?.dispose(); boot?.restoreHome()
-    await rm(env.root, { recursive: true, force: true })
+    await removeTree(env.root)
   }
 })
 
@@ -341,7 +359,7 @@ test('L3: состояние переживает перезапуск, pull и 
     assert.equal(restored.removed, 1, 'копия, приехавшая с reset, убрана в карантин')
     assert.equal(existsSync(cloudCopyPath(env.repoDir, PROJECT, id)), false)
   } finally {
-    await rm(env.root, { recursive: true, force: true })
+    await removeTree(env.root)
   }
 })
 
@@ -373,7 +391,7 @@ test('L4: «сделать облачной» снимает объявлени�
     assert.equal(existsSync(cloudCopyPath(env.repoDir, PROJECT, id)), true)
     assert.equal((await readTombstones(env.repoDir)).sessions[id], undefined, 'push не создаёт метку made-local')
   } finally {
-    await rm(env.root, { recursive: true, force: true })
+    await removeTree(env.root)
   }
 })
 
@@ -419,7 +437,7 @@ test('L5: офлайн — локальное действие выполнен�
   } finally {
     __setRunnerForTest(null)
     boot?.dispose(); boot?.restoreHome()
-    await rm(env.root, { recursive: true, force: true })
+    await removeTree(env.root)
   }
 })
 
@@ -451,7 +469,7 @@ test('L6: после reset и pull сессия остаётся локальн�
     const again = await pull({ home: env.home, config: env.config })
     assert.equal(again.imported, 0)
   } finally {
-    await rm(env.root, { recursive: true, force: true })
+    await removeTree(env.root)
   }
 })
 
@@ -483,10 +501,10 @@ test('L7: две сессии независимы — одна локальна
       assert.equal(existsSync(join(localSessionDir(other.home, other.config.projects[PROJECT].path, cloudId), LOG_NAME)), true)
       assert.equal(existsSync(join(localSessionDir(other.home, other.config.projects[PROJECT].path, localId), LOG_NAME)), false, 'локальная не приехала')
     } finally {
-      await rm(other.root, { recursive: true, force: true })
+      await removeTree(other.root)
     }
   } finally {
-    await rm(env.root, { recursive: true, force: true })
+    await removeTree(env.root)
   }
 })
 
@@ -532,7 +550,7 @@ test('L: миграция «убрать облачные копии локал�
     assert.equal(again.body.removed, 0)
   } finally {
     boot?.dispose(); boot?.restoreHome()
-    await rm(env.root, { recursive: true, force: true })
+    await removeTree(env.root)
   }
 })
 
@@ -571,7 +589,7 @@ test('L: маршрут режима объявляет локальность �
     assert.equal(isDeclaredLocalOnly(await readLocalOnly(env.repoDir), id), false)
   } finally {
     boot?.dispose(); boot?.restoreHome()
-    await rm(env.root, { recursive: true, force: true })
+    await removeTree(env.root)
   }
 })
 

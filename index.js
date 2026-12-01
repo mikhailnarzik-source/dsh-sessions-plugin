@@ -18,7 +18,7 @@ import { PLACEHOLDER, WEBDAV_SECRET, hasSecret, readSecret, writeSecret } from '
 import { mkdtemp, open, rm } from 'node:fs/promises'
 import { readFile as readFileText } from 'node:fs/promises'
 
-import { CONFIG_FILE, canonicalCwd, defaultConfig, isPullOnlyProject, loadConfig, normalizeAttachmentsRetentionDays, normalizeProjectId, primaryProjectEntry, projectSummaries, saveConfig, validateProjects } from './lib/config.mjs'
+import { CONFIG_FILE, canonicalCwd, defaultConfig, filterConflictsForBadge, isPullOnlyProject, loadConfig, normalizeAttachmentsRetentionDays, normalizeProjectId, primaryProjectEntry, projectSummaries, saveConfig, validateProjects } from './lib/config.mjs'
 import { encodeSegment, isForkHeader, projectKey, samePath } from './lib/format.mjs'
 import { collectDiagnostics } from './lib/diagnostics.mjs'
 import { HISTORY_FILE, readHistory, localSkipStats, recordRun, removalDetails, subagentStats } from './lib/history.mjs'
@@ -1961,7 +1961,9 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
     expiredIds: removal.expiredIds,
     replaced: removal.replaced,
     replacedIds: removal.replacedIds,
-    conflictIds: (result.pull?.conflictDetails ?? []).map(item => item.id),
+    // Бейдж «конфликт» — только по writable-проектам: расхождение в pullOnly
+    // зеркале (старая копия HOME) не красит строку (см. filterConflictsForBadge).
+    conflictIds: filterConflictsForBadge(result.pull?.conflictDetails ?? [], config?.projects),
     // Сводка плана и отложенные удаления — в журнал последнего запуска:
     // панель и sync_status показывают «удалений: N (ждёт подтверждения)».
     plan: result.push?.plan,
@@ -2805,7 +2807,13 @@ async function sessionStates(ctx) {
   const declaredIds = new Set((Array.isArray(localOnly.ids) ? localOnly.ids : []).map(id => normalizeSessionId(id)))
   const lastRun = await readLastRunInfo(home)
   const offline = lastRun !== null && lastRun.ok === false
-  const conflictIds = new Set(Array.isArray(lastRun?.conflictIds) ? lastRun.conflictIds : [])
+  // Идентификаторы конфликтов уже отфильтрованы при записи lastRun: pullOnly-
+  // проекты строку не красят. Старые записи с одними conflictIds (без деталей)
+  // читаются как раньше — проект конфликта из них не восстановить.
+  const conflictDetails = Array.isArray(lastRun?.conflictDetails) ? lastRun.conflictDetails : []
+  const conflictIds = new Set(conflictDetails.length > 0
+    ? filterConflictsForBadge(conflictDetails, config.projects)
+    : (Array.isArray(lastRun?.conflictIds) ? lastRun.conflictIds : []))
   const syncing = automation.running === true
   const states = {}
   const sessions = []
