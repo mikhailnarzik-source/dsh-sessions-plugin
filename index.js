@@ -95,7 +95,7 @@ import {
   writeRulesProfile,
 } from './lib/session-rules.mjs'
 import { WORKSPACE_STORE, clearWorkspacePending, planWorkspace, readLocalWorkspaces, readWorkspacePending, restoreWorkspaceSessionIds, snapshotWorkspaceStore } from './lib/workspace.mjs'
-import { applyPendingProfile, clearPendingBrowserSettings, discardProfilePlan, readJournal, readPendingBrowserSettings, readProfileStatus, refreshProfilePlan, writeBrowserSettings } from './lib/profile.mjs'
+import { applyPendingProfile, clearPendingBrowserSettings, discardProfilePlan, formatScheduleProtection, readJournal, readPendingBrowserSettings, readProfileStatus, refreshProfilePlan, writeBrowserSettings } from './lib/profile.mjs'
 import { QUARANTINE_DAYS, TOMBSTONES_FILE, isActiveTombstone, listTombstones, readTombstones, restoreTombstones, writeTombstones } from './lib/tombstones.mjs'
 import {
   cloudCopyPath,
@@ -5472,6 +5472,12 @@ export function apply(ctx) {
         pushNotice('sync', `Профиль обновлён: применено файлов ${result.applied}`)
         invalidateSessionStates()
       }
+      // Защита задач планировщика: если применение профиля теряло активные
+      // задачи, они восстановлены из снимка — молчать об этом нельзя.
+      const protection = result?.scheduleProtection
+      if (result.ok === true && (protection?.lostActive ?? 0) > 0) {
+        pushNotice('sync', `Задачи планировщика: восстановлено ${protection.restored ?? 0} из ${protection.lostActive} потерянных активных`)
+      }
       return json(result)
     } catch (error) {
       return json({ ok: false, message: error instanceof Error ? error.message : String(error) }, 500)
@@ -5575,6 +5581,10 @@ export function apply(ctx) {
           lines.push(`  патч: ${(profile.patch?.entries ?? []).join(', ') || 'нет безопасных записей'}; плагинов: ${profile.bundles?.count ?? 0}; конфликтов: ${profile.conflictCount ?? 0}`)
           lines.push(`  доп. данные: расходов ${profile.extras?.expenses ?? 0}, задач ${profile.extras?.schedule ?? 0}, «Входящие»: настроек ${profile.extras?.inbox ?? 0}, файлов плагинов ${profile.extras?.files ?? 0}`)
           lines.push(`  применение профиля: ${profile.autoApply ? 'авто без конфликтов' : 'вручную (кнопка «Применить»)'}; ${profile.plan?.present ? `план ждёт применения: ${profile.plan.files} файлов` : 'плана нет'}`)
+          if (profile.lastApply?.present && profile.lastApply.scheduleProtection !== undefined) {
+            const scheduleLine = formatScheduleProtection(profile.lastApply.scheduleProtection)
+            if (scheduleLine !== '') lines.push(`  ${scheduleLine}`)
+          }
         }
       }
       if (state.workspace?.hints?.length > 0) {

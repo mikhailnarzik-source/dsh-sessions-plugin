@@ -3676,6 +3676,26 @@
   }
 
   // src/client/profile.mjs
+  function formatScheduleProtectionLine(protection) {
+    if (protection === null || typeof protection !== "object" || protection.unknown === true) return "";
+    const before = protection.before ?? {};
+    const after = protection.after ?? {};
+    const lost = Number(protection.lostActive ?? 0) || 0;
+    const restored = Number(protection.restored ?? 0) || 0;
+    const suffix = lost > 0 ? `; потеряно активных ${lost}, восстановлено ${restored}` : "";
+    return `задачи: до ${before.total ?? 0} (активных ${before.active ?? 0}) → после ${after.total ?? 0} (активных ${after.active ?? 0})${suffix}`;
+  }
+  function scheduleProtectionWarning(protection) {
+    if (protection === null || typeof protection !== "object") return "";
+    const lost = Number(protection.lostActive ?? 0) || 0;
+    if (lost === 0) {
+      const problems = Array.isArray(protection.warnings) ? protection.warnings.filter((text) => typeof text === "string" && text !== "") : [];
+      return protection.unknown === true && problems.length > 0 ? problems.join(" ") : "";
+    }
+    const restored = Number(protection.restored ?? 0) || 0;
+    const backup = typeof protection.backup === "string" && protection.backup !== "" ? ` Бэкап: ${protection.backup.split(/[\\/]/).pop()}.` : "";
+    return `Задачи планировщика: потеряно активных ${lost}, восстановлено ${restored}${restored < lost ? " — проверьте задачи вручную" : ""}.${backup}`;
+  }
   function makeProfile({ h, React, S, refreshSessionStates }) {
     function ProfileLayerSection() {
       const [state, setState] = React.useState(null);
@@ -3719,7 +3739,10 @@
           await load();
           if (result?.ok === true) {
             const skipped = (result.skipped ?? []).length;
-            setNote(`Применено файлов: ${result.applied ?? 0}${(result.conflicts ?? 0) > 0 ? `, конфликтов: ${result.conflicts}` : ""}${skipped > 0 ? `; пропущено: ${skipped}` : ""}. Резервная копия каждого файла лежит рядом с ним (суффикс .before-sync-).`);
+            const protection = result?.scheduleProtection ?? null;
+            const protectionLine = protection === null ? "" : ` ${formatScheduleProtectionLine(protection)}.`;
+            const lostLine = protection !== null && (Number(protection.lostActive ?? 0) || 0) > 0 ? ` ${scheduleProtectionWarning(protection)}` : "";
+            setNote(`Применено файлов: ${result.applied ?? 0}${(result.conflicts ?? 0) > 0 ? `, конфликтов: ${result.conflicts}` : ""}${skipped > 0 ? `; пропущено: ${skipped}` : ""}.${protectionLine}${lostLine} Резервная копия каждого файла лежит рядом с ним (суффикс .before-sync-).`);
           } else {
             setNote(result?.message || "Применение не удалось.");
           }
@@ -3773,6 +3796,9 @@
       const journal = state?.journal ?? [];
       const plan = profile?.plan ?? null;
       const lastApply = profile?.lastApply ?? null;
+      const scheduleProtection = lastApply?.scheduleProtection ?? null;
+      const scheduleLine = scheduleProtection === null ? "" : formatScheduleProtectionLine(scheduleProtection);
+      const scheduleWarning = scheduleProtection === null ? "" : scheduleProtectionWarning(scheduleProtection);
       const canApply = busy === "" && plan?.present === true && (plan.files ?? 0) > 0;
       return h(
         "div",
@@ -3871,9 +3897,15 @@
               h("span", { style: S.hint }, "Применять автоматически, если конфликтов нет (по умолчанию — вручную)")
             ),
             lastApply?.present ? h(
-              "span",
-              { style: S.meta },
-              `Последнее применение: ${formatMoment(lastApply.at)} (${lastApply.mode === "auto" ? "авто" : "вручную"}) · файлов ${lastApply.applied ?? 0} · конфликтов ${lastApply.conflicts ?? 0}`
+              "div",
+              { style: { display: "flex", flexDirection: "column", gap: 3, minWidth: 0 } },
+              h(
+                "span",
+                { style: S.meta },
+                `Последнее применение: ${formatMoment(lastApply.at)} (${lastApply.mode === "auto" ? "авто" : "вручную"}) · файлов ${lastApply.applied ?? 0} · конфликтов ${lastApply.conflicts ?? 0}`
+              ),
+              scheduleLine !== "" ? h("span", { style: S.meta }, scheduleLine) : null,
+              scheduleWarning !== "" ? h("span", { style: S.note }, scheduleWarning) : null
             ) : null
           )
         ),
