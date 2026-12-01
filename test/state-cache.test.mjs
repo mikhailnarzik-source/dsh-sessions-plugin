@@ -609,7 +609,8 @@ const STATE_KEYS = [
   'suggestedFolder', 'suggestedSecondaryFolder', 'version', 'workspace',
 ]
 const STATE_CONFIG_KEYS = [
-  'attachments', 'attachmentsRetentionDays', 'backend', 'branch', 'profile', 'projectId', 'projectPath', 'remote',
+  'attachments', 'attachmentsRetentionDays', 'backend', 'branch', 'profile', 'projectId', 'projectPath',
+  'projects', 'pullOnly', 'remote',
   'repoDir', 'sync', 'useExternal', 'workspace',
 ]
 const SESSIONS_KEYS = [
@@ -785,6 +786,46 @@ test('клиент рисует страницу на реальном отве�
     for (const section of ['Хранилище', 'План и синхронизация', 'Сессии и режим', 'Проверка окружения']) {
       assert.ok(text.includes(section), `секция «${section}» отрисована`)
     }
+  } finally {
+    boot.dispose()
+    await env.cleanup()
+  }
+})
+
+test('P0-3: сохранение настроек не теряет pullOnly-алиасы, /state отдаёт пометки', async () => {
+  const env = await makeEnvironment({ local: 1, mirror: 0 })
+  // Алиас «только приём» смотрит на тот же локальный путь, что и основной проект.
+  env.config.projects['home-alias'] = { path: PROJECT_PATH, title: 'home-alias', pullOnly: true }
+  await saveConfig(env.home, env.config)
+  const boot = await bootPlugin({ home: env.home, persistence: env.persistence })
+  try {
+    const state = await boot.call('/api/dsh-sync/state')
+    assert.equal(state.status, 200)
+    assert.equal(state.body.config.pullOnly, false, 'основной проект — writable')
+    assert.deepEqual(state.body.config.projects.map(project => project.id), ['alpha', 'home-alias'])
+    assert.equal(state.body.config.projects.find(project => project.id === 'home-alias').pullOnly, true)
+    assert.equal(state.body.config.projects.find(project => project.id === 'alpha').pullOnly, false)
+    assert.equal(state.body.config.projects[1].path, PROJECT_PATH, 'путь алиаса в /state')
+
+    // Сохранение полей основного проекта не стирает алиас из конфига.
+    const saved = await boot.call('/api/dsh-sync/config', {
+      backend: 'folder', repoDir: env.repoDir, projectId: 'alpha', projectPath: PROJECT_PATH, pullOnly: false,
+    })
+    assert.equal(saved.status, 200)
+    let config = JSON.parse(await readFile(join(env.home, 'dsh-sync.json'), 'utf8'))
+    assert.equal(config.projects['home-alias'].pullOnly, true, 'pullOnly-алиас сохранён')
+    assert.equal(config.projects.alpha.pullOnly, undefined, 'нет поля = writable')
+
+    // Чекбокс «Только принимать (pull-only)» пишется в запись проекта.
+    const marked = await boot.call('/api/dsh-sync/config', {
+      backend: 'folder', repoDir: env.repoDir, projectId: 'alpha', projectPath: PROJECT_PATH, pullOnly: true,
+    })
+    assert.equal(marked.status, 200)
+    config = JSON.parse(await readFile(join(env.home, 'dsh-sync.json'), 'utf8'))
+    assert.equal(config.projects.alpha.pullOnly, true)
+    assert.equal(config.projects['home-alias'].pullOnly, true)
+    const after = await boot.call('/api/dsh-sync/state')
+    assert.equal(after.body.config.pullOnly, true, '/state видит пометку основного проекта')
   } finally {
     boot.dispose()
     await env.cleanup()

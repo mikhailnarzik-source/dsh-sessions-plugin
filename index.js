@@ -18,7 +18,7 @@ import { PLACEHOLDER, WEBDAV_SECRET, hasSecret, readSecret, writeSecret } from '
 import { mkdtemp, open, rm } from 'node:fs/promises'
 import { readFile as readFileText } from 'node:fs/promises'
 
-import { CONFIG_FILE, defaultConfig, loadConfig, normalizeAttachmentsRetentionDays, saveConfig, canonicalCwd } from './lib/config.mjs'
+import { CONFIG_FILE, canonicalCwd, defaultConfig, isPullOnlyProject, loadConfig, normalizeAttachmentsRetentionDays, normalizeProjectId, primaryProjectEntry, projectSummaries, saveConfig, validateProjects } from './lib/config.mjs'
 import { encodeSegment, isForkHeader, projectKey, samePath } from './lib/format.mjs'
 import { collectDiagnostics } from './lib/diagnostics.mjs'
 import { HISTORY_FILE, readHistory, localSkipStats, recordRun, removalDetails, subagentStats } from './lib/history.mjs'
@@ -423,7 +423,9 @@ async function checkEnvironment(config) {
     hint: 'Установите Git for Windows (git-scm.com) — без него зеркало не обновить.',
   })
 
-  const projectPath = config?.projects?.[Object.keys(config?.projects ?? {})[0]]?.path
+  // Путь проверяем у основного (writable) проекта: pullOnly-алиасы смотрят на
+  // тот же локальный путь и отдельной проверки не требуют.
+  const projectPath = primaryProjectEntry(config)?.[1]?.path
   const projectOk = typeof projectPath === 'string' && projectPath.length > 0 && existsSync(projectPath)
   checks.push({
     id: 'project',
@@ -888,8 +890,10 @@ async function readState(ctx) {
     }
   }
 
-  const projectEntries = Object.entries(config.projects ?? {})
-  const [projectId, project] = projectEntries[0] ?? [undefined, undefined]
+  // Карточка «Хранилище» показывает основной (writable) проект: pullOnly-алиасы
+  // смотрят на тот же локальный путь и в полях формы не дублируются.
+  const [projectId, project] = primaryProjectEntry(config) ?? [undefined, undefined]
+  const projects = projectSummaries(config)
   const checks = await checkEnvironment(config)
 
   let local = 0
@@ -1075,6 +1079,10 @@ async function readState(ctx) {
       workspace: config.workspace ?? { enabled: true },
       projectId: projectId ?? '',
       projectPath: project?.path ?? '',
+      // P0-3: основной проект пишется этим устройством (pullOnly: false), а
+      // список проектов показывает пометку «только приём» для алиасов.
+      pullOnly: isPullOnlyProject(project),
+      projects,
       // Резерв без секретов: пароль приложения в браузер не отдаём.
       secondary: config.secondary === undefined || config.secondary === null
         ? undefined
@@ -1262,7 +1270,10 @@ async function saveSettings(ctx, payload) {
   const folder = typeof payload.repoDir === 'string' ? payload.repoDir.trim() : config.repoDir
   const projectIdRaw = typeof payload.projectId === 'string' ? payload.projectId.trim() : ''
   const projectPath = typeof payload.projectPath === 'string' ? payload.projectPath.trim() : ''
-  const projectId = (projectIdRaw || 'default').toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
+  const projectId = normalizeProjectId(projectIdRaw === '' ? 'default' : projectIdRaw)
+  // P0-3: «Только принимать (pull-only)» — проект не отправляется. Пометка
+  // хранится в записи config.projects[<id>].pullOnly.
+  const pullOnly = payload.pullOnly === true
 
   config.backend = ['folder', 'yandex', 'webdav'].includes(payload.backend) ? payload.backend : 'git'
   if (config.backend === 'folder') {
@@ -1387,7 +1398,21 @@ async function saveSettings(ctx, payload) {
   if (typeof payload.autoApplyProfile === 'boolean') {
     config.profile = { ...(config.profile ?? { enabled: true }), enabled: true, autoApply: payload.autoApplyProfile }
   }
-  config.projects = { [projectId]: { path: projectPath, title: projectId } }
+  // P0-3: сохраняем маппинг проектов, не растеряв pullOnly-алиасы: форма
+  // редактирует основной проект, остальные записи конфига остаются на месте.
+  // Пометка «только приём» пишется в запись проекта. Два writable-проекта на
+  // один путь — понятная ошибка конфигурации, а не тихая отправка в два зеркала.
+  const projects = { ...(config.projects ?? {}) }
+  const previousPrimary = primaryProjectEntry(config)
+  if (previousPrimary !== undefined && previousPrimary[0] !== projectId) delete projects[previousPrimary[0]]
+  const previousPath = typeof projects[projectId]?.path === 'string' ? projects[projectId].path : ''
+  projects[projectId] = {
+    path: projectPath === '' ? previousPath : projectPath,
+    title: projectId,
+    ...(pullOnly ? { pullOnly: true } : {}),
+  }
+  config.projects = projects
+  validateProjects(config)
   await saveConfig(home, config)
   // Резерв настроен заново или изменён — старый отчёт сверки больше не
   // относится к делу: push в резерв снова требует «Сверить».
@@ -1817,7 +1842,9 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
           errorKind: 'reserve',
         })
       }
-      const entry = Object.values(config.projects ?? {})[0]
+      // Отправляем сессии основного (writable) проекта; pullOnly-проекты push
+      // пропускает внутри движка (pushProjects в lib/sync.mjs).
+      const entry = primaryProjectEntry(config)?.[1]
       const located = await localSessionsFor(ctx, home, entry?.path ?? '')
       result.push = await pushReplicated({ home, config, sessions: located.sessions, confirmPrune, dshVersion })
       messages.push(`отправлено: ${result.push.pushed}${result.push.committed ? ', коммит создан' : ', изменений нет'}`)
@@ -1830,6 +1857,9 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
       if (result.push.childrenMissing?.length) messages.push(`субагентов нет локально: ${result.push.childrenMissing.length} (в зеркале оставлены)`)
       if (result.push.orphansProtected?.length) messages.push(`осиротевших субагентов не удаляем: ${result.push.orphansProtected.length}`)
       if ((result.push.localSkipped ?? 0) > 0) messages.push(`локальных сессий не отправлено: ${result.push.localSkipped}`)
+      if (Array.isArray(result.push.pullOnlySkipped) && result.push.pullOnlySkipped.length > 0) {
+        messages.push(`только приём (pull-only): отправка пропущена — ${result.push.pullOnlySkipped.join(', ')}`)
+      }
       if ((result.push.localMirrorProtected ?? 0) > 0) messages.push(`в зеркале защищено локальных копий: ${result.push.localMirrorProtected}`)
       if (result.push.profile !== undefined) messages.push(`профиль: записей ${result.push.profile.patchEntries ?? 0}`)
       if (result.push.profileError !== undefined) messages.push(`профиль не отправлен: ${result.push.profileError}`)
@@ -1946,6 +1976,9 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
     pull: result.pull
       ? { imported: result.pull.imported, updated: result.pull.updated, conflicts: result.pull.conflicts, attachments: result.pull.attachments?.restored ?? 0, skippedLocal: skipped.pullSkippedLocal, duplicatesSkipped }
       : null,
+    // P0-4: итог сверки импортированных логов с logHash (в панели и sync_status).
+    verify: result.pull?.verify ?? null,
+    pullOnlySkipped: result.push?.pullOnlySkipped,
     push: result.push
       ? { pushed: result.push.pushed, committed: result.push.committed, attachments: result.push.attachments?.added ?? 0, skippedLocal: skipped.pushSkippedLocal, localMirrorProtected: skipped.localMirrorProtected }
       : null,
@@ -3594,11 +3627,19 @@ async function adoptMirrorProjects(ctx, config, pullResult) {
   if (paths.length === 0) return 0
 
   let added = 0
+  // Путь, за которым уже закреплён writable-проект: подхваченное зеркало того
+  // же пути становится pullOnly — иначе два проекта отправляли бы в один путь.
+  const writablePaths = Object.entries(config.projects ?? {})
+    .filter(([, entry]) => !isPullOnlyProject(entry))
+    .map(([, entry]) => (typeof entry?.path === 'string' ? entry.path : ''))
+    .filter(path => path !== '')
   for (const project of projects) {
     if (config.projects?.[project.id] !== undefined) continue
     const path = matchProjectPath(project.id, project.title, paths)
     if (path === undefined) continue
-    config.projects[project.id] = { path, title: project.title }
+    const pullOnly = writablePaths.some(existing => samePath(existing, path))
+    config.projects[project.id] = { path, title: project.title, ...(pullOnly ? { pullOnly: true } : {}) }
+    if (!pullOnly) writablePaths.push(path)
     added += 1
   }
   if (added > 0) await saveConfig(dshHome(), config)

@@ -8,7 +8,16 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { logHashOf, verifyMirror, formatVerifyReport } from '../lib/verify.mjs'
+import { existsSync } from 'node:fs'
+
+import {
+  VERIFY_QUARANTINE_DIR,
+  formatVerifyReport,
+  logHashOf,
+  quarantineIncomingLog,
+  readMirrorLogHash,
+  verifyMirror,
+} from '../lib/verify.mjs'
 
 async function makeMirror() {
   const repoDir = await mkdtemp(join(tmpdir(), 'dsh-verify-'))
@@ -65,5 +74,45 @@ test('старое зеркало без logHash не считается оши�
     assert.equal(result.mismatched.length, 0)
   } finally {
     await rm(repoDir, { recursive: true, force: true })
+  }
+})
+
+// --- проверка при приёме (P0-4) --------------------------------------------
+
+test('readMirrorLogHash: хеш из session.json, пусто для старого/битого зеркала', async () => {
+  const { repoDir, projectId, sessionId, dir } = await makeMirror()
+  try {
+    const bytes = await readFile(join(dir, 'session.v4.jsonl.zstd'))
+    assert.equal(await readMirrorLogHash(repoDir, projectId, sessionId), logHashOf(bytes))
+    assert.equal(await readMirrorLogHash(repoDir, projectId, 'session-нет-такой'), '')
+    await writeFile(join(dir, 'session.json'), JSON.stringify({ id: sessionId }))
+    assert.equal(await readMirrorLogHash(repoDir, projectId, sessionId), '', 'без logHash — пусто, не ошибка')
+    await writeFile(join(dir, 'session.json'), '{битый json')
+    assert.equal(await readMirrorLogHash(repoDir, projectId, sessionId), '')
+  } finally {
+    await rm(repoDir, { recursive: true, force: true })
+  }
+})
+
+test('quarantineIncomingLog: копия и verify.json с ожидаемым/фактическим хешем', async () => {
+  const { repoDir, sessionId, dir } = await makeMirror()
+  const home = await mkdtemp(join(tmpdir(), 'dsh-verify-home-'))
+  try {
+    const bytes = await readFile(join(dir, 'session.v4.jsonl.zstd'))
+    const expected = logHashOf(bytes)
+    const actual = logHashOf(Buffer.concat([bytes, Buffer.from('x')]))
+    const quarantine = await quarantineIncomingLog({ home, projectId: 'harness', sessionId, bytes, expected, actual })
+    assert.equal(existsSync(join(home, 'dsh-sync', VERIFY_QUARANTINE_DIR, 'harness', sessionId, 'session.v4.jsonl.zstd')), true)
+    assert.equal(quarantine, join(home, 'dsh-sync', VERIFY_QUARANTINE_DIR, 'harness', sessionId))
+    const meta = JSON.parse(await readFile(join(quarantine, 'verify.json'), 'utf8'))
+    assert.equal(meta.id, sessionId)
+    assert.equal(meta.projectId, 'harness')
+    assert.equal(meta.expected, expected)
+    assert.equal(meta.actual, actual)
+    assert.equal(meta.size, bytes.length)
+    assert.match(meta.note, /карантин проверки/)
+  } finally {
+    await rm(repoDir, { recursive: true, force: true })
+    await rm(home, { recursive: true, force: true })
   }
 })

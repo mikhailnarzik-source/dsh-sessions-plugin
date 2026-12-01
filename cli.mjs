@@ -14,7 +14,7 @@
 import { join } from 'node:path'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { loadConfig, normalizeProjectId, resolveDshHome, saveConfig } from './lib/config.mjs'
+import { loadConfig, normalizeProjectId, resolveDshHome, saveConfig, validateProjects } from './lib/config.mjs'
 import { listLocalSessions, listMirrorSessions, sessionsOfProject } from './lib/store.mjs'
 import { pull, push, applyDeletions, collectDuplicateGroups } from './lib/sync.mjs'
 import { buildPlan } from './lib/plan.mjs'
@@ -38,7 +38,7 @@ function parseArgs(argv) {
   const positional = []
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === '--dry-run' || arg === '--prune' || arg === '--no-prune' || arg === '--attachments' || arg === '--save' || arg === '--confirm') {
+    if (arg === '--dry-run' || arg === '--prune' || arg === '--no-prune' || arg === '--attachments' || arg === '--save' || arg === '--confirm' || arg === '--pull-only') {
       opts[arg.slice(2)] = true
       continue
     }
@@ -92,11 +92,17 @@ async function cmdProject(sub, rest, opts) {
 
   if (sub === 'add') {
     const id = normalizeProjectId(rest[0] ?? '')
-    const path = opts.path
-    if (!path) throw new Error('нужен --path <локальный путь проекта>')
-    config.projects[id] = { path, title: opts.title ?? id }
+    const path = typeof opts.path === 'string' ? opts.path.trim() : ''
+    if (path === '') throw new Error('нужен --path <локальный путь проекта>')
+    // P0-3: --pull-only — проект только принимается, push в него не отправляет.
+    // На один локальный путь допустим один writable-проект; остальные могут
+    // смотреть на тот же путь только как pull-only (проверка — validateProjects).
+    const entry = { path, title: opts.title ?? id }
+    if (opts['pull-only'] === true) entry.pullOnly = true
+    config.projects[id] = entry
+    validateProjects(config)
     await saveConfig(dshHome, config)
-    console.log(`проект ${id} → ${path}`)
+    console.log(`проект ${id} → ${path}${entry.pullOnly === true ? ' — только приём (pull-only)' : ''}`)
     return
   }
 
@@ -109,12 +115,13 @@ async function cmdProject(sub, rest, opts) {
   }
 
   if (Object.keys(config.projects).length === 0) {
-    console.log('проекты не настроены: dsh-sync project add <id> --path <путь>')
+    console.log('проекты не настроены: dsh-sync project add <id> --path <путь> [--pull-only]')
     return
   }
   console.log('проекты:')
   for (const [id, entry] of Object.entries(config.projects)) {
-    console.log(`  ${id.padEnd(24)} ${entry.path}${entry.title && entry.title !== id ? `  (${entry.title})` : ''}`)
+    const badge = entry?.pullOnly === true ? '  · только приём (pull-only)' : ''
+    console.log(`  ${id.padEnd(24)} ${entry.path}${entry.title && entry.title !== id ? `  (${entry.title})` : ''}${badge}`)
   }
 }
 
@@ -327,6 +334,11 @@ async function cmdStatus(opts) {
     if ((lastRun?.skippedLocal ?? 0) > 0) {
       console.log(`локальных сессий пропущено: ${lastRun.skippedLocal}${(lastRun.localMirrorProtected ?? 0) > 0 ? ` (копий в зеркале защищено: ${lastRun.localMirrorProtected})` : ''}`)
     }
+    // P0-4: сколько логов при приёме не совпало с logHash (карантин проверки).
+    const mismatched = Number(lastRun?.verify?.mismatchedCount ?? 0) || 0
+    if (mismatched > 0) {
+      console.log(`логов с расхождением logHash (не приняты, в карантине проверки): ${mismatched}`)
+    }
   } catch {
     // истории ещё нет — не ошибка
   }
@@ -338,7 +350,8 @@ async function cmdStatus(opts) {
     const mirrorIds = new Set(mirrored.map(s => s.id))
     const onlyLocal = mine.filter(s => !mirrorIds.has(s.id)).length
     const onlyMirror = mirrored.filter(s => !localIds.has(s.id)).length
-    console.log(`${id}  (${entry.path})`)
+    const badge = entry?.pullOnly === true ? '  · только приём (pull-only)' : ''
+    console.log(`${id}  (${entry.path})${badge}`)
     console.log(`  локально: ${mine.length}, в зеркале: ${mirrored.length}, только локально: ${onlyLocal}, только в зеркале: ${onlyMirror}`)
   }
 }
@@ -560,6 +573,9 @@ async function main() {
       const result = await push({ home: dshHome, config, project: opts.project, prune: opts['no-prune'] ? false : true })
       console.log(`отправлено сессий: ${result.pushed}`)
       console.log(`удалено в зеркале: ${result.removed}`)
+      if (Array.isArray(result.pullOnlySkipped) && result.pullOnlySkipped.length > 0) {
+        console.log(`только приём (pull-only), не отправлено: ${result.pullOnlySkipped.join(', ')}`)
+      }
       const skippedDeletions = result.skippedDeletions?.removed ?? 0
       if (skippedDeletions > 0) {
         console.log(`удалений ждёт подтверждения: ${skippedDeletions} (ничего не удалено)`)
@@ -599,8 +615,8 @@ async function main() {
 
   console.log('использование:')
   console.log('  dsh-sync init --backend git|folder --repo <каталог> [--remote <git-url>] [--branch main]')
-  console.log('  dsh-sync project add <id> --path <локальный путь> [--title <название>]')
-  console.log('  dsh-sync project list | remove <id>')
+  console.log('  dsh-sync project add <id> --path <локальный путь> [--title <название>] [--pull-only]')
+  console.log('  dsh-sync project list | remove <id> — --pull-only: проект только принимается')
   console.log('  dsh-sync status')
   console.log('  dsh-sync diagnostics [--save]')
   console.log('  dsh-sync verify [--project <id>] — сверить логи зеркала с logHash')
@@ -622,6 +638,7 @@ async function main() {
   console.log('  dsh-sync init --backend git --remote git@github.com:me/dsh-sessions.git')
   console.log('  dsh-sync init --backend folder --repo "C:\\Users\\me\\YandexDisk\\dsh-sync"')
   console.log('  dsh-sync project add myproject --path "C:\\work\\my-project"')
+  console.log('  dsh-sync project add harness --path "J:\\Harness" --pull-only')
   process.exitCode = 2
 }
 

@@ -19,8 +19,11 @@ import {
   logRelation,
   mergeChildren,
   numericVersionDiff,
+  pullProjects,
+  pushProjects,
   selectedProjects,
 } from '../lib/plan-utils.mjs'
+import { validateProjects } from '../lib/config.mjs'
 
 const PLAN_PATH = fileURLToPath(new URL('../lib/plan.mjs', import.meta.url))
 const SYNC_PATH = fileURLToPath(new URL('../lib/sync.mjs', import.meta.url))
@@ -120,6 +123,49 @@ test('selectedProjects: все проекты, фильтр и понятная 
   // Старый/битый конфиг без projects: проектов нет, а не падение.
   assert.deepEqual(selectedProjects({}, undefined), [])
   assert.deepEqual(selectedProjects(undefined, undefined), [])
+})
+
+test('selectedProjects: направление push пропускает pullOnly, pull/all видят все', () => {
+  const config = {
+    projects: {
+      main: { path: 'E:\\Harness' },
+      home: { path: 'E:\\Harness', pullOnly: true },
+      other: { path: 'D:\\Other' },
+    },
+  }
+  assert.deepEqual(pushProjects(config, undefined).map(([id]) => id), ['main', 'other'])
+  assert.deepEqual(pullProjects(config, undefined).map(([id]) => id), ['main', 'home', 'other'])
+  assert.deepEqual(selectedProjects(config, undefined, 'all').map(([id]) => id), ['main', 'home', 'other'])
+  // pullOnly-проект можно принять явным фильтром, но не отправить.
+  assert.deepEqual(pullProjects(config, 'home').map(([id]) => id), ['home'])
+  assert.throws(() => pushProjects(config, 'home'), /только приём/)
+  // Обратная совместимость: нет поля pullOnly — проект отправляется.
+  assert.deepEqual(pushProjects({ projects: { solo: { path: 'X' } } }, undefined).map(([id]) => id), ['solo'])
+})
+
+test('validateProjects: один writable на путь, pullOnly-алиасы допустимы', () => {
+  const valid = {
+    projects: {
+      'deepseek-harness': { path: 'E:\\DeepSeek Harness' },
+      harness: { path: 'E:\\DeepSeek Harness', pullOnly: true },
+      'harness-2': { path: 'E:\\DeepSeek Harness', pullOnly: true },
+    },
+  }
+  assert.equal(validateProjects(valid).length, 1)
+  // Одиночный writable, в том числе без поля pullOnly, тоже валиден.
+  assert.equal(validateProjects({ projects: { one: { path: 'C:\\Work' } } }).length, 1)
+  // Несколько writable на один путь — понятная ошибка конфигурации, а не
+  // тихая отправка сессий в два зеркала.
+  const invalid = {
+    projects: {
+      first: { path: 'E:\\DeepSeek Harness' },
+      second: { path: 'E:\\DeepSeek Harness' },
+    },
+  }
+  assert.throws(() => validateProjects(invalid), /указывают на один локальный путь/)
+  assert.throws(() => pushProjects(invalid, undefined), /указывают на один локальный путь/)
+  // pull/plan при такой конфигурации не падают: читать можно из обоих зеркал.
+  assert.equal(pullProjects(invalid, undefined).length, 2)
 })
 
 // --- версии -----------------------------------------------------------------

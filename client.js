@@ -807,7 +807,7 @@
     const current = draft ?? {};
     const stored = saved ?? {};
     const same = (left, right) => String(left ?? "") === String(right ?? "");
-    return !(same(current.backend ?? "git", stored.backend ?? "git") && same(current.branch ?? "main", stored.branch ?? "main") && same(current.remote, stored.remote) && same(current.repoDir, stored.repoDir) && same(current.projectPath, stored.projectPath) && same(current.projectId, stored.projectId) && current.attachments === true === (stored.attachments === true) && Number(clampRetentionDays(current.attachmentsRetentionDays, stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS)) === Number(clampRetentionDays(stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS)));
+    return !(same(current.backend ?? "git", stored.backend ?? "git") && same(current.branch ?? "main", stored.branch ?? "main") && same(current.remote, stored.remote) && same(current.repoDir, stored.repoDir) && same(current.projectPath, stored.projectPath) && same(current.projectId, stored.projectId) && current.pullOnly === true === (stored.pullOnly === true) && current.attachments === true === (stored.attachments === true) && Number(clampRetentionDays(current.attachmentsRetentionDays, stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS)) === Number(clampRetentionDays(stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS)));
   }
   function clampRetentionDays(value, fallback = ATTACHMENTS_RETENTION_DEFAULT_DAYS) {
     const base = Number.isFinite(Number(fallback)) ? Math.min(ATTACHMENTS_RETENTION_MAX_DAYS, Math.max(0, Math.trunc(Number(fallback)))) : ATTACHMENTS_RETENTION_DEFAULT_DAYS;
@@ -1142,7 +1142,7 @@
       const [updateNote, setUpdateNote] = React.useState("");
       const [probe, setProbe] = React.useState(null);
       const [secondaryProbe, setSecondaryProbe] = React.useState(null);
-      const [draft, setDraft] = React.useState(() => ({ backend: "git", branch: "main", remote: "", repoDir: "", yandexToken: "", yandexPath: "dsh-sync", webdavLogin: "", webdavPassword: "", webdavPath: "dsh-sync", secondaryBackend: "none", secondaryRemote: "", secondaryLogin: "", secondaryPassword: "", secondaryPath: "dsh-sync", secondaryFolder: "", projectPath: "", projectId: "", attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, autoUpdate: false, useExternal: true, ...cardHooks.draft() ?? {} }));
+      const [draft, setDraft] = React.useState(() => ({ backend: "git", branch: "main", remote: "", repoDir: "", yandexToken: "", yandexPath: "dsh-sync", webdavLogin: "", webdavPassword: "", webdavPath: "dsh-sync", secondaryBackend: "none", secondaryRemote: "", secondaryLogin: "", secondaryPassword: "", secondaryPath: "dsh-sync", secondaryFolder: "", projectPath: "", projectId: "", pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, autoUpdate: false, useExternal: true, ...cardHooks.draft() ?? {} }));
       const [touched, setTouched] = React.useState(cardHooks.touched());
       React.useEffect(() => {
         let alive = true;
@@ -1186,6 +1186,7 @@
           repoDir: data.config.repoDir ?? "",
           projectPath: data.config.projectPath ?? "",
           projectId: data.config.projectId ?? "",
+          pullOnly: data.config.pullOnly === true,
           attachments: data.config.attachments === true,
           attachmentsRetentionDays: clampRetentionDays(data.config.attachmentsRetentionDays),
           autoUpdate: data.config.autoUpdate === true,
@@ -1202,7 +1203,7 @@
           secondaryFolder: data.config.secondary?.folderDir ?? data.secondary?.folderDir ?? "",
           useExternal: data.config.useExternal !== false
         });
-      }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.useExternal, touched]);
+      }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.pullOnly, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.useExternal, touched]);
       if (view === "summary") {
         const status2 = data?.status;
         const ready = data?.ready === true;
@@ -1437,6 +1438,8 @@
       const secondaryDirty = activeSecondaryBackend !== (secondary?.backend ?? "none") || activeSecondaryBackend === "folder" && activeSecondaryFolder !== (secondary?.folderDir ?? "") || activeSecondaryBackend === "webdav" && (activeSecondaryLogin !== (savedSecondary.webdavLogin ?? "") || activeSecondaryPath !== (savedSecondary.webdavPath ?? "dsh-sync")) || activeSecondaryBackend === "git" && activeSecondaryRemote !== (savedSecondary.remote ?? "");
       const savedConfig = data?.config ?? {};
       const storageDirty = touched && storageDirtyOf(draft, savedConfig);
+      const configuredProjects = Array.isArray(savedConfig.projects) ? savedConfig.projects : [];
+      const pullOnlyChecked = touched ? draft.pullOnly === true : savedConfig.pullOnly === true;
       const reserveState = reserveStatusOf({
         secondary,
         activeBackend: activeSecondaryBackend,
@@ -1617,6 +1620,29 @@
               onChange: (event) => set({ projectId: event.target.value })
             })
           ),
+          // P0-3: проект может быть «только приём» — второе зеркало того же
+          // локального пути, из которого сессии принимаются, но не отправляются.
+          h(
+            "label",
+            { style: S.checkboxRow, title: "Проект только принимается: push в него не отправляет сессии с этого устройства." },
+            h("input", {
+              type: "checkbox",
+              checked: pullOnlyChecked,
+              onChange: (event) => set({ pullOnly: event.target.checked })
+            }),
+            h("span", null, "Только принимать (pull-only)")
+          ),
+          configuredProjects.length > 0 ? h(
+            "div",
+            { style: { ...S.field, gap: 6 } },
+            h("span", { style: S.label }, "Проекты в настройках"),
+            ...configuredProjects.map((project) => h(
+              "div",
+              { key: project.id, style: { ...S.row, justifyContent: "space-between", gap: 8 } },
+              h("span", { style: { fontSize: 12.5 } }, `${project.id} → ${project.path || "(путь не задан)"}`),
+              project.pullOnly === true ? h("span", { style: S.badge }, "только приём") : null
+            ))
+          ) : null,
           draft.backend === "git" ? h(
             "label",
             { style: S.field },

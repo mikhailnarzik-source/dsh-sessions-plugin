@@ -120,6 +120,8 @@ import { shortSha, shortSessionId } from './format.mjs';
         && same(current.repoDir, stored.repoDir)
         && same(current.projectPath, stored.projectPath)
         && same(current.projectId, stored.projectId)
+        // P0-3: пометка «только принимать (pull-only)» — часть настроек проекта.
+        && (current.pullOnly === true) === (stored.pullOnly === true)
         && (current.attachments === true) === (stored.attachments === true)
         // Срок вложений: пустое поле в черновике не считается изменением.
         && Number(clampRetentionDays(current.attachmentsRetentionDays, stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS))
@@ -551,7 +553,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         const [probe, setProbe] = React.useState(null);
         // Результат лёгкой сверки резерва («Сверить» → secondary-probe).
         const [secondaryProbe, setSecondaryProbe] = React.useState(null);
-        const [draft, setDraft] = React.useState(() => ({ backend: 'git', branch: 'main', remote: '', repoDir: '', yandexToken: '', yandexPath: 'dsh-sync', webdavLogin: '', webdavPassword: '', webdavPath: 'dsh-sync', secondaryBackend: 'none', secondaryRemote: '', secondaryLogin: '', secondaryPassword: '', secondaryPath: 'dsh-sync', secondaryFolder: '', projectPath: '', projectId: '', attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, autoUpdate: false, useExternal: true, ...(cardHooks.draft() ?? {}) }));
+        const [draft, setDraft] = React.useState(() => ({ backend: 'git', branch: 'main', remote: '', repoDir: '', yandexToken: '', yandexPath: 'dsh-sync', webdavLogin: '', webdavPassword: '', webdavPath: 'dsh-sync', secondaryBackend: 'none', secondaryRemote: '', secondaryLogin: '', secondaryPassword: '', secondaryPath: 'dsh-sync', secondaryFolder: '', projectPath: '', projectId: '', pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, autoUpdate: false, useExternal: true, ...(cardHooks.draft() ?? {}) }));
         const [touched, setTouched] = React.useState(cardHooks.touched());
 
         React.useEffect(() => {
@@ -599,6 +601,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             repoDir: data.config.repoDir ?? '',
             projectPath: data.config.projectPath ?? '',
             projectId: data.config.projectId ?? '',
+            pullOnly: data.config.pullOnly === true,
             attachments: data.config.attachments === true,
             attachmentsRetentionDays: clampRetentionDays(data.config.attachmentsRetentionDays),
             autoUpdate: data.config.autoUpdate === true,
@@ -615,7 +618,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             secondaryFolder: data.config.secondary?.folderDir ?? data.secondary?.folderDir ?? '',
             useExternal: data.config.useExternal !== false,
           });
-        }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.useExternal, touched]);
+        }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.pullOnly, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.useExternal, touched]);
 
         if (view === 'summary') {
           const status = data?.status;
@@ -925,6 +928,10 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         // «Хранилище»: черновик отличается от сохранённых настроек.
         const savedConfig = data?.config ?? {};
         const storageDirty = touched && storageDirtyOf(draft, savedConfig);
+        // P0-3: проекты из /state — для списка с пометкой «только приём»;
+        // чекбокс показывает сохранённое значение, пока черновик не трогали.
+        const configuredProjects = Array.isArray(savedConfig.projects) ? savedConfig.projects : [];
+        const pullOnlyChecked = touched ? draft.pullOnly === true : savedConfig.pullOnly === true;
         // Статус резерва для бейджа: не включён / не сохранён / не сверен /
         // сверен / ошибка.
         const reserveState = reserveStatusOf({
@@ -1127,6 +1134,33 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                 onChange: (event) => set({ projectId: event.target.value }),
               }),
             ),
+            // P0-3: проект может быть «только приём» — второе зеркало того же
+            // локального пути, из которого сессии принимаются, но не отправляются.
+            h(
+              'label',
+              { style: S.checkboxRow, title: 'Проект только принимается: push в него не отправляет сессии с этого устройства.' },
+              h('input', {
+                type: 'checkbox',
+                checked: pullOnlyChecked,
+                onChange: (event) => set({ pullOnly: event.target.checked }),
+              }),
+              h('span', null, 'Только принимать (pull-only)'),
+            ),
+            configuredProjects.length > 0
+              ? h(
+                  'div',
+                  { style: { ...S.field, gap: 6 } },
+                  h('span', { style: S.label }, 'Проекты в настройках'),
+                  ...configuredProjects.map((project) => h(
+                    'div',
+                    { key: project.id, style: { ...S.row, justifyContent: 'space-between', gap: 8 } },
+                    h('span', { style: { fontSize: 12.5 } }, `${project.id} → ${project.path || '(путь не задан)'}`),
+                    project.pullOnly === true
+                      ? h('span', { style: S.badge }, 'только приём')
+                      : null,
+                  )),
+                )
+              : null,
             draft.backend === 'git'
               ? h(
                   'label',

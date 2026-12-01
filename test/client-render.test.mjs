@@ -73,6 +73,11 @@ const readyState = {
     remote: 'https://github.com/user/dsh-sessions.git',
     projectPath: 'C:\\work\\project',
     projectId: 'harness',
+    pullOnly: false,
+    projects: [
+      { id: 'harness', path: 'C:\\work\\project', title: 'harness', pullOnly: false },
+      { id: 'home-alias', path: 'C:\\work\\project', title: 'home-alias', pullOnly: true },
+    ],
     attachments: true,
     autoUpdate: true,
     secondary: { backend: 'folder', folderDir: 'C:\\cloud\\dsh-sync-backup' },
@@ -284,6 +289,25 @@ test('поле «Хранить вложения в облаке (дней)»: 0
   assert.equal(clamp(12.9), 12)
   assert.equal(clamp(''), 30, 'пустое поле не сбрасывает настройку')
   assert.equal(clamp('abc', 7), 7, 'нечисловое — сохранённое значение')
+})
+
+test('P0-3: чекбокс «Только принимать (pull-only)» и список проектов с пометкой', () => {
+  const storage = nodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
+  assert.ok(storage, 'карточка «Хранилище»')
+  const storageNodes = walk(storage)
+  const storageText = storageNodes.map(textOf).join('\n')
+  // Чекбокс в форме проекта: по умолчанию выключен (config.pullOnly === false).
+  const pullOnlyLabel = storageNodes.find((node) => node.type === 'label'
+    && textOf(node).includes('Только принимать (pull-only)'))
+  assert.ok(pullOnlyLabel, 'чекбокс «Только принимать (pull-only)» на месте')
+  const checkbox = walk(pullOnlyLabel).find((node) => node.type === 'input' && node.props?.type === 'checkbox')
+  assert.ok(checkbox, 'чекбокс — настоящий input[type=checkbox]')
+  assert.equal(checkbox.props.checked, false, 'для writable-проекта выключен')
+  // Список проектов: путь и пометка «только приём» у pullOnly-алиаса.
+  assert.match(storageText, /Проекты в настройках/, 'список проектов в карточке')
+  assert.match(storageText, /harness/, 'основной проект в списке')
+  assert.match(storageText, /home-alias/, 'pullOnly-алиас в списке')
+  assert.match(storageText, /только приём/, 'пометка «только приём» у алиаса')
 })
 
 test('секции-карточки с заголовками и единым оформлением', () => {
