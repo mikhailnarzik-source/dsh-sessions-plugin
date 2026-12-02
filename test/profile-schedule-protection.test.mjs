@@ -328,3 +328,70 @@ test('битый schedule.json: применение не падает и нич
     await cleanup(envA, envB)
   }
 })
+
+async function writeTaskLedger(home, deleted) {
+  await mkdir(join(home, 'dsh-sync'), { recursive: true })
+  await writeFile(join(home, 'dsh-sync', 'task-deletions.json'), `${JSON.stringify({
+    version: 1,
+    known: {},
+    deleted,
+    updatedAt: new Date().toISOString(),
+  }, null, 2)}\n`, 'utf8')
+}
+
+test('намеренно удалённая задача не воскресает, а необъяснимая потеря — восстанавливается', async () => {
+  const env = await makeEnv('intent-mixed', { schedule: localFiveTasks() })
+  try {
+    const snapshot = await readScheduleSnapshot({ home: env.home })
+    const rest = {
+      'e-1': scheduleTask('e-1', { status: 'ended' }),
+      'e-2': scheduleTask('e-2', { status: 'ended' }),
+      'e-3': scheduleTask('e-3', { status: 'ended' }),
+    }
+    // Применение профиля убрало обе активные задачи, но a-2 пользователь удалил намеренно.
+    await writeSchedule(env.home, rest)
+    await writeTaskLedger(env.home, { 'a-2': '2026-12-02T10:00:00.000Z' })
+
+    const protection = await protectScheduleTasks({ home: env.home, snapshot })
+    assert.equal(protection.lostActive, 1, 'необъяснимая потеря только a-1')
+    assert.equal(protection.intentionalDeletions, 1, 'a-2 помечена как намеренное удаление')
+    assert.equal(protection.restored, 1, 'восстановлена только a-1')
+    const store = await readSchedule(env.home)
+    assert.equal(store.tables.tasks['a-1']?.record?.id, 'a-1', 'a-1 вернулась')
+    assert.equal(store.tables.tasks['a-2'], undefined, 'a-2 не воскресла')
+    const warnings = protection.warnings.join(' ')
+    assert.match(warnings, /удалено намеренно/)
+    assert.match(warnings, /потеряно активных задач: 1/)
+  } finally {
+    await cleanup(env)
+  }
+})
+
+test('все потерянные задачи удалены намеренно — ничего не восстанавливаем и не пугаем потерей', async () => {
+  const env = await makeEnv('intent-all', { schedule: localFiveTasks() })
+  try {
+    const snapshot = await readScheduleSnapshot({ home: env.home })
+    const rest = {
+      'e-1': scheduleTask('e-1', { status: 'ended' }),
+      'e-2': scheduleTask('e-2', { status: 'ended' }),
+      'e-3': scheduleTask('e-3', { status: 'ended' }),
+    }
+    await writeSchedule(env.home, rest)
+    await writeTaskLedger(env.home, {
+      'a-1': '2026-12-02T10:00:00.000Z',
+      'a-2': '2026-12-02T10:00:00.000Z',
+    })
+
+    const protection = await protectScheduleTasks({ home: env.home, snapshot })
+    assert.equal(protection.lostActive, 0, 'потерянных «необъяснимых» активных нет')
+    assert.equal(protection.intentionalDeletions, 2)
+    assert.equal(protection.restored, 0)
+    const store = await readSchedule(env.home)
+    assert.equal(store.tables.tasks['a-1'], undefined, 'a-1 не восстановлена')
+    assert.equal(store.tables.tasks['a-2'], undefined, 'a-2 не восстановлена')
+    assert.match(protection.warnings.join(' '), /удалено намеренно: 2/)
+    assert.equal((await scheduleBackups(env.home)).length, 0, 'бэкап не нужен: восстанавливать нечего')
+  } finally {
+    await cleanup(env)
+  }
+})
