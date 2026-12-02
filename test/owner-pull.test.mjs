@@ -101,7 +101,7 @@ test('владелец дописал лог — не-владелец прим�
   }
 })
 
-test('развилка (обе стороны дописали разное) при правиле владельца — конфликт, локальное цело', async () => {
+test('на не-владельце развилка: версия владельца применяется, локальная ветка уходит в бэкап', async () => {
   const env = await makeEnv()
   try {
     const id = `session-${randomUUID()}`
@@ -123,10 +123,40 @@ test('развилка (обе стороны дописали разное) п�
     assert.equal(pushedOwner.pushed, 1, 'владелец отправил свою ветку')
 
     const result = await pull({ home: env.homeReader, config: env.configReader })
-    assert.ok(result.conflicts >= 1, 'развилка остаётся конфликтом')
-    assert.equal(result.updated, 0, 'ничего не применено поверх локальной версии')
+    assert.equal(result.conflicts, 0, 'для не-владельца это не конфликт, а чтение сессии владельца')
+    assert.equal(result.updated, 1, 'применена версия владельца')
     const after = await readFile(localFile)
-    assert.deepEqual(Buffer.from(after), Buffer.from(localNext), 'локальная версия не тронута')
+    assert.deepEqual(Buffer.from(splitLog(after).tail), Buffer.from(splitLog(ownerNext).tail), 'локальная копия = версия владельца')
+  } finally {
+    await rm(env.root, { recursive: true, force: true })
+  }
+})
+
+test('владелец видит чужое дополнение — конфликт, локальная версия цела', async () => {
+  const env = await makeEnv()
+  try {
+    const id = `session-${randomUUID()}`
+    await writeSession(env.homeOwner, env.pathOwner, id, makeLog(headerFor(env.pathOwner, id), [{ type: 'text', seq: 0 }]))
+    await push({ home: env.homeOwner, config: env.configOwner })
+    await pull({ home: env.homeReader, config: env.configReader })
+
+    // Читатель без правила дописывает и отправляет — чужое изменение.
+    const readerFile = join(localSessionDir(env.homeReader, env.pathReader, id), 'session.v4.jsonl.zstd')
+    const readerNext = Buffer.concat([await readFile(readerFile), zstdCompressSync(Buffer.from(`${JSON.stringify({ type: 'text', seq: 5 })}\n`))])
+    await writeFile(readerFile, readerNext)
+    const pushedForeign = await push({ home: env.homeReader, config: env.configReader })
+    assert.equal(pushedForeign.pushed, 1, 'у читателя нет правила — push прошёл')
+
+    const ownerFile = join(localSessionDir(env.homeOwner, env.pathOwner, id), 'session.v4.jsonl.zstd')
+    const ownerBefore = await readFile(ownerFile)
+    await writeRules(env.homeOwner, id, { ownerDevice: 'device-owner' })
+    const result = await pull({ home: env.homeOwner, config: env.configOwner })
+    assert.ok(result.conflicts >= 1, 'владелец не применяет чужое изменение')
+    const conflict = result.conflictDetails.find(item => item.id === id && item.kind === 'rule-owner')
+    assert.ok(conflict, 'метка rule-owner')
+    assert.match(conflict.message, /не владельцем/)
+    const after = await readFile(ownerFile)
+    assert.deepEqual(Buffer.from(after), Buffer.from(ownerBefore), 'локальная версия владельца не тронута')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }

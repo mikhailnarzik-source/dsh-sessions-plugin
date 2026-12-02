@@ -264,7 +264,7 @@ test("Q2b archive: syncMode 'local' не пускает сессию в зерк
 
 // --- Q3: чужое изменение в pull — warning + конфликт, без перезаписи ---------
 
-test('Q3 pull: дополнение владельца применяется, развилка — конфликт', async () => {
+test('Q3 pull: дополнение владельца применяется не-владельцем; чужое — конфликт у владельца', async () => {
   const env = await makeEnvironment()
   try {
     // Часть 1: A — владелец, дописал лог и отправил. B (не владелец) принимает
@@ -290,30 +290,27 @@ test('Q3 pull: дополнение владельца применяется, �
     assert.notDeepEqual(onBAfter, onBBefore, 'локальная копия B обновилась')
     assert.match(splitLog(onBAfter).tail.toString('utf8'), /"seq":1/)
 
-    // Часть 2: настоящая развилка — обе стороны дописали разное. Правило
-    // владельца фиксирует конфликт и оставляет локальную версию.
+    // Часть 2: чужое дополнение на устройстве-владельце — конфликт, локальное
+    // не перезаписывается. B без правила дописывает и отправляет; A — владелец.
     const id2 = `session-${randomUUID()}`
     await writeSession(env.homeA, env.projectPathA, id2, makeLog(headerFor(env.projectPathA, id2), [{ seq: 0 }]))
     await push({ home: env.homeA, config: env.configA })
     await pull({ home: env.homeB, config: env.configB })
-    await saveRule(env.homeA, id2, { ownerDevice: 'device-a' })
-    await saveRule(env.homeB, id2, { ownerDevice: 'device-a' })
 
     const localB = await readFile(localLog(env, env.homeB, env.projectPathB, id2))
-    const localB2 = appendEvent(localB, { seq: 10 })
-    await writeFile(localLog(env, env.homeB, env.projectPathB, id2), localB2)
-    const localA = await readFile(localLog(env, env.homeA, env.projectPathA, id2))
-    await writeFile(localLog(env, env.homeA, env.projectPathA, id2), appendEvent(localA, { seq: 20 }))
-    const pushedA2 = await push({ home: env.homeA, config: env.configA })
-    assert.equal(pushedA2.pushed, 1, 'владелец отправил свою ветку')
+    await writeFile(localLog(env, env.homeB, env.projectPathB, id2), appendEvent(localB, { seq: 10 }))
+    const pushedB = await push({ home: env.homeB, config: env.configB })
+    assert.equal(pushedB.pushed, 1, 'B без правила отправляет копию')
 
-    const pulledDiverged = await pull({ home: env.homeB, config: env.configB })
-    assert.equal(pulledDiverged.updated, 0, 'поверх локальной ветки ничего не применено')
+    await saveRule(env.homeA, id2, { ownerDevice: 'device-a' })
+    const localABefore = await readFile(localLog(env, env.homeA, env.projectPathA, id2))
+    const pulledDiverged = await pull({ home: env.homeA, config: env.configA })
+    assert.equal(pulledDiverged.updated, 0, 'поверх локальной версии владельца ничего не применено')
     const conflict = pulledDiverged.conflictDetails.find(item => item.id === id2 && item.kind === 'rule-owner')
-    assert.ok(conflict, 'развилка помечена конфликтом rule-owner')
+    assert.ok(conflict, 'метка конфликта rule-owner')
     assert.equal(conflict.ownerDevice, 'device-a')
-    const afterB = await readFile(localLog(env, env.homeB, env.projectPathB, id2))
-    assert.deepEqual(Buffer.from(afterB), Buffer.from(localB2), 'локальная ветка не тронута')
+    const afterA = await readFile(localLog(env, env.homeA, env.projectPathA, id2))
+    assert.deepEqual(Buffer.from(afterA), Buffer.from(localABefore), 'локальная версия владельца не тронута')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }
