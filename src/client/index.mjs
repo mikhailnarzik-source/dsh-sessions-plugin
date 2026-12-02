@@ -361,7 +361,7 @@ window.__ModuleLoader__.load({
     // Внутренний крючок для headless-тестов (`npm test`): позволяет отрисовать
     // список сессий с данными без настоящего React и сети. На поведение
     // интерфейса не влияет и ничего не регистрирует в DSH.
-    exports.__test = makeTestApi({ store, hooks, labels, sessions, rules, modes, icons, deleteClient });
+    exports.__test = makeTestApi({ store, hooks, labels, sessions, rules, modes, icons, deleteClient, actions });
     return module.exports;
   },
 });

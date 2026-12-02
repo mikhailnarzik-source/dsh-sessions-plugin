@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { zstdCompressSync } from 'node:zlib'
 
-import { defaultConfig, saveConfig } from '../lib/config.mjs'
+import { defaultConfig, loadConfig, saveConfig } from '../lib/config.mjs'
 import {
   MIRROR_CACHE_LIMIT,
   clearMirrorCache,
@@ -609,7 +609,8 @@ const STATE_KEYS = [
   'suggestedFolder', 'suggestedSecondaryFolder', 'version', 'workspace',
 ]
 const STATE_CONFIG_KEYS = [
-  'attachments', 'attachmentsRetentionDays', 'backend', 'blankQuarantineHours', 'branch', 'gc', 'profile', 'projectId', 'projectPath',
+  // A4: alerts {enabled, notify} — уведомления об ошибках через dsh-notify.
+  'alerts', 'attachments', 'attachmentsRetentionDays', 'backend', 'blankQuarantineHours', 'branch', 'gc', 'profile', 'projectId', 'projectPath',
   'projects', 'pullOnly', 'remote',
   'repoDir', 'sync', 'useExternal', 'workspace',
 ]
@@ -826,6 +827,50 @@ test('P0-3: сохранение настроек не теряет pullOnly-а�
     assert.equal(config.projects['home-alias'].pullOnly, true)
     const after = await boot.call('/api/dsh-sync/state')
     assert.equal(after.body.config.pullOnly, true, '/state видит пометку основного проекта')
+  } finally {
+    boot.dispose()
+    await env.cleanup()
+  }
+})
+
+// --- A4: alerts.notify — нормализация конфига и /state ----------------------
+
+test('A4: старый конфиг без alerts.notify получает true, явное false сохраняется', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-notify-config-'))
+  const home = join(root, 'home')
+  await mkdir(home, { recursive: true })
+  try {
+    // Старый конфиг вообще без блока alerts: уведомления включены по умолчанию.
+    await writeFile(join(home, 'dsh-sync.json'), JSON.stringify({ backend: 'folder', autoSync: { enabled: false, version: 2 } }))
+    const fresh = await loadConfig(home)
+    assert.deepEqual(fresh.alerts, { enabled: true, errorStreak: 2, notify: true }, 'default: notify true')
+    // Явное false сохраняется, остальные поля алертов не теряются.
+    await writeFile(join(home, 'dsh-sync.json'), JSON.stringify({ backend: 'folder', autoSync: { enabled: false, version: 2 }, alerts: { errorStreak: 3, notify: false } }))
+    const disabled = await loadConfig(home)
+    assert.deepEqual(disabled.alerts, { enabled: true, errorStreak: 3, notify: false }, 'notify=false сохранён')
+    // defaultConfig тоже знает про поле.
+    assert.equal(defaultConfig(home).alerts.notify, true)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('A4: /state отдаёт alerts, сохранение alertsNotify выключает уведомления', async () => {
+  const env = await makeEnvironment({ local: 1, mirror: 0 })
+  const boot = await bootPlugin({ home: env.home, persistence: env.persistence })
+  try {
+    const initial = await boot.call('/api/dsh-sync/state')
+    assert.equal(initial.status, 200)
+    assert.deepEqual(initial.body.config.alerts, { enabled: true, notify: true }, '/state отдаёт alerts.notify')
+    // Галка «Уведомлять об ошибках синхронизации» — часть сохранения настроек.
+    const saved = await boot.call('/api/dsh-sync/config', { alertsNotify: false })
+    assert.equal(saved.status, 200)
+    assert.deepEqual(saved.body.config.alerts, { enabled: true, notify: false })
+    const file = JSON.parse(await readFile(join(env.home, 'dsh-sync.json'), 'utf8'))
+    assert.equal(file.alerts.notify, false, 'notify=false записан в dsh-sync.json')
+    assert.equal(file.alerts.enabled, true, 'alerts.enabled не затронут')
+    const after = await boot.call('/api/dsh-sync/state')
+    assert.equal(after.body.config.alerts.notify, false, 'следующий опрос видит выключенные уведомления')
   } finally {
     boot.dispose()
     await env.cleanup()

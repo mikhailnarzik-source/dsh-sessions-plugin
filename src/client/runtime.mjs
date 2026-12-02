@@ -9,6 +9,7 @@
  */
 import { STATE_PATH, CONFIG_PATH, RUN_PATH, PLAN_PATH, LOCAL_ONLY_MIGRATION_PATH, PROFILE_APPLY_PATH, ONBOARDING_PATH } from './constants.mjs';
 import { post, get, explain } from './api.mjs';
+import { pushSyncAlert } from './notify.mjs';
 import { summarizeSync, summarizePlan } from './sync-summary.mjs';
 import { makeStyles } from './styles.mjs';
 import { makeIcons } from './icons.mjs';
@@ -31,6 +32,10 @@ function makeActions({ publish, store, refreshSessionStates, refreshTombstones }
         try {
           const data = await post(STATE_PATH, {});
           publish({ data, loading: false, error: data?.ok === false ? String(data.message ?? '') : '' });
+          // A4: записанный алерт синхронизации уходит в общий канал dsh-notify —
+          // один раз на алерт, без спама. Ошибки канала здесь не показываем:
+          // уведомление вспомогательное, состояние панели важнее.
+          void pushSyncAlert(data);
         } catch (error) {
           publish({ loading: false, error: `Не удалось получить состояние: ${explain(error)}` });
         }

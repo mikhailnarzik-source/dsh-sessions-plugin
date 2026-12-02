@@ -1138,7 +1138,7 @@
     const current = draft ?? {};
     const stored = saved ?? {};
     const same = (left, right) => String(left ?? "") === String(right ?? "");
-    return !(same(current.backend ?? "git", stored.backend ?? "git") && same(current.branch ?? "main", stored.branch ?? "main") && same(current.remote, stored.remote) && same(current.repoDir, stored.repoDir) && same(current.projectPath, stored.projectPath) && same(current.projectId, stored.projectId) && current.pullOnly === true === (stored.pullOnly === true) && current.attachments === true === (stored.attachments === true) && Number(clampRetentionDays(current.attachmentsRetentionDays, stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS)) === Number(clampRetentionDays(stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS)) && Number(clampBlankQuarantineHours(current.blankQuarantineHours, stored.blankQuarantineHours ?? BLANK_QUARANTINE_DEFAULT_HOURS)) === Number(clampBlankQuarantineHours(stored.blankQuarantineHours ?? BLANK_QUARANTINE_DEFAULT_HOURS)));
+    return !(same(current.backend ?? "git", stored.backend ?? "git") && same(current.branch ?? "main", stored.branch ?? "main") && same(current.remote, stored.remote) && same(current.repoDir, stored.repoDir) && same(current.projectPath, stored.projectPath) && same(current.projectId, stored.projectId) && current.pullOnly === true === (stored.pullOnly === true) && current.attachments === true === (stored.attachments === true) && Number(clampRetentionDays(current.attachmentsRetentionDays, stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS)) === Number(clampRetentionDays(stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS)) && Number(clampBlankQuarantineHours(current.blankQuarantineHours, stored.blankQuarantineHours ?? BLANK_QUARANTINE_DEFAULT_HOURS)) === Number(clampBlankQuarantineHours(stored.blankQuarantineHours ?? BLANK_QUARANTINE_DEFAULT_HOURS)) && current.alertsNotify !== false === (stored.alerts?.notify !== false));
   }
   function clampRetentionDays(value, fallback = ATTACHMENTS_RETENTION_DEFAULT_DAYS) {
     const base = Number.isFinite(Number(fallback)) ? Math.min(ATTACHMENTS_RETENTION_MAX_DAYS, Math.max(0, Math.trunc(Number(fallback)))) : ATTACHMENTS_RETENTION_DEFAULT_DAYS;
@@ -1482,7 +1482,7 @@
       const [updateNote, setUpdateNote] = React.useState("");
       const [probe, setProbe] = React.useState(null);
       const [secondaryProbe, setSecondaryProbe] = React.useState(null);
-      const [draft, setDraft] = React.useState(() => ({ backend: "git", branch: "main", remote: "", repoDir: "", yandexToken: "", yandexPath: "dsh-sync", webdavLogin: "", webdavPassword: "", webdavPath: "dsh-sync", secondaryBackend: "none", secondaryRemote: "", secondaryLogin: "", secondaryPassword: "", secondaryPath: "dsh-sync", secondaryFolder: "", projectPath: "", projectId: "", pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, blankQuarantineHours: BLANK_QUARANTINE_DEFAULT_HOURS, autoUpdate: false, useExternal: true, ...cardHooks.draft() ?? {} }));
+      const [draft, setDraft] = React.useState(() => ({ backend: "git", branch: "main", remote: "", repoDir: "", yandexToken: "", yandexPath: "dsh-sync", webdavLogin: "", webdavPassword: "", webdavPath: "dsh-sync", secondaryBackend: "none", secondaryRemote: "", secondaryLogin: "", secondaryPassword: "", secondaryPath: "dsh-sync", secondaryFolder: "", projectPath: "", projectId: "", pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, blankQuarantineHours: BLANK_QUARANTINE_DEFAULT_HOURS, alertsNotify: true, autoUpdate: false, useExternal: true, ...cardHooks.draft() ?? {} }));
       const [touched, setTouched] = React.useState(cardHooks.touched());
       const [gcConfirm, setGcConfirm] = React.useState(false);
       const [gcBusy, setGcBusy] = React.useState(false);
@@ -1533,6 +1533,8 @@
           attachments: data.config.attachments === true,
           attachmentsRetentionDays: clampRetentionDays(data.config.attachmentsRetentionDays),
           blankQuarantineHours: clampBlankQuarantineHours(data.config.blankQuarantineHours),
+          // A4: уведомления об ошибках синхронизации (default true).
+          alertsNotify: data.config.alerts?.notify !== false,
           autoUpdate: data.config.autoUpdate === true,
           yandexToken: data.config.yandexToken ?? "",
           yandexPath: data.config.yandexPath ?? "dsh-sync",
@@ -1547,7 +1549,7 @@
           secondaryFolder: data.config.secondary?.folderDir ?? data.secondary?.folderDir ?? "",
           useExternal: data.config.useExternal !== false
         });
-      }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.pullOnly, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.blankQuarantineHours, data?.config?.useExternal, touched]);
+      }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.pullOnly, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.blankQuarantineHours, data?.config?.alerts?.notify, data?.config?.useExternal, touched]);
       if (view === "summary") {
         const status2 = data?.status;
         const ready = data?.ready === true;
@@ -1786,6 +1788,7 @@
       const storageDirty = touched && storageDirtyOf(draft, savedConfig);
       const configuredProjects = Array.isArray(savedConfig.projects) ? savedConfig.projects : [];
       const pullOnlyChecked = touched ? draft.pullOnly === true : savedConfig.pullOnly === true;
+      const alertsNotifyChecked = touched ? draft.alertsNotify !== false : savedConfig.alerts?.notify !== false;
       const reserveState = reserveStatusOf({
         secondary,
         activeBackend: activeSecondaryBackend,
@@ -2087,6 +2090,26 @@
               { style: { fontSize: 11, lineHeight: 1.5, color: "var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))" } },
               "Пустые сессии (только заголовок, без названия и сообщений) в облако не отправляются. 0 — не убирать их автоматически; кнопка «Убрать пустые сейчас» работает всегда."
             )
+          ),
+          // A4: записанный алерт синхронизации дублируется в общий канал
+          // dsh-notify (плагин «Уведомления»). Один алерт — одно уведомление.
+          h(
+            "label",
+            {
+              style: S.checkboxRow,
+              title: "При серии ошибок синхронизации показать уведомление через плагин «Уведомления» (dsh-notify). Один алерт — одно уведомление, не чаще раза в 6 часов."
+            },
+            h("input", {
+              type: "checkbox",
+              checked: alertsNotifyChecked,
+              onChange: (event) => set({ alertsNotify: event.target.checked })
+            }),
+            h("span", null, "Уведомлять об ошибках синхронизации")
+          ),
+          h(
+            "span",
+            { style: { fontSize: 11, lineHeight: 1.5, color: "var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))" } },
+            "Уведомление приходит через плагин «Уведомления» (dsh-notify): «DSH: ошибка синхронизации» с видом ошибки и советом, что сделать. Нужен установленный dsh-notify; без него сообщение не показывается."
           ),
           // P2-GC: старые бэкапы перед pull и локальный карантин удалённых
           // сессий занимают место в dsh-sync. Убираем только по сроку и только
@@ -2885,6 +2908,74 @@
       megabytesText,
       shortReserveFile
     };
+  }
+
+  // src/client/notify.mjs
+  var NOTIFY_PUSH_ROUTE = "/api/dsh-notify/push";
+  var SYNC_ALERT_SOURCE = "dsh-sessions";
+  var SYNC_ALERT_TITLE = "DSH: ошибка синхронизации";
+  var SYNC_ALERT_DEDUPE_PREFIX = "dsh-sync-alert:";
+  var SYNC_ALERT_MESSAGE_MAX = 600;
+  var SYNC_ALERT_TITLE_MAX = 160;
+  var pushedAlerts = /* @__PURE__ */ new Set();
+  function resetAlertPushMemory() {
+    pushedAlerts.clear();
+  }
+  function textOf(value) {
+    return typeof value === "string" ? value.replace(/\s+/gu, " ").trim() : "";
+  }
+  function clip(value, max) {
+    const text = textOf(value);
+    if (text === "") return "";
+    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  }
+  function alertPushPayload(alert) {
+    if (alert === null || alert === void 0 || typeof alert !== "object" || Array.isArray(alert)) return null;
+    const at = textOf(alert.at);
+    if (at === "") return null;
+    const kind = clip(alert.errorKind, 40) || clip(alert.reason, 40) || "unknown";
+    const detail = clip(alert.message, 400);
+    const hint = clip(alert.hint, 300);
+    const head = detail === "" ? kind : `${kind}: ${detail}`;
+    const message = (hint === "" ? head : `${head}. ${hint}`).slice(0, SYNC_ALERT_MESSAGE_MAX);
+    return {
+      source: SYNC_ALERT_SOURCE,
+      tone: "error",
+      title: clip(SYNC_ALERT_TITLE, SYNC_ALERT_TITLE_MAX),
+      message,
+      dedupeKey: `${SYNC_ALERT_DEDUPE_PREFIX}${at}`,
+      actions: [{ type: "reload", label: "Перезагрузить" }]
+    };
+  }
+  async function pushSyncAlert(state) {
+    if (state === null || state === void 0 || typeof state !== "object") {
+      return { sent: false, reason: "no-state" };
+    }
+    if (state.ok === false) return { sent: false, reason: "state-error" };
+    const alerts = state.config?.alerts;
+    if (alerts?.enabled === false) return { sent: false, reason: "alerts-disabled" };
+    if (alerts?.notify === false) return { sent: false, reason: "notify-disabled" };
+    const alert = state.metrics?.alert;
+    if (alert === null || alert === void 0) return { sent: false, reason: "no-alert" };
+    const payload = alertPushPayload(alert);
+    if (payload === null) return { sent: false, reason: "no-at" };
+    if (pushedAlerts.has(payload.dedupeKey)) return { sent: false, reason: "duplicate" };
+    try {
+      const response = await fetch(NOTIFY_PUSH_ROUTE, {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (response?.ok !== true) {
+        return { sent: false, reason: `http-${response?.status ?? 0}` };
+      }
+      pushedAlerts.add(payload.dedupeKey);
+      return { sent: true, reason: "ok" };
+    } catch {
+      return { sent: false, reason: "unavailable" };
+    }
   }
 
   // src/client/icons.mjs
@@ -6735,6 +6826,7 @@
       try {
         const data = await post(STATE_PATH, {});
         publish({ data, loading: false, error: data?.ok === false ? String(data.message ?? "") : "" });
+        void pushSyncAlert(data);
       } catch (error) {
         publish({ loading: false, error: `Не удалось получить состояние: ${explain(error)}` });
       }
@@ -8014,7 +8106,7 @@
   }
 
   // src/client/test-api.mjs
-  function makeTestApi({ store, hooks, labels, sessions, rules, modes, icons, deleteClient }) {
+  function makeTestApi({ store, hooks, labels, sessions, rules, modes, icons, deleteClient, actions }) {
     const {
       sessionStates,
       tombstonesState,
@@ -8260,7 +8352,17 @@
       emptyRuleDraft,
       draftFromRule,
       buildRulePayload,
-      deleteDialog: deleteClient.__test
+      deleteDialog: deleteClient.__test,
+      // A4: уведомления об ошибках синхронизации через dsh-notify. Тесты
+      // подменяют fetch и проверяют: один POST на алерт, дедупликация по `at`,
+      // notify=false, повтор после 500 и молчание для pendingAlert.
+      NOTIFY_PUSH_ROUTE,
+      alertPushPayload,
+      pushSyncAlert,
+      resetAlertPushMemory,
+      // Опрос состояния как в живом интерфейсе: проверяет, что записанный
+      // алерт из /state сам уходит в dsh-notify (refresh вызывается таймером).
+      refreshState: () => actions?.refresh?.()
     };
   }
 
@@ -8535,7 +8637,7 @@
       };
       exports.inject = ["slots", "locale"];
       exports.NS = NS;
-      exports.__test = makeTestApi({ store, hooks, labels, sessions, rules, modes, icons, deleteClient });
+      exports.__test = makeTestApi({ store, hooks, labels, sessions, rules, modes, icons, deleteClient, actions });
       return module.exports;
     }
   });

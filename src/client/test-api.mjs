@@ -10,9 +10,10 @@
 import { shortSessionId, formatBytesShort, formatMbValue } from './format.mjs';
 import { reserveStatusOf, reserveErrorText, storageDirtyOf, clampRetentionDays, clampBlankQuarantineHours } from './sync-card.mjs';
 import { summarizePlan } from './sync-summary.mjs';
+import { NOTIFY_PUSH_ROUTE, alertPushPayload, pushSyncAlert, resetAlertPushMemory } from './notify.mjs';
 
 /** Собрать объект exports.__test из ссылок модулей и hooks-подмен. */
-export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icons, deleteClient }) {
+export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icons, deleteClient, actions }) {
   // Ссылки на состояние и компоненты сессий/правил/режимов.
   const {
     sessionStates,
@@ -261,5 +262,15 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
       draftFromRule,
       buildRulePayload,
       deleteDialog: deleteClient.__test,
+      // A4: уведомления об ошибках синхронизации через dsh-notify. Тесты
+      // подменяют fetch и проверяют: один POST на алерт, дедупликация по `at`,
+      // notify=false, повтор после 500 и молчание для pendingAlert.
+      NOTIFY_PUSH_ROUTE,
+      alertPushPayload,
+      pushSyncAlert,
+      resetAlertPushMemory,
+      // Опрос состояния как в живом интерфейсе: проверяет, что записанный
+      // алерт из /state сам уходит в dsh-notify (refresh вызывается таймером).
+      refreshState: () => actions?.refresh?.(),
   };
 }

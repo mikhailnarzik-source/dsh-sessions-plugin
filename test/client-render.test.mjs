@@ -1719,6 +1719,42 @@ test('P1-4: поле «Убирать пустые сессии через (ча
   exported.__test.setHostState(readyState)
 })
 
+test('A4: галка «Уведомлять об ошибках синхронизации» в «Хранилище»', () => {
+  // По умолчанию (в конфиге нет alerts) уведомления включены.
+  const defaults = walk(resolveNode(main.component({})))
+  const defaultStorage = defaults.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
+  const defaultLabel = walk(defaultStorage).find((node) => node.type === 'label'
+    && textOf(node).includes('Уведомлять об ошибках синхронизации'))
+  assert.ok(defaultLabel, 'галка есть в карточке «Хранилище»')
+  const defaultInput = walk(defaultLabel).find((node) => node.type === 'input' && node.props?.type === 'checkbox')
+  assert.equal(defaultInput.props.checked, true, 'по умолчанию уведомления включены')
+  assert.match(String(defaultLabel.props.title), /dsh-notify/, 'подсказка называет канал уведомлений')
+
+  // Сохранённое notify=false показывает снятую галку.
+  exported.__test.setHostState({
+    ...readyState,
+    config: { ...readyState.config, alerts: { enabled: true, notify: false } },
+  })
+  const nodes = walk(resolveNode(main.component({})))
+  const storage = nodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
+  const label = walk(storage).find((node) => node.type === 'label'
+    && textOf(node).includes('Уведомлять об ошибках синхронизации'))
+  const input = walk(label).find((node) => node.type === 'input' && node.props?.type === 'checkbox')
+  assert.equal(input.props.checked, false, 'notify=false — галка снята')
+  assert.match(walk(storage).map(textOf).join('\n'), /ошибка синхронизации/, 'текст объясняет, что придёт')
+
+  // Изменение галки делает карточку «грязной» (общий механизм «Сохранить»).
+  assert.equal(exported.__test.storageDirtyOf({ alertsNotify: true }, { alerts: { notify: false } }), true)
+  assert.equal(exported.__test.storageDirtyOf({ alertsNotify: false }, { alerts: { notify: false } }), false)
+  assert.equal(exported.__test.storageDirtyOf({ alertsNotify: true }, {}), false, 'по умолчанию notify=true')
+  exported.__test.setDraft({ alertsNotify: true })
+  const withDraft = walk(resolveNode(main.component({})))
+  const dirtyStorage = withDraft.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
+  assert.ok(walk(dirtyStorage).some((node) => node.props?.className === 'dshs-save-badge'), 'бейдж «есть изменения»')
+  exported.__test.resetDraft()
+  exported.__test.setHostState(readyState)
+})
+
 test('P2-GC: строка «К уборке: N» и кнопка «Убрать старые бэкапы» в «Хранилище»', () => {
   const withGc = {
     ...readyState,

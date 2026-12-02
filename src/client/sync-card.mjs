@@ -339,6 +339,8 @@ import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.m
         // Пустые сессии: часы авто-карантина — часть настроек «Хранилища».
         && Number(clampBlankQuarantineHours(current.blankQuarantineHours, stored.blankQuarantineHours ?? BLANK_QUARANTINE_DEFAULT_HOURS))
           === Number(clampBlankQuarantineHours(stored.blankQuarantineHours ?? BLANK_QUARANTINE_DEFAULT_HOURS))
+        // A4: «Уведомлять об ошибках синхронизации» — выключено только явным false.
+        && (current.alertsNotify !== false) === (stored.alerts?.notify !== false)
       );
     }
 
@@ -784,7 +786,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         const [probe, setProbe] = React.useState(null);
         // Результат лёгкой сверки резерва («Сверить» → secondary-probe).
         const [secondaryProbe, setSecondaryProbe] = React.useState(null);
-        const [draft, setDraft] = React.useState(() => ({ backend: 'git', branch: 'main', remote: '', repoDir: '', yandexToken: '', yandexPath: 'dsh-sync', webdavLogin: '', webdavPassword: '', webdavPath: 'dsh-sync', secondaryBackend: 'none', secondaryRemote: '', secondaryLogin: '', secondaryPassword: '', secondaryPath: 'dsh-sync', secondaryFolder: '', projectPath: '', projectId: '', pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, blankQuarantineHours: BLANK_QUARANTINE_DEFAULT_HOURS, autoUpdate: false, useExternal: true, ...(cardHooks.draft() ?? {}) }));
+        const [draft, setDraft] = React.useState(() => ({ backend: 'git', branch: 'main', remote: '', repoDir: '', yandexToken: '', yandexPath: 'dsh-sync', webdavLogin: '', webdavPassword: '', webdavPath: 'dsh-sync', secondaryBackend: 'none', secondaryRemote: '', secondaryLogin: '', secondaryPassword: '', secondaryPath: 'dsh-sync', secondaryFolder: '', projectPath: '', projectId: '', pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, blankQuarantineHours: BLANK_QUARANTINE_DEFAULT_HOURS, alertsNotify: true, autoUpdate: false, useExternal: true, ...(cardHooks.draft() ?? {}) }));
         const [touched, setTouched] = React.useState(cardHooks.touched());
         // P2-GC: уборка старых бэкапов/карантина — подтверждение, занятость и
         // итог последнего действия (рядом с полем «Хранилище»).
@@ -841,6 +843,8 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             attachments: data.config.attachments === true,
             attachmentsRetentionDays: clampRetentionDays(data.config.attachmentsRetentionDays),
             blankQuarantineHours: clampBlankQuarantineHours(data.config.blankQuarantineHours),
+            // A4: уведомления об ошибках синхронизации (default true).
+            alertsNotify: data.config.alerts?.notify !== false,
             autoUpdate: data.config.autoUpdate === true,
             yandexToken: data.config.yandexToken ?? '',
             yandexPath: data.config.yandexPath ?? 'dsh-sync',
@@ -855,7 +859,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             secondaryFolder: data.config.secondary?.folderDir ?? data.secondary?.folderDir ?? '',
             useExternal: data.config.useExternal !== false,
           });
-        }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.pullOnly, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.blankQuarantineHours, data?.config?.useExternal, touched]);
+        }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.pullOnly, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.blankQuarantineHours, data?.config?.alerts?.notify, data?.config?.useExternal, touched]);
 
         if (view === 'summary') {
           const status = data?.status;
@@ -1180,6 +1184,11 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         // чекбокс показывает сохранённое значение, пока черновик не трогали.
         const configuredProjects = Array.isArray(savedConfig.projects) ? savedConfig.projects : [];
         const pullOnlyChecked = touched ? draft.pullOnly === true : savedConfig.pullOnly === true;
+        // A4: галка «Уведомлять об ошибках синхронизации»: сохранённое значение,
+        // пока черновик не трогали (notify по умолчанию включён).
+        const alertsNotifyChecked = touched
+          ? draft.alertsNotify !== false
+          : savedConfig.alerts?.notify !== false;
         // Статус резерва для бейджа: не включён / не сохранён / не сверен /
         // сверен / ошибка.
         const reserveState = reserveStatusOf({
@@ -1516,6 +1525,26 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                 { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
                 'Пустые сессии (только заголовок, без названия и сообщений) в облако не отправляются. 0 — не убирать их автоматически; кнопка «Убрать пустые сейчас» работает всегда.',
               ),
+            ),
+            // A4: записанный алерт синхронизации дублируется в общий канал
+            // dsh-notify (плагин «Уведомления»). Один алерт — одно уведомление.
+            h(
+              'label',
+              {
+                style: S.checkboxRow,
+                title: 'При серии ошибок синхронизации показать уведомление через плагин «Уведомления» (dsh-notify). Один алерт — одно уведомление, не чаще раза в 6 часов.',
+              },
+              h('input', {
+                type: 'checkbox',
+                checked: alertsNotifyChecked,
+                onChange: (event) => set({ alertsNotify: event.target.checked }),
+              }),
+              h('span', null, 'Уведомлять об ошибках синхронизации'),
+            ),
+            h(
+              'span',
+              { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
+              'Уведомление приходит через плагин «Уведомления» (dsh-notify): «DSH: ошибка синхронизации» с видом ошибки и советом, что сделать. Нужен установленный dsh-notify; без него сообщение не показывается.',
             ),
             // P2-GC: старые бэкапы перед pull и локальный карантин удалённых
             // сессий занимают место в dsh-sync. Убираем только по сроку и только

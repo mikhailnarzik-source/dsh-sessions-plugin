@@ -1152,6 +1152,13 @@ async function readState(ctx) {
       // список проектов показывает пометку «только приём» для алиасов.
       pullOnly: isPullOnlyProject(project),
       projects,
+      // A4: уведомления об ошибках синхронизации через общий канал dsh-notify.
+      // Клиент шлёт записанный алерт в /api/dsh-notify/push, если notify !== false;
+      // enabled=false выключает и алерты, и уведомления (алерта в снимке нет).
+      alerts: {
+        enabled: config.alerts?.enabled !== false,
+        notify: config.alerts?.notify !== false,
+      },
       // Резерв без секретов: пароль приложения в браузер не отдаём.
       secondary: config.secondary === undefined || config.secondary === null
         ? undefined
@@ -1407,6 +1414,11 @@ async function saveSettings(ctx, payload) {
       payload.blankQuarantineHours,
       normalizeBlankQuarantineHours(config.blankQuarantineHours),
     )
+  }
+  // A4: «Уведомлять об ошибках синхронизации» — дублировать записанный алерт в
+  // общий канал dsh-notify. Выключено может быть только явным false.
+  if (payload.alertsNotify !== undefined) {
+    config.alerts = { ...(config.alerts ?? {}), notify: payload.alertsNotify === true }
   }
   config.autoUpdate = payload.autoUpdate === true
   // Удаления из зеркала выполняются только подтверждённым действием
