@@ -50,7 +50,7 @@ const ctx = {
   get: (name) => (name === 'credentials' ? credentials : undefined),
 }
 
-const { apply } = await import('file:///E:/DeepSeek%20Harness/plugins/dsh-sessions/index.js')
+const { apply } = await import('../index.js')
 apply(ctx)
 await new Promise((resolve) => setTimeout(resolve, 600))
 
