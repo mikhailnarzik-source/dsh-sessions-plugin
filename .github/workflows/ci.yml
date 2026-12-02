@@ -35,7 +35,7 @@ jobs:
           npm test > test.log 2>&1
           status=$?
           if [ "$status" -ne 0 ]; then
-            grep -E '^(not ok|# fail|✖|Error|AssertionError|  Error)' test.log | head -60 | while IFS= read -r line; do
+            grep -E '^(not ok|# fail|✖|Error|AssertionError|  Error|  actual|  expected)' test.log | head -60 | while IFS= read -r line; do
               echo "::error::$line"
             done
             tail -120 test.log

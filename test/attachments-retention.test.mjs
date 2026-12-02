@@ -19,7 +19,9 @@ async function makeFixture() {
   await writeFile(oldFile, 'old')
   await writeFile(newFile, 'new')
   const oldDate = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000)
+  const newDate = new Date(Date.now() - 60 * 60 * 1000)
   await utimes(oldFile, oldDate, oldDate)
+  await utimes(newFile, newDate, newDate)
   return { home, repoDir, oldFile, newFile }
 }
 
