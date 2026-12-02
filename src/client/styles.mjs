@@ -551,6 +551,9 @@ export const BASE_CSS = [
             '.dshs-rules-grow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid rgba(247,190,76,0.5);background:rgba(247,190,76,0.1)}',
             '.dshs-rules-grow-text{flex:1 1 240px;min-width:0;font-size:12px;line-height:1.5;overflow-wrap:anywhere}',
             '.dshs-rules-report{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}',
+            // P1-2C: «Назначить владельцев» — план и подтверждение в карточке «Правила».
+            '.dshs-rules-owners{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}',
+            '.dshs-rules-owners-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}',
             '.dshs-rules-buckets{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;min-width:0}',
             '.dshs-rules-bucket{display:flex;flex-direction:column;gap:2px;min-width:0;padding:7px 9px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.04)}',
             '.dshs-rules-bucket-label{font-size:11px;font-weight:600;line-height:1.3;opacity:.85}',

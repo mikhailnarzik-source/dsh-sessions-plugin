@@ -73,6 +73,7 @@ import {
   MODE_LOCAL,
   MODES_FILE,
   applyWorkspaceDefaults,
+  existingSessionIds,
   normalizeSessionId,
   readSessionModes,
   sessionBadge,
@@ -100,6 +101,7 @@ import {
   setSessionRule,
   writeRulesProfile,
 } from './lib/session-rules.mjs'
+import { autoAssignOwners, firstSeenProjects, migrateOwnerRules, planOwnerRules } from './lib/owner-rules.mjs'
 import { WORKSPACE_STORE, clearWorkspacePending, planWorkspace, readLocalWorkspaces, readWorkspacePending, restoreWorkspaceSessionIds, snapshotWorkspaceStore, workspaceAttachedSessionIds } from './lib/workspace.mjs'
 import { applyPendingProfile, clearPendingBrowserSettings, discardProfilePlan, formatScheduleProtection, readJournal, readPendingBrowserSettings, readProfileStatus, refreshProfilePlan, writeBrowserSettings } from './lib/profile.mjs'
 import { QUARANTINE_DAYS, TOMBSTONES_FILE, isActiveTombstone, listTombstones, readTombstones, restoreTombstones, writeTombstones } from './lib/tombstones.mjs'
@@ -141,6 +143,8 @@ const YANDEX_CHECK_PATH = '/api/dsh-sync/yandex-check'
 const SESSION_MODE_PATH = '/api/dsh-sync/session-mode'
 // M6: правила сессий. GET — сводка и разбор, POST — правка/снятие правила.
 const SESSION_RULES_PATH = '/api/dsh-sync/session-rules'
+/** P1-2C: назначение владельцев сессиям (dry-run без confirm, apply с confirm). */
+const OWNER_RULES_PATH = '/api/dsh-sync/rules/owners'
 // «Проверить правила»: только чтение, ответ — корзины и конфликты.
 const SESSION_RULES_VERIFY_PATH = '/api/dsh-sync/session-rules/verify'
 // Удаление только облачной копии локальной сессии (локальная остаётся).
@@ -241,6 +245,10 @@ const automation = {
   blankRunning: false,
   lastBlankAt: 0,
   lastBlankError: '',
+  // P1-2C: автоназначение владельца новым локальным сессиям.
+  ownerNoticeShown: false,
+  ownerSettled: new Set(),
+  ownerAssignedLast: 0,
 }
 
 /** Кеш сетевого опроса зеркала (ls-remote дорогой). */
@@ -1708,6 +1716,18 @@ async function runSync(ctx, action, options = {}) {
     return { ok: false, message: 'Сначала укажите проект в настройках плагина.' }
   }
 
+  // P1-2C: перед отправкой назначаем владельца новым локальным сессиям (у них
+  // ещё нет sidecar'а в зеркале). В автотакте это уже сделано до push, поэтому
+  // повторно не сканируем; ручной push без автосинхронизации тоже получает
+  // владельца. Импортированные сессии не трогаются.
+  if (!automation.running && (action === 'push' || action === 'sync')) {
+    try {
+      await autoAssignOwnersTick(ctx, dshHome(), config)
+    } catch {
+      // назначение владельца не должно отменять саму отправку
+    }
+  }
+
   const external = await discoverExternal(ctx)
   void appendLog('sync-start', true, `запуск: ${action}`)
   if (external.found && external.callable && config.useExternal !== false) {
@@ -2481,6 +2501,76 @@ async function computeFingerprint(ctx) {
 }
 
 /**
+ * Локальные сессии для назначения владельца: сначала через сервис DSH
+ * (`sessionPersistence`), затем обход каталога `sessions` — как в
+ * `localSessionsFor`. Возвращает идентификаторы, а не логи: план владельцев
+ * читает только `session.json` зеркала.
+ */
+async function localSessionIdsForOwners(ctx, home) {
+  try {
+    const located = await localSessionsFor(ctx, home, '')
+    const ids = (located?.sessions ?? [])
+      .map((session) => session?.id)
+      .filter((id) => typeof id === 'string' && id !== '')
+    if (ids.length > 0) return ids
+  } catch {
+    // сервис недоступен — падаем в обход каталога
+  }
+  return [...await existingSessionIds(home)]
+}
+
+/**
+ * P1-2C: в одном такте назначаем владельца только тем локальным сессиям,
+ * у которых ещё нет `session.json` в зеркале (новая локальная). Импортированные
+ * и старые локальные (со своим sidecar'ом) не трогаем — для них есть явная
+ * миграция `dsh-sync rules owners --apply`.
+ *
+ * Сессии, которые такт уже рассмотрел и не назначил, запоминаются в памяти
+ * (`automation.ownerSettled`), чтобы не перечитывать sidecar'ы каждую минуту.
+ */
+async function autoAssignOwnersTick(ctx, home, config) {
+  if (config?.rules?.autoOwner === false) return { assigned: 0, disabled: true }
+  const localSessions = await localSessionIdsForOwners(ctx, home)
+  if (localSessions.length === 0) return { assigned: 0 }
+  const rules = await readSessionRules(home)
+  const settled = automation.ownerSettled
+  const candidates = []
+  for (const rawId of localSessions) {
+    const id = normalizeSessionId(rawId)
+    if (id === '' || settled.has(id)) continue
+    const owner = rules?.sessions?.[id]?.ownerDevice
+    if (typeof owner === 'string' && owner.trim() !== '') continue
+    candidates.push(id)
+  }
+  if (candidates.length === 0) return { assigned: 0 }
+  const result = await autoAssignOwners({ home, config, localSessions: candidates })
+  const assignedIds = new Set((result.entries ?? []).map((entry) => normalizeSessionId(entry.id)))
+  for (const id of candidates) {
+    if (!assignedIds.has(id)) settled.add(id)
+  }
+  return result
+}
+
+/** Дописать итог автоназначения в last-run (панель «Правила» видит счётчик). */
+async function noteOwnerAssignment(home, assigned) {
+  if (!Number.isFinite(assigned) || assigned <= 0) return
+  automation.ownerAssignedLast = (Number(automation.ownerAssignedLast) || 0) + assigned
+  const last = await readLastRunInfo(home)
+  if (last === null || typeof last !== 'object') return
+  const patched = {
+    ...last,
+    ownerAssigned: (Number(last.ownerAssigned ?? 0) || 0) + assigned,
+  }
+  if (patched.rules !== null && typeof patched.rules === 'object') {
+    patched.rules = {
+      ...patched.rules,
+      ownerAssigned: (Number(patched.rules.ownerAssigned ?? 0) || 0) + assigned,
+    }
+  }
+  await updateLastRun(patched)
+}
+
+/**
  * Один такт фоновой синхронизации: приём по расписанию и отправка при
  * изменениях, но не чаще заданного окна.
  */
@@ -2525,6 +2615,20 @@ async function autoTick(ctx) {
       automation.lastPullAt = Date.now()
     }
 
+    // P1-2C: после приёма в зеркале уже есть sidecar'ы всех известных сессий,
+    // поэтому граница «своя/импортированная» однозначна: назначаем владельца
+    // только новым локальным (sidecar'а ещё нет), до отправки. Импортированные
+    // не трогаем — их владелец назначит у себя, правило приедет профилем.
+    let ownerAssigned = 0
+    if (config.rules?.autoOwner !== false) {
+      try {
+        const auto = await autoAssignOwnersTick(ctx, home, config)
+        ownerAssigned = Number(auto?.assigned ?? 0) || 0
+      } catch (error) {
+        automation.lastError = error instanceof Error ? error.message : String(error)
+      }
+    }
+
     if (options.pushOnChange !== false) {
       const fingerprint = await computeFingerprint(ctx)
       const changed = fingerprint !== '' && fingerprint !== automation.fingerprint
@@ -2547,6 +2651,17 @@ async function autoTick(ctx) {
           automation.lastError = record?.ok === true ? '' : String(record?.message ?? '')
           if (record?.ok === true) automation.fingerprint = fingerprint
         }
+      }
+    }
+
+    // Итог автоназначения — после push: его запись last-run не должна затереть
+    // счётчик назначенных владельцев.
+    if (ownerAssigned > 0) {
+      await noteOwnerAssignment(home, ownerAssigned)
+      // Предупреждение один раз за процесс: это заметное изменение правил.
+      if (!automation.ownerNoticeShown) {
+        automation.ownerNoticeShown = true
+        pushNotice('info', `Назначены владельцы сессий: ${ownerAssigned}. Отправлять их теперь может только это устройство.`)
       }
     }
   } catch (error) {
@@ -3505,6 +3620,8 @@ function ruleLastRunOf(lastRun) {
     foreignChanges: Number(rules.foreignChanges ?? 0) || 0,
     foreignChangeIds: ids(rules.foreignChangeIds),
     notified: Number(rules.notified ?? 0) || 0,
+    // P1-2C: владельцы, назначенные автоназначением (см. noteOwnerAssignment).
+    ownerAssigned: Number(rules.ownerAssigned ?? lastRun?.ownerAssigned ?? 0) || 0,
     autoLocal: Number(rules.autoLocal ?? 0) || 0,
     localSkipped: Number(rules.localSkipped ?? 0) || 0,
     forbidFork: Number(rules.forbidFork ?? 0) || 0,
@@ -3654,6 +3771,86 @@ async function verifySessionRules(ctx) {
       `объявлены локальными: ${buckets.localOnly.length}`,
       `запрещена развилка: ${buckets.forbidFork.length}`,
     ],
+  }
+}
+
+/**
+ * P1-2C: назначение владельцев всем локальным сессиям (вариант C).
+ *
+ * Без `confirm:true` — только план (ничего не пишет): сколько сессий получит
+ * владельца, сколько импортированных пропущено и у скольких владелец уже есть.
+ * С `confirm:true` — миграция с бэкапом файла правил и копией в профиль зеркала.
+ * Импортированные с другой машины (в их `session.json` чужой `path`) не
+ * трогаются: владельца назначит та машина, правило приедет профилем.
+ */
+async function ownerRulesAction(ctx, payload) {
+  const home = dshHome()
+  const config = await readConfigQuiet(home)
+  config.rules = config.rules !== null && typeof config.rules === 'object' && !Array.isArray(config.rules)
+    ? config.rules
+    : {}
+  if (typeof config.rules.autoOwner !== 'boolean') config.rules.autoOwner = true
+  if (Object.keys(config.projects ?? {}).length === 0) {
+    return { ok: false, message: 'Сначала настройте проект: dsh-sync project add <id> --path <путь>' }
+  }
+  const deviceId = typeof config.deviceId === 'string' ? config.deviceId.trim() : ''
+  if (deviceId === '') return { ok: false, message: 'в конфиге синхронизации не задан deviceId' }
+  const localSessions = await localSessionIdsForOwners(ctx, home)
+  // Создатель определяется по первому появлению сессии в зеркале: у одной
+  // сессии может быть два sidecar'а (свой и импортированный), и правило
+  // «любой свой путь» дало бы двум машинам разных владельцев.
+  const firstSeen = firstSeenProjects({ repoDir: config.repoDir })
+  const firstSeenUnavailable = firstSeen.size === 0
+  const entryView = (entry) => ({
+    id: entry.id,
+    ownerDevice: entry.ownerDevice,
+    reason: entry.reason,
+    protect: entry.protect,
+    evidence: Array.isArray(entry.evidence) ? entry.evidence.slice(0, 5) : [],
+  })
+  if (payload?.confirm === true) {
+    const result = await migrateOwnerRules({ home, config, apply: true, localSessions, firstSeen })
+    invalidateSessionStates()
+    return {
+      ok: true,
+      applied: true,
+      deviceId,
+      total: result.total,
+      planned: result.planned,
+      assigned: result.assigned,
+      skippedForeign: result.skippedForeign,
+      skippedAmbiguous: result.skippedAmbiguous ?? 0,
+      firstSeenAvailable: result.firstSeenAvailable,
+      firstSeenUnavailable: result.firstSeenUnavailable ?? firstSeenUnavailable,
+      alreadyOwned: result.alreadyOwned,
+      backup: result.backup,
+      profileWritten: result.profileWritten,
+      entries: (result.entries ?? []).slice(0, 200).map(entryView),
+      foreign: (result.foreign ?? []).slice(0, 50),
+      ambiguous: (result.ambiguous ?? []).slice(0, 50),
+      message: `назначено владельцев: ${result.assigned}; пропущено чужих: ${result.skippedForeign}; неоднозначных: ${result.skippedAmbiguous ?? 0}; уже с владельцем: ${result.alreadyOwned}`,
+    }
+  }
+  const plan = await planOwnerRules({ home, config, localSessions, firstSeen, firstSeenAvailable: !firstSeenUnavailable })
+  return {
+    ok: true,
+    applied: false,
+    confirmRequired: true,
+    deviceId,
+    total: plan.total,
+    planned: plan.entries.length,
+    assigned: 0,
+    skippedForeign: plan.skippedForeign,
+    skippedAmbiguous: plan.skippedAmbiguous ?? 0,
+    firstSeenAvailable: plan.firstSeenAvailable,
+    firstSeenUnavailable: plan.firstSeenUnavailable,
+    alreadyOwned: plan.alreadyOwned,
+    backup: null,
+    profileWritten: false,
+    entries: plan.entries.slice(0, 200).map(entryView),
+    foreign: plan.foreign.slice(0, 50),
+    ambiguous: (plan.ambiguous ?? []).slice(0, 50),
+    message: `к назначению: ${plan.entries.length}; пропущено чужих: ${plan.skippedForeign}; неоднозначных: ${plan.skippedAmbiguous ?? 0}; уже с владельцем: ${plan.alreadyOwned}`,
   }
 }
 
@@ -5671,6 +5868,18 @@ export function apply(ctx) {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       return json({ ok: false, message: `Правила сессий не сохранены: ${message}` }, 500)
+    }
+  }, ['GET', 'POST'])
+
+  // P1-2C: «Назначить владельцев» — без confirm маршрут возвращает план
+  // (назначено 0), с confirm:true миграция пишет правила и копию в зеркало.
+  // Импортированные с другой машины сессии не трогаются.
+  route('rules-owners', OWNER_RULES_PATH, async (request) => {
+    try {
+      return json(await ownerRulesAction(ctx, await body(request)))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return json({ ok: false, message: `Назначение владельцев не выполнено: ${message}` }, 500)
     }
   }, ['GET', 'POST'])
 

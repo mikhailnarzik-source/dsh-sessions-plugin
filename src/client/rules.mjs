@@ -4,7 +4,7 @@
  *
  * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
  */
-import { SESSION_RULES_PATH, SESSION_RULES_VERIFY_PATH } from './constants.mjs';
+import { OWNER_RULES_PATH, SESSION_RULES_PATH, SESSION_RULES_VERIFY_PATH } from './constants.mjs';
 import { get, post, explain } from './api.mjs';
 import { formatMbValue, shortSessionId } from './format.mjs';
 
@@ -223,6 +223,29 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
       const titles = sessionTitlesOf(states);
       const deviceId = typeof report?.deviceId === 'string' ? report.deviceId : '';
       const [filter, setFilter] = React.useState('all');
+      // P1-2C: «Назначить владельцев» — сначала план (без confirm), затем
+      // подтверждение; после миграции показываем итог и обновляем сводку.
+      const [owner, setOwner] = React.useState({ busy: false, plan: null, error: '', notice: '' });
+      async function assignOwners(confirm) {
+        setOwner((state) => ({ ...state, busy: true, error: '', notice: '' }));
+        try {
+          const result = await post(OWNER_RULES_PATH, confirm === true ? { confirm: true } : {});
+          if (result?.ok === false) throw new Error(result.message || 'не удалось назначить владельцев');
+          if (confirm === true) {
+            setOwner({
+              busy: false,
+              plan: null,
+              error: '',
+              notice: `назначено владельцев: ${result.assigned ?? 0}; пропущено чужих: ${result.skippedForeign ?? 0}; неоднозначных: ${result.skippedAmbiguous ?? 0}; уже с владельцем: ${result.alreadyOwned ?? 0}`,
+            });
+            await refreshSessionRules(true);
+          } else {
+            setOwner({ busy: false, plan: result, error: '', notice: '' });
+          }
+        } catch (error) {
+          setOwner({ busy: false, plan: null, error: `Назначить владельцев не удалось: ${explain(error)}`, notice: '' });
+        }
+      }
       const rows = rulesVisibleRows(report);
       const filtered = rulesFilterRows(rows, filter);
       const counts = report?.counts !== null && typeof report?.counts === 'object' ? report.counts : {};
@@ -293,12 +316,57 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
             {
               type: 'button',
               style: { ...S.buttonSmall, marginLeft: 'auto' },
+              disabled: owner.busy === true,
+              title: 'Назначить владельцем это устройство всем локальным сессиям; импортированные с другой машины не трогаются',
+              onClick: () => void assignOwners(false),
+            },
+            owner.busy === true ? 'Проверяем…' : 'Назначить владельцев',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              style: { ...S.buttonSmall },
               disabled: verify.busy === true,
               onClick: () => void verifyRules(),
             },
             verify.busy === true ? 'Проверяем…' : 'Проверить правила',
           ),
         ),
+        owner.plan !== null && owner.plan !== undefined
+          ? h(
+              'div',
+              { className: 'dshs-rules-owners' },
+              h(
+                'span',
+                { style: S.label },
+                `Назначить владельцев: ${owner.plan.planned ?? 0} сессиям; пропущено чужих: ${owner.plan.skippedForeign ?? 0}; неоднозначных: ${owner.plan.skippedAmbiguous ?? 0}; уже с владельцем: ${owner.plan.alreadyOwned ?? 0}.`,
+              ),
+              h(
+                'span',
+                { style: S.hint },
+                owner.plan.firstSeenUnavailable === true
+                  ? 'История git зеркала недоступна: создатель не определяется, спорные сессии (своя и чужая копия) не назначаются. Применить можно только к сессиям, где все копии свои.'
+                  : 'Владельцем станет это устройство только для сессий, которые впервые появились в зеркале с локальным путём. Импортированные с другой машины не трогаются: их владельца назначит та машина, правило приедет профилем.',
+              ),
+              h(
+                'div',
+                { className: 'dshs-rules-owners-actions' },
+                h('button', { type: 'button', style: S.buttonSmall, onClick: () => void assignOwners(true) }, 'Подтвердить'),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    style: S.buttonSmall,
+                    onClick: () => setOwner({ busy: false, plan: null, error: '', notice: '' }),
+                  },
+                  'Отмена',
+                ),
+              ),
+            )
+          : null,
+        owner.notice !== '' ? h('span', { style: S.ok }, owner.notice) : null,
+        owner.error !== '' ? h('span', { style: S.error }, owner.error) : null,
         h(
           'span',
           { style: S.hint },

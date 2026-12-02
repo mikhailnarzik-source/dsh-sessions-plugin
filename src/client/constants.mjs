@@ -51,3 +51,5 @@ export const ONBOARDING_PATH = '/api/dsh-sync/onboarding';
 export const SESSION_RULES_PATH = '/api/dsh-sync/session-rules';
     // «Проверить правила»: только чтение — корзины, источники, конфликты.
 export const SESSION_RULES_VERIFY_PATH = '/api/dsh-sync/session-rules/verify';
+    // P1-2C: «Назначить владельцев» — без confirm план, с confirm:true миграция.
+export const OWNER_RULES_PATH = '/api/dsh-sync/rules/owners';

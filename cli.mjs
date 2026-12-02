@@ -30,6 +30,7 @@ import { listTombstones, restoreTombstones } from './lib/tombstones.mjs'
 import { applyWorkspaceDefaults } from './lib/session-modes.mjs'
 import { formatVerifyReport, verifyMirror } from './lib/verify.mjs'
 import { recordRun, LAST_RUN_FILE } from './lib/history.mjs'
+import { migrateOwnerRules } from './lib/owner-rules.mjs'
 
 const VALUE_FLAGS = new Set(['home', 'remote', 'repo', 'branch', 'path', 'title', 'project', 'backend', 'months', 'yandex-token', 'yandex-path'])
 
@@ -565,6 +566,78 @@ async function cmdDuplicates(opts) {
   for (const warning of report.warnings ?? []) console.log(`внимание: ${warning}`)
 }
 
+/** Подпись причины назначения владельца для человека. */
+function ownerReasonText(entry) {
+  const paths = (entry?.evidence ?? []).map(item => item.path).filter(path => path !== '')
+  if (entry?.reason === 'first-local') {
+    return `создана здесь (первое появление в зеркале${paths.length > 0 ? `: ${paths.join(', ')}` : ''})`
+  }
+  if (entry?.reason === 'local-sidecar') {
+    return `в зеркале локальный путь${paths.length > 0 ? ` ${paths.join(', ')}` : ''}`
+  }
+  if (entry?.reason === 'local-new') return 'локальная, копии в зеркале ещё нет'
+  return entry?.reason ?? 'неизвестно'
+}
+
+/**
+ * `dsh-sync rules owners [--apply] [--json]` — назначить `ownerDevice` всем
+ * локальным сессиям, не трогая импортированные с другой машины (у них в
+ * `session.json` чужой `path`). Без `--apply` — только план, ничего не пишет.
+ */
+async function cmdRules(sub, rest, opts) {
+  if (sub !== 'owners') {
+    console.log('использование: dsh-sync rules owners [--apply] [--json]')
+    console.log('  без --apply — только план (ничего не изменено); --apply — бэкап и запись правил')
+    process.exitCode = 2
+    return
+  }
+  const dshHome = home(opts)
+  const config = await loadConfig(dshHome)
+  if (Object.keys(config.projects ?? {}).length === 0) {
+    throw new Error('проекты не настроены: dsh-sync project add <id> --path <путь>')
+  }
+  const apply = opts.apply === true || opts.confirm === true
+  const result = await migrateOwnerRules({ home: dshHome, config, apply })
+  if (opts.json === true) {
+    console.log(JSON.stringify(result))
+    return
+  }
+  console.log(`владельцы сессий: ${apply ? 'применено' : 'план (ничего не изменено)'}`)
+  console.log(`устройство:    ${config.deviceId}`)
+  if (result.firstSeenUnavailable === true) {
+    console.log('внимание: история git зеркала недоступна — создатель не определяется;')
+    console.log('         сессии со смешанными/чужими путями не назначаются (ambiguous)')
+  } else {
+    console.log('создатель:     по первому появлению в истории зеркала')
+  }
+  console.log(`локально:      ${result.total}`)
+  console.log(`к назначению:  ${result.planned}`)
+  console.log(`пропущено чужих (импорт): ${result.skippedForeign}`)
+  if ((result.skippedAmbiguous ?? 0) > 0) console.log(`пропущено неоднозначных (своя+чужая копия, нет истории): ${result.skippedAmbiguous}`)
+  console.log(`уже с владельцем: ${result.alreadyOwned}`)
+  for (const entry of (result.entries ?? []).slice(0, 100)) {
+    console.log(`  ${entry.id} — владелец ${entry.ownerDevice} (${ownerReasonText(entry)})`)
+  }
+  if ((result.planned ?? 0) > 100) console.log(`  … ещё ${result.planned - 100}`)
+  for (const item of (result.foreign ?? []).slice(0, 20)) {
+    const paths = (item.evidence ?? []).map(evidence => evidence.path).filter(path => path !== '')
+    console.log(`  ${item.id} — импорт с другой машины, не трогаем${paths.length > 0 ? ` (${paths.join(', ')})` : ''}`)
+  }
+  if ((result.skippedForeign ?? 0) > 20) console.log(`  … ещё чужих: ${result.skippedForeign - 20}`)
+  for (const item of (result.ambiguous ?? []).slice(0, 20)) {
+    const paths = (item.evidence ?? []).map(evidence => evidence.path).filter(path => path !== '')
+    console.log(`  ${item.id} — неоднозначно (своя и чужая копии), не трогаем${paths.length > 0 ? ` (${paths.join(', ')})` : ''}`)
+  }
+  if ((result.skippedAmbiguous ?? 0) > 20) console.log(`  … ещё неоднозначных: ${result.skippedAmbiguous - 20}`)
+  if (apply) {
+    console.log(`назначено владельцев: ${result.assigned}`)
+    if (result.backup !== null) console.log(`бэкап правил: ${result.backup}`)
+    console.log(`копия правил в зеркале: ${result.profileWritten ? 'обновлена' : 'не обновлена'}`)
+  } else {
+    console.log('\nничего не записано. применить: dsh-sync rules owners --apply')
+  }
+}
+
 async function main() {
   const { command, sub, rest, opts } = parseArgs(process.argv.slice(2))
   const dshHome = home(opts)
@@ -576,6 +649,7 @@ async function main() {
   if (command === 'plan') return cmdPlan(opts)
   if (command === 'duplicates') return cmdDuplicates(opts)
   if (command === 'prune') return cmdPrune(sub, rest, opts)
+  if (command === 'rules') return cmdRules(sub, rest, opts)
 
   if (command === 'push' || command === 'pull') {
     const config = await loadConfig(dshHome)
@@ -647,6 +721,8 @@ async function main() {
   console.log('  dsh-sync prune --confirm [--project <id>] — применить удаления из плана в карантин')
   console.log('  dsh-sync deleted — список удалённых сессий в карантине')
   console.log('  dsh-sync restore <id> | --all — вернуть сессию из карантина')
+  console.log('  dsh-sync rules owners [--apply] [--json] — назначить владельца локальным сессиям')
+  console.log('                             (импортированные с другой машины не трогаются; без --apply — план)')
   console.log('')
   console.log('общие ключи: --home <каталог DSH> (по умолчанию $DSH_HOME или ~/.dsh)')
   console.log('')

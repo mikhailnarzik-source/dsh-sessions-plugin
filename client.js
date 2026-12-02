@@ -37,6 +37,7 @@
   var ONBOARDING_PATH = "/api/dsh-sync/onboarding";
   var SESSION_RULES_PATH = "/api/dsh-sync/session-rules";
   var SESSION_RULES_VERIFY_PATH = "/api/dsh-sync/session-rules/verify";
+  var OWNER_RULES_PATH = "/api/dsh-sync/rules/owners";
 
   // src/client/locale.mjs
   var en = {
@@ -634,6 +635,9 @@
     ".dshs-rules-grow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid rgba(247,190,76,0.5);background:rgba(247,190,76,0.1)}",
     ".dshs-rules-grow-text{flex:1 1 240px;min-width:0;font-size:12px;line-height:1.5;overflow-wrap:anywhere}",
     ".dshs-rules-report{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}",
+    // P1-2C: «Назначить владельцев» — план и подтверждение в карточке «Правила».
+    ".dshs-rules-owners{display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.05)}",
+    ".dshs-rules-owners-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}",
     ".dshs-rules-buckets{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;min-width:0}",
     ".dshs-rules-bucket{display:flex;flex-direction:column;gap:2px;min-width:0;padding:7px 9px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.22));background:rgba(128,128,128,0.04)}",
     ".dshs-rules-bucket-label{font-size:11px;font-weight:600;line-height:1.3;opacity:.85}",
@@ -4307,6 +4311,27 @@
       const titles = sessionTitlesOf(states);
       const deviceId = typeof report?.deviceId === "string" ? report.deviceId : "";
       const [filter, setFilter] = React.useState("all");
+      const [owner, setOwner] = React.useState({ busy: false, plan: null, error: "", notice: "" });
+      async function assignOwners(confirm) {
+        setOwner((state) => ({ ...state, busy: true, error: "", notice: "" }));
+        try {
+          const result = await post(OWNER_RULES_PATH, confirm === true ? { confirm: true } : {});
+          if (result?.ok === false) throw new Error(result.message || "не удалось назначить владельцев");
+          if (confirm === true) {
+            setOwner({
+              busy: false,
+              plan: null,
+              error: "",
+              notice: `назначено владельцев: ${result.assigned ?? 0}; пропущено чужих: ${result.skippedForeign ?? 0}; неоднозначных: ${result.skippedAmbiguous ?? 0}; уже с владельцем: ${result.alreadyOwned ?? 0}`
+            });
+            await refreshSessionRules(true);
+          } else {
+            setOwner({ busy: false, plan: result, error: "", notice: "" });
+          }
+        } catch (error) {
+          setOwner({ busy: false, plan: null, error: `Назначить владельцев не удалось: ${explain(error)}`, notice: "" });
+        }
+      }
       const rows = rulesVisibleRows(report);
       const filtered = rulesFilterRows(rows, filter);
       const counts = report?.counts !== null && typeof report?.counts === "object" ? report.counts : {};
@@ -4367,12 +4392,53 @@
             {
               type: "button",
               style: { ...S.buttonSmall, marginLeft: "auto" },
+              disabled: owner.busy === true,
+              title: "Назначить владельцем это устройство всем локальным сессиям; импортированные с другой машины не трогаются",
+              onClick: () => void assignOwners(false)
+            },
+            owner.busy === true ? "Проверяем…" : "Назначить владельцев"
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              style: { ...S.buttonSmall },
               disabled: verify.busy === true,
               onClick: () => void verifyRules()
             },
             verify.busy === true ? "Проверяем…" : "Проверить правила"
           )
         ),
+        owner.plan !== null && owner.plan !== void 0 ? h(
+          "div",
+          { className: "dshs-rules-owners" },
+          h(
+            "span",
+            { style: S.label },
+            `Назначить владельцев: ${owner.plan.planned ?? 0} сессиям; пропущено чужих: ${owner.plan.skippedForeign ?? 0}; неоднозначных: ${owner.plan.skippedAmbiguous ?? 0}; уже с владельцем: ${owner.plan.alreadyOwned ?? 0}.`
+          ),
+          h(
+            "span",
+            { style: S.hint },
+            owner.plan.firstSeenUnavailable === true ? "История git зеркала недоступна: создатель не определяется, спорные сессии (своя и чужая копия) не назначаются. Применить можно только к сессиям, где все копии свои." : "Владельцем станет это устройство только для сессий, которые впервые появились в зеркале с локальным путём. Импортированные с другой машины не трогаются: их владельца назначит та машина, правило приедет профилем."
+          ),
+          h(
+            "div",
+            { className: "dshs-rules-owners-actions" },
+            h("button", { type: "button", style: S.buttonSmall, onClick: () => void assignOwners(true) }, "Подтвердить"),
+            h(
+              "button",
+              {
+                type: "button",
+                style: S.buttonSmall,
+                onClick: () => setOwner({ busy: false, plan: null, error: "", notice: "" })
+              },
+              "Отмена"
+            )
+          )
+        ) : null,
+        owner.notice !== "" ? h("span", { style: S.ok }, owner.notice) : null,
+        owner.error !== "" ? h("span", { style: S.error }, owner.error) : null,
         h(
           "span",
           { style: S.hint },
@@ -4421,16 +4487,16 @@
             ),
             row.presetLabel !== "" && row.presetLabel !== void 0 ? h(RuleBadge, { key: "preset", tone: "preset" }, row.presetLabel) : null,
             (() => {
-              const owner = ruleOwnerOf(row, deviceId);
-              if (!owner.owner) return null;
+              const owner2 = ruleOwnerOf(row, deviceId);
+              if (!owner2.owner) return null;
               return h(
                 RuleBadge,
                 {
                   key: "owner",
-                  tone: owner.self ? "info" : "owner",
-                  title: owner.self ? "владелец: этот компьютер — отправлять сессию может только это устройство" : row.message ?? "правило: только владелец — push с другого устройства пропустит"
+                  tone: owner2.self ? "info" : "owner",
+                  title: owner2.self ? "владелец: этот компьютер — отправлять сессию может только это устройство" : row.message ?? "правило: только владелец — push с другого устройства пропустит"
                 },
-                owner.self ? "владелец: этот компьютер" : "правило: только владелец"
+                owner2.self ? "владелец: этот компьютер" : "правило: только владелец"
               );
             })(),
             foreignIds.has(String(row.id)) ? h(RuleBadge, { key: "foreign", tone: "warn", title: "Лог изменён другим устройством: изменение не применено" }, "изменено не владельцем") : null,
