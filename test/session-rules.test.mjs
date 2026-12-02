@@ -24,7 +24,7 @@ import { zstdCompressSync } from 'node:zlib'
 import { randomUUID } from 'node:crypto'
 
 import { defaultConfig, saveConfig } from '../lib/config.mjs'
-import { localSessionDir } from '../lib/store.mjs'
+import { localSessionDir, splitLog } from '../lib/store.mjs'
 import { applyDeletions, pull, push } from '../lib/sync.mjs'
 import { readSessionModes } from '../lib/session-modes.mjs'
 import {
@@ -264,57 +264,56 @@ test("Q2b archive: syncMode 'local' не пускает сессию в зерк
 
 // --- Q3: чужое изменение в pull — warning + конфликт, без перезаписи ---------
 
-test('Q3 pull: изменение лога не владельцем — warning и конфликт вместо перезаписи', async () => {
+test('Q3 pull: дополнение владельца применяется, развилка — конфликт', async () => {
   const env = await makeEnvironment()
   try {
-    // Часть 1: A — владелец по правилу, но лог в зеркале дописало устройство B.
+    // Часть 1: A — владелец, дописал лог и отправил. B (не владелец) принимает
+    // легитимное обновление владельца: правило ownerDevice защищает запись,
+    // а не чтение.
     const id = `session-${randomUUID()}`
     await writeSession(env.homeA, env.projectPathA, id, makeLog(headerFor(env.projectPathA, id), [{ seq: 0 }]))
-    await push({ home: env.homeA, config: env.configA })
-    await pull({ home: env.homeB, config: env.configB })
-
-    // B дописывает лог (без правила) и отправляет копию в зеркало.
-    const pulledByB = await readFile(localLog(env, env.homeB, env.projectPathB, id))
-    await writeFile(localLog(env, env.homeB, env.projectPathB, id), appendEvent(pulledByB, { seq: 1 }))
-    const pushedByB = await push({ home: env.homeB, config: env.configB })
-    assert.equal(pushedByB.pushed, 1, 'B без правила отправляет копию')
-
-    // На A правило: владелец — само A. Чужое изменение не применяем молча.
     await saveRule(env.homeA, id, { ownerDevice: 'device-a' })
-    const localBefore = await readFile(localLog(env, env.homeA, env.projectPathA, id))
-    const pulled = await pull({ home: env.homeA, config: env.configA })
-
-    assert.equal(pulled.conflicts >= 1, true, 'конфликт зафиксирован')
-    assert.equal(pulled.rules.foreignChanges, 1)
-    assert.deepEqual(pulled.rules.foreignChangeIds, [id])
-    const conflict = pulled.conflictDetails.find(item => item.id === id && item.kind === 'rule-owner')
-    assert.ok(conflict, 'метка конфликта rule-owner')
-    assert.equal(conflict.ownerDevice, 'device-a')
-    assert.match(conflict.message, /не владельцем/)
-    assert.match(pulled.warning, /правило:/)
-    const localAfter = await readFile(localLog(env, env.homeA, env.projectPathA, id))
-    assert.deepEqual(localAfter, localBefore, 'локальный лог не перезаписан')
-
-    // Часть 2: B — не владелец. Владелец A дописывает лог и отправляет; B не
-    // применяет изменение молча, сообщение «правило: только владелец».
-    const id2 = `session-${randomUUID()}`
-    await writeSession(env.homeA, env.projectPathA, id2, makeLog(headerFor(env.projectPathA, id2), [{ seq: 0 }]))
-    await saveRule(env.homeA, id2, { ownerDevice: 'device-a' })
     await push({ home: env.homeA, config: env.configA })
     await pull({ home: env.homeB, config: env.configB })
-    await saveRule(env.homeB, id2, { ownerDevice: 'device-a' })
-    const onBBefore = await readFile(localLog(env, env.homeB, env.projectPathB, id2))
+    await saveRule(env.homeB, id, { ownerDevice: 'device-a' })
 
-    const onA = await readFile(localLog(env, env.homeA, env.projectPathA, id2))
-    await writeFile(localLog(env, env.homeA, env.projectPathA, id2), appendEvent(onA, { seq: 1 }))
+    const onA = await readFile(localLog(env, env.homeA, env.projectPathA, id))
+    await writeFile(localLog(env, env.homeA, env.projectPathA, id), appendEvent(onA, { seq: 1 }))
     const pushedA = await push({ home: env.homeA, config: env.configA })
     assert.equal(pushedA.pushed, 1, 'владелец отправляет изменение')
+
+    const onBBefore = await readFile(localLog(env, env.homeB, env.projectPathB, id))
     const pulledB = await pull({ home: env.homeB, config: env.configB })
-    const conflictB = pulledB.conflictDetails.find(item => item.id === id2 && item.kind === 'rule-owner')
-    assert.ok(conflictB, 'B видит конфликт правила владельца')
-    assert.match(conflictB.message, /только владелец/)
-    const onBAfter = await readFile(localLog(env, env.homeB, env.projectPathB, id2))
-    assert.deepEqual(onBAfter, onBBefore, 'локальная копия B не перезаписана')
+    assert.equal(pulledB.updated, 1, 'append владельца применён на не-владельце')
+    assert.equal(pulledB.conflicts, 0, 'это не конфликт')
+    const onBAfter = await readFile(localLog(env, env.homeB, env.projectPathB, id))
+    assert.notDeepEqual(onBAfter, onBBefore, 'локальная копия B обновилась')
+    assert.match(splitLog(onBAfter).tail.toString('utf8'), /"seq":1/)
+
+    // Часть 2: настоящая развилка — обе стороны дописали разное. Правило
+    // владельца фиксирует конфликт и оставляет локальную версию.
+    const id2 = `session-${randomUUID()}`
+    await writeSession(env.homeA, env.projectPathA, id2, makeLog(headerFor(env.projectPathA, id2), [{ seq: 0 }]))
+    await push({ home: env.homeA, config: env.configA })
+    await pull({ home: env.homeB, config: env.configB })
+    await saveRule(env.homeA, id2, { ownerDevice: 'device-a' })
+    await saveRule(env.homeB, id2, { ownerDevice: 'device-a' })
+
+    const localB = await readFile(localLog(env, env.homeB, env.projectPathB, id2))
+    const localB2 = appendEvent(localB, { seq: 10 })
+    await writeFile(localLog(env, env.homeB, env.projectPathB, id2), localB2)
+    const localA = await readFile(localLog(env, env.homeA, env.projectPathA, id2))
+    await writeFile(localLog(env, env.homeA, env.projectPathA, id2), appendEvent(localA, { seq: 20 }))
+    const pushedA2 = await push({ home: env.homeA, config: env.configA })
+    assert.equal(pushedA2.pushed, 1, 'владелец отправил свою ветку')
+
+    const pulledDiverged = await pull({ home: env.homeB, config: env.configB })
+    assert.equal(pulledDiverged.updated, 0, 'поверх локальной ветки ничего не применено')
+    const conflict = pulledDiverged.conflictDetails.find(item => item.id === id2 && item.kind === 'rule-owner')
+    assert.ok(conflict, 'развилка помечена конфликтом rule-owner')
+    assert.equal(conflict.ownerDevice, 'device-a')
+    const afterB = await readFile(localLog(env, env.homeB, env.projectPathB, id2))
+    assert.deepEqual(Buffer.from(afterB), Buffer.from(localB2), 'локальная ветка не тронута')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }
