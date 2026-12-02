@@ -108,6 +108,10 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
             ? 'var(--dsw-alias-state-error-primary, #d1242f)'
             : 'rgba(128,128,128,0.45)';
         const pageState = useSnapshot();
+        // P2: метрики за 24 ч и предупреждение об алерте (серия ошибок /
+        // низкий success rate). Только отображение: пишет алерт host-часть.
+        const metrics = pageState?.data?.metrics;
+        const metricsAlert = metrics?.alert ?? metrics?.pendingAlert ?? null;
 
         // Страница целиком: центрированный контейнер до 960 px, симметричные
         // поля по краям (на узком экране 16 px — в классе .dshs-sync-page).
@@ -129,6 +133,20 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
                 h('span', null, text || t('statusIdle')),
               ),
               detail ? h('span', { style: S.hint }, detail) : null,
+              metricsAlert
+                ? h(
+                  'span',
+                  {
+                    className: 'dshs-sync-alert',
+                    style: { ...S.hint, color: 'var(--dsw-alias-state-warn-primary, #e8590c)' },
+                    title: `${metricsAlert.message}${metricsAlert.hint ? ` — ${metricsAlert.hint}` : ''}`,
+                  },
+                  `${t('metricsAlert')}: ${metricsAlert.message}${metricsAlert.hint ? ` — ${metricsAlert.hint}` : ''}`,
+                )
+                : null,
+              metrics?.line
+                ? h('span', { className: 'dshs-sync-metrics', style: S.hint }, metrics.line)
+                : null,
               h(
                 'div',
                 { style: S.cardActions },

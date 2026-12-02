@@ -106,6 +106,23 @@ const readyState = {
   status: { local: 3, mirror: 3, onlyLocal: 0, onlyMirror: 0 },
   external: { found: false },
   lastRun: { at: '2026-11-22T10:00:00.000Z', ok: true, message: 'синхронизировано' },
+  // P2: компактные метрики за 24 ч и алерт (по умолчанию нет).
+  metrics: {
+    window: '24h',
+    total: 5,
+    ok: 5,
+    errors: 0,
+    successRate: 100,
+    avgDurationMs: 1800,
+    conflicts: 1,
+    skipped: 0,
+    busy: 0,
+    ownerAssigned: 1,
+    line: 'за 24 ч: ok 5, ошибок 0, среднее 1,8 с, конфликтов 1, ошибок нет',
+    alert: null,
+    pendingAlert: null,
+    lastError: null,
+  },
   history: [],
   backup: { percent: 100 },
   pending: false,
@@ -255,6 +272,36 @@ test('шапка: иконка-квадрат 52/14 с градиентом, з�
 
   assert.ok(buttonTexts.includes('Обновить'), 'в шапке есть кнопка «Обновить»')
 })
+
+test('P2: в панели «Синхронизация» строка метрик за 24 ч и предупреждение об алерте', () => {
+  // Компактная строка метрик приходит из /state (metrics.line) — панель её
+  // показывает в блоке результата, не дублируя расчёты на клиенте.
+  const panelText = nodes.map(textOf).join('\n');
+  assert.match(panelText, /за 24 ч: ok 5, ошибок 0/, 'строка метрик за 24 ч видна в панели');
+
+  // Алерт: короткое предупреждение в панели и чип в шапке, подробности — в title.
+  exported.__test.setHostState({
+    ...readyState,
+    metrics: {
+      ...readyState.metrics,
+      alert: {
+        at: new Date().toISOString(),
+        reason: 'errorStreak',
+        errorKind: 'network',
+        message: 'ошибок подряд: 2 — fetch failed',
+        hint: 'Проверьте интернет и доступность хранилища.',
+        streak: 2,
+        successRate: 60,
+      },
+    },
+  });
+  const alertPage = walk(resolveNode(main.component({})));
+  const alertText = alertPage.map(textOf).join('\n');
+  assert.match(alertText, /ошибки синхронизации/, 'предупреждение об алерте в панели');
+  assert.match(alertText, /ошибок подряд: 2/, 'текст алерта с причиной');
+  assert.match(alertText, /Проверьте интернет/, 'что сделать из hint');
+  exported.__test.setHostState(readyState);
+});
 
 test('поле «Хранить вложения в облаке (дней)»: 0–3650, подсказка и сохранение', () => {
   const storage = nodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))

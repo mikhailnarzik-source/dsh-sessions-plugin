@@ -48,6 +48,8 @@
     statusChecking: "checking…",
     statusLast: "Last sync",
     statusNever: "never synced",
+    // P2: предупреждение об алерте метрик (подробности приходят с host-части).
+    metricsAlert: "sync errors",
     statusIdle: "Ready to sync",
     actionRefresh: "Refresh",
     actionSyncing: "Syncing…",
@@ -76,6 +78,8 @@
     statusChecking: "проверка…",
     statusLast: "Последняя синхронизация",
     statusNever: "ещё не синхронизировалась",
+    // P2: предупреждение об алерте метрик (подробности приходят с host-части).
+    metricsAlert: "ошибки синхронизации",
     statusIdle: "Готово к синхронизации",
     actionRefresh: "Обновить",
     actionSyncing: "Синхронизация…",
@@ -7093,6 +7097,7 @@
       const ready = data?.ready === true;
       const last = data?.lastRun;
       const chipText = ready ? t("statusReady") : loading ? t("statusChecking") : t("statusOff");
+      const metricsAlert = data?.metrics?.alert ?? data?.metrics?.pendingAlert ?? null;
       const chipColor = ready ? "var(--dsw-alias-state-success-primary, #2f9e44)" : loading ? "var(--dsw-alias-state-warn-primary, #e8590c)" : "var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))";
       const lastText = last ? `${t("statusLast")}: ${new Date(last.at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}` : t("statusNever");
       return h(
@@ -7119,6 +7124,15 @@
             chipText
           ),
           h("span", { style: S.meta }, lastText),
+          metricsAlert ? h(
+            "span",
+            {
+              className: "dshs-sync-alert-chip",
+              style: { ...S.badge, background: "rgba(200,140,0,0.18)" },
+              title: `${metricsAlert.message}${metricsAlert.hint ? ` — ${metricsAlert.hint}` : ""}`
+            },
+            t("metricsAlert")
+          ) : null,
           h(
             "button",
             {
@@ -7495,6 +7509,8 @@
       }, []);
       const color = phase === "ok" ? "var(--dsw-alias-state-success-primary, #2f9e44)" : phase === "error" ? "var(--dsw-alias-state-error-primary, #d1242f)" : "rgba(128,128,128,0.45)";
       const pageState = useSnapshot();
+      const metrics = pageState?.data?.metrics;
+      const metricsAlert = metrics?.alert ?? metrics?.pendingAlert ?? null;
       return h(
         "div",
         { className: "dshs-card dshs-sync-page", style: S.page },
@@ -7513,6 +7529,16 @@
               h("span", null, text || t("statusIdle"))
             ),
             detail ? h("span", { style: S.hint }, detail) : null,
+            metricsAlert ? h(
+              "span",
+              {
+                className: "dshs-sync-alert",
+                style: { ...S.hint, color: "var(--dsw-alias-state-warn-primary, #e8590c)" },
+                title: `${metricsAlert.message}${metricsAlert.hint ? ` — ${metricsAlert.hint}` : ""}`
+              },
+              `${t("metricsAlert")}: ${metricsAlert.message}${metricsAlert.hint ? ` — ${metricsAlert.hint}` : ""}`
+            ) : null,
+            metrics?.line ? h("span", { className: "dshs-sync-metrics", style: S.hint }, metrics.line) : null,
             h(
               "div",
               { style: S.cardActions },

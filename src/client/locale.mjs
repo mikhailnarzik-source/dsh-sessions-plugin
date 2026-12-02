@@ -14,6 +14,8 @@ export const en = {
       statusChecking: 'checking…',
       statusLast: 'Last sync',
       statusNever: 'never synced',
+      // P2: предупреждение об алерте метрик (подробности приходят с host-части).
+      metricsAlert: 'sync errors',
       statusIdle: 'Ready to sync',
       actionRefresh: 'Refresh',
       actionSyncing: 'Syncing…',
@@ -42,6 +44,8 @@ export const ru = {
       statusChecking: 'проверка…',
       statusLast: 'Последняя синхронизация',
       statusNever: 'ещё не синхронизировалась',
+      // P2: предупреждение об алерте метрик (подробности приходят с host-части).
+      metricsAlert: 'ошибки синхронизации',
       statusIdle: 'Готово к синхронизации',
       actionRefresh: 'Обновить',
       actionSyncing: 'Синхронизация…',

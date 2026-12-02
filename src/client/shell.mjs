@@ -140,6 +140,9 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
         const ready = data?.ready === true;
         const last = data?.lastRun;
         const chipText = ready ? t('statusReady') : loading ? t('statusChecking') : t('statusOff');
+        // P2: предупреждение об алерте синхронизации (серия ошибок / низкий
+        // success rate) — компактный чип в шапке, подробности — в панели.
+        const metricsAlert = data?.metrics?.alert ?? data?.metrics?.pendingAlert ?? null;
         const chipColor = ready
           ? 'var(--dsw-alias-state-success-primary, #2f9e44)'
           : loading
@@ -172,6 +175,17 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
               chipText,
             ),
             h('span', { style: S.meta }, lastText),
+            metricsAlert
+              ? h(
+                'span',
+                {
+                  className: 'dshs-sync-alert-chip',
+                  style: { ...S.badge, background: 'rgba(200,140,0,0.18)' },
+                  title: `${metricsAlert.message}${metricsAlert.hint ? ` — ${metricsAlert.hint}` : ''}`,
+                },
+                t('metricsAlert'),
+              )
+              : null,
             h(
               'button',
               {

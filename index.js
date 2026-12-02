@@ -22,6 +22,7 @@ import { CONFIG_FILE, canonicalCwd, defaultConfig, filterConflictsForBadge, isPu
 import { encodeSegment, isForkHeader, projectKey, samePath } from './lib/format.mjs'
 import { collectDiagnostics } from './lib/diagnostics.mjs'
 import { HISTORY_FILE, readHistory, localSkipStats, recordRun, removalDetails, subagentStats } from './lib/history.mjs'
+import { ALERTS_FILE, compactMetrics, evaluateAlerts, readAlert, readMetrics } from './lib/metrics.mjs'
 import { LEDGER_FILE, readLedger, sessionState } from './lib/ledger.mjs'
 import { probeYandex } from './lib/yandex.mjs'
 import { classifyReserveError, probeWebdav } from './lib/webdav.mjs'
@@ -128,6 +129,7 @@ export const name = 'dsh-sync'
 export const inject = ['connection', 'tools', 'sessionPersistence', 'workspaceRegistry']
 
 const STATE_PATH = '/api/dsh-sync/state'
+const METRICS_PATH = '/api/dsh-sync/metrics'
 const CONFIG_PATH = '/api/dsh-sync/config'
 const RUN_PATH = '/api/dsh-sync/run'
 // План «Проверить»: только чтение, ничего не меняет.
@@ -990,6 +992,17 @@ async function readState(ctx) {
   }
   const history = await readHistory(home, 5)
 
+  // Наблюдаемость: компактная строка метрик за 24 ч и актуальный алерт.
+  // Только чтение: alerts.json пишет host после прогона (evaluateAlerts).
+  let metrics = null
+  try {
+    const collected = await readMetrics(home)
+    metrics = compactMetrics(collected, { config, alert: await readAlert(home) })
+  } catch {
+    // метрики — вспомогательные данные: без них карточка работает
+    metrics = null
+  }
+
   const external = await discoverExternal(ctx)
   // Итог пишем в журнал: при сбое видно, что и когда запускалось.
   const preferExternal = config.useExternal !== false
@@ -1198,6 +1211,9 @@ async function readState(ctx) {
     secondaryPasswordStored: await hasSecret(ctx),
     pending,
     history,
+    // P2: агрегированные метрики за 24 ч (ok/ошибки/среднее/конфликты/алерт).
+    // Поле аддитивное: старые клиенты его не знают и просто не показывают.
+    metrics,
     automation: {
       enabled: automation.enabled,
       running: automation.running,
@@ -1843,6 +1859,10 @@ async function runSync(ctx, action, options = {}) {
       // Удаление родителя уносит детей: в ответе видно, сколько субагентов.
       if (action === 'prune') decoratePruneChildren(viaChild)
     }
+    // P2: после прогона проверяем серию ошибок / success rate и при срабатывании
+    // пишем dsh-sync/alerts.json (не чаще раза в 6 ч). Ошибка записи не влияет
+    // на результат синхронизации.
+    void evaluateAlerts(home, { config }).catch(() => {})
     return viaChild
   }
 
@@ -1855,6 +1875,8 @@ async function runSync(ctx, action, options = {}) {
       durationMs: Number(hostResult.waitedMs ?? 0) || 0,
     }
   }
+  // P2: алерты и по host-пути (дочернего Node нет) — данные уже в last-run.
+  void evaluateAlerts(home, { config }).catch(() => {})
   return hostResult
 }
 
@@ -5319,6 +5341,9 @@ function stateSnapshotFiles(home, config) {
     join(home, 'dsh-sync', LEDGER_FILE),
     join(home, 'dsh-sync', LAST_RUN_FILE),
     join(home, 'dsh-sync', HISTORY_FILE),
+    // alerts.json пишет evaluateAlerts после прогона: панель должна увидеть
+    // предупреждение без ожидания TTL снапшота.
+    join(home, 'dsh-sync', ALERTS_FILE),
     join(home, 'dsh-sync', OUTBOX_FILE),
     join(home, 'dsh-sync', OUTBOX_DROPPED_FILE),
     join(home, 'dsh-sync', OUTBOX_QUARANTINE_FILE),
@@ -5444,6 +5469,31 @@ export function apply(ctx) {
     if (value.stateError !== '') throw new Error(value.stateError)
     return json(value.state)
   })
+
+  // P2: метрики синхронизации — только чтение. Полная агрегация за 24 ч и 7 д
+  // плюс компактная строка и сохранённый алерт; alerts.json здесь не пишется.
+  route('metrics', METRICS_PATH, async () => {
+    try {
+      const home = dshHome()
+      let config
+      try {
+        config = await loadConfig(home)
+      } catch {
+        config = undefined
+      }
+      const collected = await readMetrics(home)
+      const alert = await readAlert(home)
+      const compact = compactMetrics(collected, { config, alert })
+      return json({
+        ...collected,
+        alert: compact.alert,
+        pendingAlert: compact.pendingAlert,
+        compact,
+      })
+    } catch (error) {
+      return json({ ok: false, message: `Метрики не собраны: ${error instanceof Error ? error.message : String(error)}` }, 500)
+    }
+  }, ['GET'])
 
   // M4: онбординг нового устройства. Только чтение; GET — по кнопке «Проверить».
   // Ответ не содержит значений секретов: только «есть/нет» и сводки.
@@ -6163,6 +6213,11 @@ export function apply(ctx) {
         if (plan?.counts !== undefined) {
           lines.push(`  план: только локально ${plan.counts.onlyLocal ?? 0}, только в зеркале ${plan.counts.onlyCloud ?? 0}, локально новее ${plan.counts.localAhead ?? 0}, в зеркале новее ${plan.counts.cloudAhead ?? 0}, конфликтов ${plan.counts.conflicts ?? 0}, дублей ${plan.counts.duplicates ?? 0}, удалений ${plan.deletions ?? 0}`)
         }
+      }
+      if (state.metrics?.line) {
+        lines.push(`метрики: ${state.metrics.line}`)
+        const alert = state.metrics.alert ?? state.metrics.pendingAlert
+        if (alert) lines.push(`ВНИМАНИЕ: ${alert.message}${alert.hint ? ` — ${alert.hint}` : ''}`)
       }
       if (state.automation) {
         const auto = state.automation
