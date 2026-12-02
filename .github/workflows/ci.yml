@@ -25,6 +25,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - name: Install dependencies
+        shell: bash
+        run: npm install --no-audit --no-fund
       - name: Tests
         shell: bash
         run: npm test
