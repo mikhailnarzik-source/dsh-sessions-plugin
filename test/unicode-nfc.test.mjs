@@ -350,11 +350,12 @@ test('resolveExistingPath: точное совпадение не трогает
 
     const dirNfd = join(root, CYR_NFD)
     await mkdir(dirNfd, { recursive: true })
-    assert.equal(resolveExistingPath(join(root, CYR_NFC)), dirNfd)
+    // APFS/HFS+ могут вернуть имя в другой нормализации — сравниваем в NFC.
+    assert.equal(nfc(resolveExistingPath(join(root, CYR_NFC))), nfc(dirNfd))
     // Вложенный путь: каждый сегмент разрешается отдельно.
     const deepNfd = join(dirNfd, UMLAUT_NFD)
     await mkdir(deepNfd, { recursive: true })
-    assert.equal(resolveExistingPath(join(root, CYR_NFC, UMLAUT_NFC)), deepNfd)
+    assert.equal(nfc(resolveExistingPath(join(root, CYR_NFC, UMLAUT_NFC))), nfc(deepNfd))
 
     // Несуществующий путь возвращается как есть (для записи нового каталога).
     const missing = join(root, 'нет-такого')
@@ -376,8 +377,8 @@ test('профиль: NFD-каталог профиля находится по 
     const { resolveProfileDir } = await import('../lib/profile.mjs')
     // DSH_HOME пришёл в NFC (настройки), каталог на диске — NFD (FS macOS).
     const fromEnv = resolveProfileDir(homeNfc, {}, { DSH_PROFILE_DIR: nfc(profileDirNfd) })
-    assert.equal(fromEnv, profileDirNfd, 'каталог профиля найден по NFC-пути')
-    assert.equal(resolveProfileDir(homeNfc, {}, { DSH_PROFILE_DIR: nfc(profileDirNfd) }), profileDirNfd)
+    assert.equal(nfc(fromEnv), nfc(profileDirNfd), 'каталог профиля найден по NFC-пути')
+    assert.equal(nfc(resolveProfileDir(homeNfc, {}, { DSH_PROFILE_DIR: nfc(profileDirNfd) })), nfc(profileDirNfd))
   })
 })
 
