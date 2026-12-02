@@ -53,3 +53,6 @@ export const SESSION_RULES_PATH = '/api/dsh-sync/session-rules';
 export const SESSION_RULES_VERIFY_PATH = '/api/dsh-sync/session-rules/verify';
     // P1-2C: «Назначить владельцев» — без confirm план, с confirm:true миграция.
 export const OWNER_RULES_PATH = '/api/dsh-sync/rules/owners';
+    // P2-GC: старые бэкапы и карантин. Без confirm — план, с confirm:true —
+    // удаление после записи манифеста (сессии и зеркало не трогаются).
+export const GC_PATH = '/api/dsh-sync/gc';

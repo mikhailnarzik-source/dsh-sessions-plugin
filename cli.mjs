@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { loadConfig, normalizeProjectId, resolveDshHome, saveConfig, validateProjects } from './lib/config.mjs'
+import { applyGc, gcSettings, planGc } from './lib/gc.mjs'
 import { listLocalSessions, listMirrorSessions, sessionsOfProject } from './lib/store.mjs'
 import { pull, push, applyDeletions, collectDuplicateGroups } from './lib/sync.mjs'
 import { buildPlan, PLAN_PUSH_BUCKETS } from './lib/plan.mjs'
@@ -638,6 +639,72 @@ async function cmdRules(sub, rest, opts) {
   }
 }
 
+/**
+ * `dsh-sync gc [--apply] [--json]`: уборка старых бэкапов и карантина.
+ *
+ * Без `--apply` — только план: ничего не удаляется и не создаётся. С `--apply`
+ * удаляются каталоги старше `gc.backupDays`/`gc.quarantineDays`, сначала
+ * пишется манифест `dsh-sync/gc/gc-<stamp>.json`. Сессии, зеркало и важные
+ * json не трогаются никогда (см. lib/gc.mjs).
+ */
+async function cmdGc(opts) {
+  const dshHome = home(opts)
+  const config = await loadConfig(dshHome)
+  const settings = gcSettings(config)
+  const apply = opts.apply === true
+  const result = apply
+    ? await applyGc({ home: dshHome, ...settings })
+    : await planGc({ home: dshHome, ...settings })
+
+  if (opts.json) {
+    console.log(JSON.stringify({ ok: true, ...result }, null, 2))
+    return
+  }
+
+  const mib = (bytes) => (Number(bytes || 0) / (1024 * 1024)).toFixed(1).replace('.', ',')
+  const money = (bytes) => `${mib(bytes)} МиБ`
+  console.log(apply ? 'уборка старых бэкапов и карантина' : 'уборка старых бэкапов и карантина (план, ничего не удаляется)')
+  if (settings.enabled === false) {
+    console.log('  выключено: gc.enabled = false в dsh-sync.json')
+    console.log('  включить: "gc": { "enabled": true, "backupDays": 30, "quarantineDays": 30 }')
+    return
+  }
+  const describe = (label, group) => {
+    const days = Number(group?.days ?? 0)
+    if (days === 0) {
+      console.log(`  ${label}: не трогаем (срок 0)`)
+      return
+    }
+    console.log(`  ${label}: ${group?.candidates ?? 0} каталог(ов), ${money(group?.bytes)}, старше ${days} дн.`)
+  }
+  describe('бэкапы', result.groups?.backups)
+  describe('карантин', result.groups?.deleted)
+
+  if (result.candidates === 0) {
+    console.log(apply ? 'удалено: 0 — убирать нечего' : 'к удалению: 0 — убирать нечего')
+    return
+  }
+  const activeDays = [result.groups?.backups?.days ?? 0, result.groups?.deleted?.days ?? 0].filter(days => days > 0)
+  const minDays = activeDays.length === 0 ? 0 : Math.min(...activeDays)
+  if (!apply) {
+    console.log(`к удалению ${result.candidates}, ${money(result.bytes)}; старше ${minDays} дней`)
+    if (result.oldest) console.log(`самый старый: ${result.oldest}`)
+    for (const item of (result.items ?? []).slice(0, 10)) {
+      console.log(`  ${item.kind === 'backup' ? 'бэкап' : 'карантин'} ${item.name} — ${item.ageDays} дн., ${money(item.bytes)}`)
+    }
+    if ((result.items?.length ?? 0) > 10) console.log(`  … ещё ${result.candidates - 10}`)
+    if (result.truncated === true) console.log(`  (список ограничен ${result.items?.length ?? 0} из ${result.candidates})`)
+    console.log('\nничего не удалено. применить: dsh-sync gc --apply')
+    return
+  }
+  console.log(`удалено каталогов: ${result.removed}, освобождено ${money(result.freedBytes)}`)
+  if (result.errors.length > 0) {
+    for (const error of result.errors.slice(0, 20)) console.log(`  ошибка (${error.kind}: ${error.name ?? error.path}): ${error.message}`)
+    console.log(`ошибок: ${result.errors.length}`)
+  }
+  if (result.backupManifest) console.log(`манифест: ${result.backupManifest}`)
+}
+
 async function main() {
   const { command, sub, rest, opts } = parseArgs(process.argv.slice(2))
   const dshHome = home(opts)
@@ -650,6 +717,7 @@ async function main() {
   if (command === 'duplicates') return cmdDuplicates(opts)
   if (command === 'prune') return cmdPrune(sub, rest, opts)
   if (command === 'rules') return cmdRules(sub, rest, opts)
+  if (command === 'gc') return cmdGc(opts)
 
   if (command === 'push' || command === 'pull') {
     const config = await loadConfig(dshHome)
@@ -723,6 +791,7 @@ async function main() {
   console.log('  dsh-sync restore <id> | --all — вернуть сессию из карантина')
   console.log('  dsh-sync rules owners [--apply] [--json] — назначить владельца локальным сессиям')
   console.log('                             (импортированные с другой машины не трогаются; без --apply — план)')
+  console.log('  dsh-sync gc [--apply] [--json] — старые бэкапы и карантин по сроку (без --apply — план)')
   console.log('')
   console.log('общие ключи: --home <каталог DSH> (по умолчанию $DSH_HOME или ~/.dsh)')
   console.log('')

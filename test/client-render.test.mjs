@@ -1718,3 +1718,61 @@ test('P1-4: поле «Убирать пустые сессии через (ча
   assert.equal(exported.__test.storageDirtyOf({ blankQuarantineHours: 24 }, { blankQuarantineHours: 24 }), false)
   exported.__test.setHostState(readyState)
 })
+
+test('P2-GC: строка «К уборке: N» и кнопка «Убрать старые бэкапы» в «Хранилище»', () => {
+  const withGc = {
+    ...readyState,
+    config: { ...readyState.config, gc: { enabled: true, backupDays: 30, quarantineDays: 30 } },
+    gc: {
+      enabled: true,
+      backupDays: 30,
+      quarantineDays: 30,
+      candidates: 3,
+      files: 12,
+      bytes: 5 * 1024 * 1024,
+      oldest: '2026-10-01T09:00:00.000Z',
+      groups: {
+        backups: { candidates: 2, files: 8, bytes: 4 * 1024 * 1024, oldest: '2026-10-01T09:00:00.000Z', off: false, days: 30 },
+        deleted: { candidates: 1, files: 4, bytes: 1024 * 1024, oldest: '2026-10-20T09:00:00.000Z', off: false, days: 30 },
+      },
+    },
+  }
+  exported.__test.setHostState(withGc)
+  const nodes = walk(resolveNode(main.component({})))
+  const storage = nodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
+  assert.ok(storage, 'карточка «Хранилище»')
+  const storageNodes = walk(storage)
+  const line = storageNodes.find((node) => node.props?.className === 'dshs-gc-line')
+  assert.ok(line, 'строка GC есть')
+  assert.equal(line.props['data-gc-count'], '3', 'счётчик кандидатов в data-атрибуте')
+  assert.match(textOf(line), /К уборке: 3 каталог\(ов\), 5,0 МБ; старше 30 дн\./, 'строка называет объём и срок')
+  const button = storageNodes.find((node) => node.type === 'button' && textOf(node).trim() === 'Убрать старые бэкапы')
+  assert.ok(button, 'кнопка «Убрать старые бэкапы» есть')
+  assert.match(String(button.props.title), /подтверждения/i, 'кнопка предупреждает о подтверждении')
+  assert.equal(button.props.disabled, false, 'при наличии кандидатов кнопка доступна')
+
+  // Кандидатов нет — кнопка недоступна, строка объясняет.
+  exported.__test.setHostState({
+    ...withGc,
+    gc: { ...withGc.gc, candidates: 0, files: 0, bytes: 0 },
+  })
+  const emptyNodes = walk(resolveNode(main.component({})))
+  const emptyStorage = emptyNodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
+  const emptyNodesAll = walk(emptyStorage)
+  const emptyLine = emptyNodesAll.find((node) => node.props?.className === 'dshs-gc-line')
+  assert.match(textOf(emptyLine), /Старых бэкапов и карантина нет/, 'пустое состояние объяснено')
+  const emptyButton = emptyNodesAll.find((node) => node.type === 'button' && textOf(node).trim() === 'Убрать старые бэкапы')
+  assert.equal(emptyButton.props.disabled, true, 'без кандидатов кнопка disabled')
+
+  // Уборка выключена настройкой — строка объясняет, кнопка disabled.
+  exported.__test.setHostState({
+    ...withGc,
+    config: { ...withGc.config, gc: { enabled: false, backupDays: 30, quarantineDays: 30 } },
+    gc: { ...withGc.gc, enabled: false },
+  })
+  const offNodes = walk(resolveNode(main.component({})))
+  const offStorage = offNodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
+  const offLine = walk(offStorage).find((node) => node.props?.className === 'dshs-gc-line')
+  assert.match(textOf(offLine), /уборка старых бэкапов выключена/i, 'выключение объяснено')
+  exported.__test.setHostState(readyState)
+})

@@ -603,13 +603,13 @@ test('операция меняет режим: снапшот инвалиди�
 // --- 4. формат ответов прежний --------------------------------------------
 
 const STATE_KEYS = [
-  'automation', 'checks', 'config', 'debug', 'deviceId', 'external', 'history', 'labels', 'lastRun',
+  'automation', 'checks', 'config', 'debug', 'deviceId', 'external', 'gc', 'history', 'labels', 'lastRun',
   'metrics', 'mode', 'modes', 'ok', 'onboarding', 'outbox', 'outboxCount', 'pending', 'preferExternal',
   'profile', 'ready', 'secondary', 'secondaryBackend', 'secondaryPasswordStored', 'status',
   'suggestedFolder', 'suggestedSecondaryFolder', 'version', 'workspace',
 ]
 const STATE_CONFIG_KEYS = [
-  'attachments', 'attachmentsRetentionDays', 'backend', 'blankQuarantineHours', 'branch', 'profile', 'projectId', 'projectPath',
+  'attachments', 'attachmentsRetentionDays', 'backend', 'blankQuarantineHours', 'branch', 'gc', 'profile', 'projectId', 'projectPath',
   'projects', 'pullOnly', 'remote',
   'repoDir', 'sync', 'useExternal', 'workspace',
 ]

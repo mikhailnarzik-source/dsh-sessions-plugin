@@ -10,9 +10,9 @@
  * вне factory). reserveStatusOf/reserveErrorText/storageDirtyOf — чистые
  * помощники, их можно импортировать напрямую.
  */
-import { ATTACHMENTS_RETENTION_DEFAULT_DAYS, ATTACHMENTS_RETENTION_MAX_DAYS, BLANK_QUARANTINE_DEFAULT_HOURS, BLANK_QUARANTINE_MAX_HOURS, BLANK_QUARANTINE_PATH, CREATE_REPO_PATH, DIAG_PATH, DUPLICATES_PATH, DUPLICATES_QUARANTINE_PATH, PRUNE_PATH, SECONDARY_INIT_CANCEL_PATH, SECONDARY_INIT_PATH, SECONDARY_PROBE_PATH, UPDATE_APPLY_PATH, UPDATE_PATH } from './constants.mjs';
+import { ATTACHMENTS_RETENTION_DEFAULT_DAYS, ATTACHMENTS_RETENTION_MAX_DAYS, BLANK_QUARANTINE_DEFAULT_HOURS, BLANK_QUARANTINE_MAX_HOURS, BLANK_QUARANTINE_PATH, CREATE_REPO_PATH, DIAG_PATH, DUPLICATES_PATH, DUPLICATES_QUARANTINE_PATH, GC_PATH, PRUNE_PATH, SECONDARY_INIT_CANCEL_PATH, SECONDARY_INIT_PATH, SECONDARY_PROBE_PATH, UPDATE_APPLY_PATH, UPDATE_PATH } from './constants.mjs';
 import { post, explain } from './api.mjs';
-import { shortSha, shortSessionId } from './format.mjs';
+import { formatBytesShort, shortSha, shortSessionId } from './format.mjs';
 import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.mjs';
 
     /**
@@ -786,6 +786,11 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         const [secondaryProbe, setSecondaryProbe] = React.useState(null);
         const [draft, setDraft] = React.useState(() => ({ backend: 'git', branch: 'main', remote: '', repoDir: '', yandexToken: '', yandexPath: 'dsh-sync', webdavLogin: '', webdavPassword: '', webdavPath: 'dsh-sync', secondaryBackend: 'none', secondaryRemote: '', secondaryLogin: '', secondaryPassword: '', secondaryPath: 'dsh-sync', secondaryFolder: '', projectPath: '', projectId: '', pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, blankQuarantineHours: BLANK_QUARANTINE_DEFAULT_HOURS, autoUpdate: false, useExternal: true, ...(cardHooks.draft() ?? {}) }));
         const [touched, setTouched] = React.useState(cardHooks.touched());
+        // P2-GC: уборка старых бэкапов/карантина — подтверждение, занятость и
+        // итог последнего действия (рядом с полем «Хранилище»).
+        const [gcConfirm, setGcConfirm] = React.useState(false);
+        const [gcBusy, setGcBusy] = React.useState(false);
+        const [gcNote, setGcNote] = React.useState('');
 
         React.useEffect(() => {
           let alive = true;
@@ -1118,6 +1123,26 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
 
         const checks = data?.checks ?? [];
         const busy = state.busy !== '';
+        // P2-GC: сводка уборки из /state и сроки из настроек. gc === null —
+        // host-часть ещё не отдала сводку (старый ответ/ошибка чтения).
+        const gc = data?.gc ?? null;
+        const gcConfigSaved = data?.config?.gc ?? {};
+        const gcEnabled = gc?.enabled !== false && gcConfigSaved.enabled !== false;
+        const gcCount = Number(gc?.candidates ?? 0) || 0;
+        const gcBytes = Number(gc?.bytes ?? 0) || 0;
+        const gcActiveDays = [
+          Number(gc?.groups?.backups?.days ?? gc?.backupDays ?? 0),
+          Number(gc?.groups?.deleted?.days ?? gc?.quarantineDays ?? 0),
+        ].filter(days => days > 0);
+        const gcMinDays = gcActiveDays.length === 0 ? 0 : Math.min(...gcActiveDays);
+        const gcSize = formatBytesShort(gcBytes);
+        const gcText = !gcEnabled
+          ? 'Уборка старых бэкапов выключена (gc.enabled: false в настройках синхронизации).'
+          : gc === null
+            ? 'Сколько старых бэкапов можно убрать — пока неизвестно: обновите состояние.'
+            : gcCount > 0
+              ? `К уборке: ${gcCount} каталог(ов), ${gcSize || '0 Б'}${gcMinDays > 0 ? `; старше ${gcMinDays} дн.` : ''}`
+              : 'Старых бэкапов и карантина нет.';
         const plan = state.plan;
         // «Найти дубли»: отчёт последнего поиска и его подтверждение.
         const duplicates = state.duplicates;
@@ -1176,6 +1201,40 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
           }
           const ok = await save({ ...draft, attachmentsRetentionDays: clampRetentionDays(draft.attachmentsRetentionDays), blankQuarantineHours: clampBlankQuarantineHours(draft.blankQuarantineHours) });
           if (ok) setTouched(false);
+        };
+
+        /**
+         * «Убрать старые бэкапы»: два шага. Первый клик — подтверждение (ничего
+         * не меняет), второй — confirm:true: host пишет манифест и удаляет
+         * каталоги старше срока. Сессии, зеркало и важные json не трогаются.
+         */
+        const cleanupBackups = async () => {
+          if (busy || gcBusy) return;
+          if (!gcConfirm) {
+            setGcConfirm(true);
+            setGcNote('');
+            return;
+          }
+          setGcBusy(true);
+          setGcNote('Убираю старые бэкапы и карантин…');
+          try {
+            const payload = await post(GC_PATH, { confirm: true });
+            const errors = Number(payload?.errors?.length ?? 0) || 0;
+            if (payload?.ok === false) {
+              setGcNote(payload?.message ?? 'Не удалось убрать старые бэкапы');
+            } else if ((payload?.removed ?? 0) > 0 || errors > 0) {
+              const freed = formatBytesShort(payload?.freedBytes);
+              setGcNote(`Удалено каталогов: ${payload?.removed ?? 0}${freed ? `, освобождено ${freed}` : ''}${errors > 0 ? `; ошибок: ${errors}` : ''}.`);
+            } else {
+              setGcNote(payload?.message ?? 'Убирать нечего.');
+            }
+            await refresh();
+          } catch (error) {
+            setGcNote(`Не удалось убрать старые бэкапы: ${explain(error)}`);
+          } finally {
+            setGcBusy(false);
+            setGcConfirm(false);
+          }
         };
 
         return h(
@@ -1457,6 +1516,42 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                 { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
                 'Пустые сессии (только заголовок, без названия и сообщений) в облако не отправляются. 0 — не убирать их автоматически; кнопка «Убрать пустые сейчас» работает всегда.',
               ),
+            ),
+            // P2-GC: старые бэкапы перед pull и локальный карантин удалённых
+            // сессий занимают место в dsh-sync. Убираем только по сроку и только
+            // по подтверждению; сессии, зеркало и важные json не трогаются.
+            h(
+              'div',
+              { style: { ...S.field, gap: 6 } },
+              h('span', { style: S.label }, 'Старые бэкапы и карантин'),
+              h(
+                'span',
+                { style: S.hint, className: 'dshs-gc-line', 'data-gc-count': String(gcCount), 'data-gc-bytes': String(gcBytes) },
+                gcText,
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: S.button,
+                  disabled: busy || gcBusy || !gcEnabled || gcCount === 0,
+                  title: 'Убрать бэкапы и карантин старше срока. Потребует подтверждения; сессии, зеркало и важные json не трогаются.',
+                  'aria-label': 'Убрать старые бэкапы',
+                  'data-action': 'gc',
+                  onClick: () => void cleanupBackups(),
+                },
+                gcBusy ? 'Убираю…' : 'Убрать старые бэкапы',
+              ),
+              gcConfirm
+                ? h(
+                    'div',
+                    { style: S.buttons },
+                    h('span', { style: S.note }, `Убрать ${gcCount} каталог(ов)? Это только бэкапы и карантин старше срока.`),
+                    h('button', { type: 'button', style: S.buttonSmall, disabled: gcBusy, onClick: () => void cleanupBackups() }, 'Да, убрать'),
+                    h('button', { type: 'button', style: S.buttonSmall, disabled: gcBusy, onClick: () => setGcConfirm(false) }, 'Отмена'),
+                  )
+                : null,
+              gcNote ? h('span', { style: S.note, 'data-gc-note': '1' }, gcNote) : null,
             ),
             h(
               'div',

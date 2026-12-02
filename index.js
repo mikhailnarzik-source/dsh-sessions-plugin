@@ -106,6 +106,7 @@ import { autoAssignOwners, firstSeenProjects, migrateOwnerRules, planOwnerRules 
 import { WORKSPACE_STORE, clearWorkspacePending, planWorkspace, readLocalWorkspaces, readWorkspacePending, restoreWorkspaceSessionIds, snapshotWorkspaceStore, workspaceAttachedSessionIds } from './lib/workspace.mjs'
 import { applyPendingProfile, clearPendingBrowserSettings, discardProfilePlan, formatScheduleProtection, readJournal, readPendingBrowserSettings, readProfileStatus, refreshProfilePlan, writeBrowserSettings } from './lib/profile.mjs'
 import { QUARANTINE_DAYS, TOMBSTONES_FILE, isActiveTombstone, listTombstones, readTombstones, restoreTombstones, writeTombstones } from './lib/tombstones.mjs'
+import { applyGc, gcSettings, planGc, readGcStatus } from './lib/gc.mjs'
 import {
   cloudCopyPath,
   deleteCloudCopy,
@@ -136,6 +137,8 @@ const RUN_PATH = '/api/dsh-sync/run'
 const PLAN_PATH = '/api/dsh-sync/plan'
 // Подтверждённые удаления: единственный путь удаления из зеркала.
 const PRUNE_PATH = '/api/dsh-sync/prune'
+// GC: без confirm — план старых бэкапов/карантина, с confirm:true — уборка.
+const GC_PATH = '/api/dsh-sync/gc'
 const CREATE_REPO_PATH = '/api/dsh-sync/create-repo'
 const DIAG_PATH = '/api/dsh-sync/diagnostics'
 const SESSIONS_PATH = '/api/dsh-sync/sessions'
@@ -1002,6 +1005,17 @@ async function readState(ctx) {
     // метрики — вспомогательные данные: без них карточка работает
     metrics = null
   }
+  // GC: сколько старых бэкапов и карантина можно убрать. Только чтение:
+  // ничего не удаляется, манифест не пишется — это делает /api/dsh-sync/gc
+  // по подтверждению или CLI `dsh-sync gc --apply`.
+  let gc = null
+  try {
+    const settings = gcSettings(config)
+    gc = await readGcStatus({ home, ...settings })
+  } catch {
+    // уборка — вспомогательная информация: карточка работает и без неё
+    gc = null
+  }
 
   const external = await discoverExternal(ctx)
   // Итог пишем в журнал: при сбое видно, что и когда запускалось.
@@ -1127,6 +1141,9 @@ async function readState(ctx) {
       // Автоочистка зеркала: по умолчанию выключена, удаления — только по
       // подтверждённой кнопке «Применить удаления».
       sync: { autoPrune: config.sync?.autoPrune === true },
+      // GC: сроки уборки бэкапов и карантина (0 — не трогать; enabled:false —
+      // уборка выключена). Отдаётся панели для строки «Убрать старые бэкапы».
+      gc: gcSettings(config),
       profile: config.profile ?? { enabled: true },
       workspace: config.workspace ?? { enabled: true },
       projectId: projectId ?? '',
@@ -1214,6 +1231,10 @@ async function readState(ctx) {
     // P2: агрегированные метрики за 24 ч (ok/ошибки/среднее/конфликты/алерт).
     // Поле аддитивное: старые клиенты его не знают и просто не показывают.
     metrics,
+    // P2-GC: сводка уборки старых бэкапов/карантина (только чтение).
+    // {candidates, files, bytes, oldest, enabled, backupDays, quarantineDays,
+    //  groups:{backups,deleted}}; поле аддитивное.
+    gc,
     automation: {
       enabled: automation.enabled,
       running: automation.running,
@@ -5495,6 +5516,36 @@ export function apply(ctx) {
     }
   }, ['GET'])
 
+  // P2-GC: уборка старых бэкапов и карантина. Без confirm — только план
+  // (ничего не меняет); с confirm:true — удаление после записи манифеста
+  // dsh-sync/gc/gc-<stamp>.json. Сессии, зеркало и важные json не трогаются:
+  // удаляются только каталоги-stamp старше gc.backupDays/gc.quarantineDays.
+  route('gc', GC_PATH, async (request) => {
+    try {
+      const payload = await body(request)
+      const home = dshHome()
+      let config
+      try {
+        config = await loadConfig(home)
+      } catch {
+        config = undefined
+      }
+      const settings = gcSettings(config)
+      const apply = payload?.confirm === true
+      const result = apply
+        ? await applyGc({ home, ...settings })
+        : await planGc({ home, ...settings })
+      if (apply) invalidateStateSnapshot()
+      return json({ ok: true, applied: apply, ...result })
+    } catch (error) {
+      return json({
+        ok: false,
+        applied: false,
+        message: `Уборка старых бэкапов не выполнена: ${error instanceof Error ? error.message : String(error)}`,
+      }, 500)
+    }
+  })
+
   // M4: онбординг нового устройства. Только чтение; GET — по кнопке «Проверить».
   // Ответ не содержит значений секретов: только «есть/нет» и сводки.
   route('onboarding', ONBOARDING_PATH, async () => {
@@ -6218,6 +6269,9 @@ export function apply(ctx) {
         lines.push(`метрики: ${state.metrics.line}`)
         const alert = state.metrics.alert ?? state.metrics.pendingAlert
         if (alert) lines.push(`ВНИМАНИЕ: ${alert.message}${alert.hint ? ` — ${alert.hint}` : ''}`)
+      }
+      if (state.gc && state.gc.candidates > 0) {
+        lines.push(`уборка бэкапов/карантина: к удалению ${state.gc.candidates} (${(Number(state.gc.bytes || 0) / (1024 * 1024)).toFixed(1)} МБ), старше ${state.gc.backupDays} дн.; dsh-sync gc --apply`)
       }
       if (state.automation) {
         const auto = state.automation
