@@ -10,7 +10,7 @@
 import { existsSync } from 'node:fs'
 import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1561,9 +1561,21 @@ async function runViaChild(action, extraEnv = {}, options = {}) {
         message: `дочерний процесс не ответил (код ${result.code}): ${(result.stderr || result.stdout).trim().slice(0, 300)}`,
         durationMs: Date.now() - started,
       }
-    : { ...parsed, at: new Date().toISOString(), nodePath: node.path, durationMs: parsed.durationMs ?? Date.now() - started }
+    : {
+        ...parsed,
+        // Время запуска оставляем то, что записал дочерний процесс: last-run и
+        // последняя строка журнала тогда описывают один и тот же момент (H10).
+        at: typeof parsed.at === 'string' && parsed.at !== '' ? parsed.at : new Date().toISOString(),
+        nodePath: node.path,
+        durationMs: parsed.durationMs ?? Date.now() - started,
+      }
 
   if (options?.record === false) return record
+  // Пропущенный такт (зеркало занято другим процессом) — не запуск: ни журнал,
+  // ни last-run не обновляем. Иначе один такт autoTick + ручной push попадает
+  // в историю двумя строками, а «последняя синхронизация» показывает отказ
+  // вместо реального итога (H10). Внешний вызов ответ всё равно получает.
+  if (record.busy === true) return record
   await writeLastRun(record)
   if (record.ok !== true) {
     pushNotice('error', `Синхронизация не удалась: ${record.message}`)
@@ -1758,9 +1770,13 @@ async function runSync(ctx, action, options = {}) {
   await prepareLocalOnlyState(home, config)
   const viaChild = await runViaChild(action, githubToken === '' ? {} : { GITHUB_TOKEN: githubToken }, { confirmPrune })
   if (viaChild !== undefined) {
+    // Пропущенный такт (зеркало занято): сам запуск не состоялся, и запись в
+    // last-run/журнал уже не сделана. Доводку host-части тоже не выполняем —
+    // привязка и сверка «локальная навсегда» относятся к реальному обмену (H10).
+    const skippedTick = viaChild.busy === true
     // Приём выполняет дочерний процесс, а привязать новые сессии к рабочему
     // пространству может только host-часть: у неё есть реестр.
-    if (action !== 'push' && viaChild.ok === true) {
+    if (action !== 'push' && viaChild.ok === true && !skippedTick) {
       try {
         const attached = await attachAllProjects(ctx, config)
         if (attached > 0) {
@@ -1807,7 +1823,7 @@ async function runSync(ctx, action, options = {}) {
         })
       }
     }
-    if (viaChild.ok === true) {
+    if (viaChild.ok === true && !skippedTick) {
       // Объявления «локальная навсегда»: чужое устройство могло вернуть копию
       // в зеркало — убираем её в карантин и коммитим. Ошибка не отменяет sync.
       // Журнал не дублируем: запуск уже записан дочерним процессом (H10).
@@ -1849,6 +1865,9 @@ async function runSync(ctx, action, options = {}) {
  */
 async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
   const started = Date.now()
+  // Идентификатор запуска нужен и host-пути: по нему запись идемпотентна
+  // (повторный recordRun того же запуска не плодит строки в журнале, H10).
+  const runId = randomUUID()
   const result = { pull: null, push: null }
   const messages = []
   try {
@@ -1960,6 +1979,7 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
       at: new Date().toISOString(),
       action,
       mode: 'builtin',
+      runId,
       message,
       ...(failure.unsupported ? { errorKind: 'reserve' } : {}),
       durationMs: Date.now() - started,
@@ -2010,6 +2030,7 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
     at: new Date().toISOString(),
     action,
     mode: 'host',
+    runId,
     ...groups,
     ...skipped,
     duplicatesSkipped,
