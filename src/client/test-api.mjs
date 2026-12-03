@@ -159,6 +159,14 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
       setSyncResult: (value) => {
         store.publish({ syncResult: value ?? null });
       },
+      // Ручной обмен и его отмена: тесты подменяют fetch и проверяют, что
+      // «Отменить» снимает ожидание, а не оставляет панель в «Выполняется…».
+      actionRun: (action, extra) => actions?.run?.(action ?? 'sync', extra ?? {}),
+      actionRunPlan: () => actions?.runPlan?.(),
+      actionCancelRun: () => actions?.cancelRun?.(),
+      readRunCanCancel: () => store.getSnapshot().runCanCancel === true,
+      readSyncBusy: () => store.getSnapshot().busy ?? '',
+      readSyncNotice: () => store.getSnapshot().notice ?? '',
       // Сводка плана «Проверить» из сырого ответа /plan: тесты проверяют, что
       // «к отправке» считается по pushCounts, а pull-only идёт в пояснение.
       summarizePlan,

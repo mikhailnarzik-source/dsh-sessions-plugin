@@ -2,14 +2,15 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { zstdCompressSync } from 'node:zlib'
 
 import { applyDeletions, pull, push } from '../lib/sync.mjs'
-import { localSessionDir } from '../lib/store.mjs'
+import { LOG_NAME, localSessionDir } from '../lib/store.mjs'
+import { addTombstone, readTombstones, restoreTombstones, writeTombstones } from '../lib/tombstones.mjs'
 
 function sessionBytes(projectPath, id) {
   const header = {
@@ -123,5 +124,232 @@ test('вернувшаяся сессия снимает надгробие', as
     assert.equal(tomb.sessions[id], undefined, 'надгробие снято')
   } finally {
     await rm(env.root, { recursive: true, force: true })
+  }
+})
+
+// --- P1: целостность tombstones.json ---------------------------------------
+
+/** Обрезанный (недописанный) tombstones.json: так выглядит сбой посреди записи. */
+function truncatedTombstones(id = 'session-a') {
+  return `{\n  "version": 2,\n  "sessions": {\n    "${id}": {\n      "at": "2026-12-01T00:00:00.000Z",\n      "reason": "manual",\n      "by": "owner"\n    }\n  }\n`
+}
+
+test('readTombstones: обрезанный JSON — corrupt, отсутствие файла — missing, а не «пусто»', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-tombstones-read-'))
+  try {
+    const repoDir = join(root, 'mirror')
+    await mkdir(repoDir, { recursive: true })
+    const broken = truncatedTombstones()
+    await writeFile(join(repoDir, 'tombstones.json'), broken, 'utf8')
+
+    const corrupt = await readTombstones(repoDir)
+    assert.equal(corrupt.corrupt, true, 'битый файл распознан как corrupt')
+    assert.equal(corrupt.missing, false)
+    assert.deepEqual(corrupt.sessions, {}, 'битые метки не выдаются за пустой набор молча')
+    assert.match(String(corrupt.error), /tombstones\.json/)
+    assert.equal(await readFile(join(repoDir, 'tombstones.json'), 'utf8'), broken, 'чтение не перезаписывает файл')
+
+    const missing = await readTombstones(join(root, 'no-mirror'))
+    assert.equal(missing.corrupt, false)
+    assert.equal(missing.missing, true, 'ENOENT отличается от parse-error')
+
+    // Файл есть, но не читается (например, каталог вместо файла).
+    const weird = join(root, 'weird')
+    await mkdir(join(weird, 'tombstones.json'), { recursive: true })
+    const unreadable = await readTombstones(weird)
+    assert.equal(unreadable.unreadable, true, 'ошибка чтения не считается «пусто»')
+    assert.equal(unreadable.corrupt, false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('writeTombstones: атомарно, с бэкапом; исправление битого файла не теряет новые метки', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-tombstones-write-'))
+  try {
+    const repoDir = join(root, 'mirror')
+    const home = join(root, 'home')
+    const first = { sessions: {} }
+    addTombstone(first, 'session-a', 'device-1', { reason: 'manual', by: 'owner' })
+    await writeTombstones(repoDir, first)
+    assert.equal(existsSync(join(repoDir, 'tombstones.json')), true)
+
+    const second = await readTombstones(repoDir)
+    addTombstone(second, 'session-b', 'device-1', { reason: 'prune', by: 'sync' })
+    const written = await writeTombstones(repoDir, second, { home })
+    assert.equal(written.wasCorrupt, false)
+    assert.ok(written.backup.startsWith(join(home, 'dsh-sync', 'backups')), 'бэкап лежит вне зеркала')
+    const backupText = await readFile(written.backup, 'utf8')
+    assert.ok(backupText.includes('session-a'), 'бэкап — предыдущая версия')
+    assert.equal(backupText.includes('session-b'), false)
+
+    const after = await readTombstones(repoDir)
+    assert.ok(after.sessions['session-a'] && after.sessions['session-b'], 'обе метки целы')
+    const tmpFiles = (await readdir(repoDir)).filter(name => name.endsWith('.tmp'))
+    assert.deepEqual(tmpFiles, [], 'временных файлов после записи нет')
+
+    // Битый файл: запись поверх него снимает бэкап и помечает wasCorrupt.
+    await writeFile(join(repoDir, 'tombstones.json'), truncatedTombstones('session-old'), 'utf8')
+    assert.equal((await readTombstones(repoDir)).corrupt, true)
+    const fresh = { sessions: {} }
+    addTombstone(fresh, 'session-c', 'device-1', { reason: 'manual' })
+    const repaired = await writeTombstones(repoDir, fresh, { home })
+    assert.equal(repaired.wasCorrupt, true, 'перезапись битого файла помечена')
+    assert.match(repaired.backup, /corrupt/, 'копия битого файла сохранена отдельно')
+    assert.equal(await readFile(repaired.backup, 'utf8'), truncatedTombstones('session-old'))
+    const afterRepair = await readTombstones(repoDir)
+    assert.equal(afterRepair.corrupt, false)
+    assert.ok(afterRepair.sessions['session-c'], 'после восстановления метки целы')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('writeTombstones: ошибка записи/бэкапа не теряет старый файл', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-tombstones-fail-'))
+  try {
+    const repoDir = join(root, 'mirror')
+    const data = { sessions: {} }
+    addTombstone(data, 'session-a', 'device-1', { reason: 'manual' })
+    await writeTombstones(repoDir, data)
+
+    // Бэкап невозможен: по пути бэкапа лежит файл, каталог не создать.
+    const blocker = join(root, 'blocker')
+    await writeFile(blocker, 'not a dir', 'utf8')
+    const next = await readTombstones(repoDir)
+    addTombstone(next, 'session-b', 'device-1', { reason: 'manual' })
+    await assert.rejects(
+      writeTombstones(repoDir, next, { backupDir: join(blocker, 'tombstones') }),
+      /бэкап|tombstones/i,
+    )
+    const kept = await readTombstones(repoDir)
+    assert.ok(kept.sessions['session-a'], 'старая метка цела после сбоя записи')
+    assert.equal(kept.sessions['session-b'], undefined, 'незаписанная метка не появилась частично')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('push: битый tombstones.json не коммитится — в зеркале валидный файл, копия в бэкапе', async () => {
+  const env = await makeEnvironment()
+  const homeA = join(env.root, 'home-a')
+  const broken = truncatedTombstones('session-broken')
+  try {
+    await mkdir(env.configA.repoDir, { recursive: true })
+    execFileSync('git', ['init', '-b', 'main', env.configA.repoDir], { stdio: 'ignore' })
+    await writeFile(join(env.configA.repoDir, 'tombstones.json'), broken, 'utf8')
+
+    const summary = await push({ home: homeA, config: env.configA })
+    assert.equal(summary.tombstonesWereCorrupt, true, 'отправка знает о битом файле')
+    assert.ok(summary.tombstonesBackup, 'бэкап битого файла сохранён')
+    assert.equal(await readFile(summary.tombstonesBackup, 'utf8'), broken, 'бэкап содержит исходные байты')
+
+    // Закоммиченный файл — валидный JSON, а не исходный мусор.
+    const committed = execFileSync('git', ['-C', env.configA.repoDir, 'show', 'HEAD:tombstones.json'], { encoding: 'utf8' })
+    const parsed = JSON.parse(committed)
+    assert.equal(typeof parsed.sessions, 'object')
+    assert.equal(committed.includes('session-broken'), false, 'битые метки не утащены в коммит')
+    assert.equal((await readTombstones(env.configA.repoDir)).corrupt, false, 'рабочий файл после push валиден')
+  } finally {
+    await rm(env.root, { recursive: true, force: true })
+  }
+})
+
+test('pull: битый tombstones.json заменяется валидным с бэкапом и предупреждением', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-tombstones-pull-corrupt-'))
+  const home = join(root, 'home')
+  const mirror = join(root, 'mirror')
+  const project = join(root, 'project')
+  const broken = truncatedTombstones('session-broken')
+  try {
+    await mkdir(home, { recursive: true })
+    await mkdir(mirror, { recursive: true })
+    await mkdir(project, { recursive: true })
+    await writeFile(join(mirror, 'tombstones.json'), broken, 'utf8')
+    const config = {
+      backend: 'folder',
+      branch: 'main',
+      remote: '',
+      repoDir: mirror,
+      deviceId: 'device-pull',
+      attachments: false,
+      projects: { p: { id: 'p', title: 'p', path: project } },
+      profile: { enabled: false },
+      workspace: { enabled: false },
+    }
+    const summary = await pull({ home, config })
+    assert.equal(summary.tombstonesWereCorrupt, true, 'приём знает о битом файле')
+    assert.ok(summary.tombstonesBackup, 'бэкап сохранён')
+    assert.equal(await readFile(summary.tombstonesBackup, 'utf8'), broken, 'бэкап — исходный битый текст')
+    assert.match(String(summary.warning), /повреждён/)
+    const repaired = await readTombstones(mirror)
+    assert.equal(repaired.corrupt, false, 'после pull файл валиден')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('applyDeletions: битый tombstones.json — удаления не применяются и не перезаписывают файл', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-tombstones-delete-corrupt-'))
+  const home = join(root, 'home')
+  const mirror = join(root, 'mirror')
+  const broken = truncatedTombstones('session-broken')
+  try {
+    await mkdir(home, { recursive: true })
+    await mkdir(mirror, { recursive: true })
+    await writeFile(join(mirror, 'tombstones.json'), broken, 'utf8')
+    const config = {
+      backend: 'folder',
+      branch: 'main',
+      remote: '',
+      repoDir: mirror,
+      deviceId: 'device-delete',
+      attachments: false,
+      projects: { p: { id: 'p', title: 'p', path: join(root, 'project') } },
+      profile: { enabled: false },
+      workspace: { enabled: false },
+    }
+    const result = await applyDeletions({ home, config, confirm: true })
+    assert.equal(result.ok, false)
+    assert.equal(result.code, 'tombstones/corrupt')
+    assert.equal(result.removed, 0)
+    assert.equal(await readFile(join(mirror, 'tombstones.json'), 'utf8'), broken, 'битый файл не тронут')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('restoreTombstones: ошибка записи метки возвращается, а не глотается', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-tombstones-restore-fail-'))
+  const mirror = join(root, 'mirror')
+  const id = `session-${randomUUID()}`
+  const previousHome = process.env.DSH_HOME
+  try {
+    // Карантинная копия, которую нужно вернуть.
+    const quarantine = join(mirror, 'sessions', 'p', '_deleted', id)
+    await mkdir(quarantine, { recursive: true })
+    await writeFile(join(quarantine, LOG_NAME), sessionBytes(join(root, 'project'), id))
+    const data = { sessions: {} }
+    addTombstone(data, id, 'device-1', { reason: 'manual' })
+    await writeTombstones(mirror, data)
+
+    // DSH_HOME — файл: бэкап tombstones.json сделать нельзя, запись обязана
+    // провалиться заметно, а не молча потерять метку.
+    const homeFile = join(root, 'home-file')
+    await writeFile(homeFile, 'not a directory', 'utf8')
+    process.env.DSH_HOME = homeFile
+
+    const result = await restoreTombstones({ repoDir: mirror, projects: { p: { path: join(root, 'project') } } })
+    assert.equal(result.restored.length, 1, 'копия из карантина возвращена')
+    assert.equal(result.ok, false, 'результат честно неуспешен')
+    assert.match(String(result.writeError), /бэкап/i)
+    assert.ok(result.failed.some(item => item.id === id), 'неудача попала в failed')
+
+    const kept = await readTombstones(mirror)
+    assert.equal(kept.sessions[id]?.reason, 'manual', 'метка удаления не потеряна: повтор восстановит')
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    await rm(root, { recursive: true, force: true })
   }
 })

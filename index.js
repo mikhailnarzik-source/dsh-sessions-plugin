@@ -5,7 +5,9 @@
  * Плагин работает поверх готового движка из `lib/` (тот же, что у CLI):
  * карточка в настройках читает состояние через `ctx.connection.fetch`,
  * сохраняет параметры в `~/.dsh/dsh-sync.json` и запускает `pull`/`push`.
- * Токены нигде не хранятся: git использует штатный credential helper.
+ * Секреты (GitHub-токен, пароль WebDAV) хранятся в credential store профиля и
+ * передаются только в env конкретного дочернего процесса; глобальный
+ * process.env host-процесса не мутируется, в файл настроек пароль не пишется.
  */
 import { existsSync } from 'node:fs'
 import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
@@ -138,7 +140,7 @@ import {
   makeSessionLocal,
 } from './lib/cloud-copy.mjs'
 import { createRemote } from './lib/remote.mjs'
-import { hasChanges } from './lib/git.mjs'
+import { hasChanges, setAuthToken } from './lib/git.mjs'
 import { MIRROR_BUSY_CODE, mirrorLockBusy, withMirrorLock } from './lib/mirror-write.mjs'
 import { collectOnboarding } from './lib/onboarding.mjs'
 import { SNAPSHOT_TTL_MS, createStateSnapshot, fileSignature } from './lib/state-snapshot.mjs'
@@ -1447,6 +1449,9 @@ async function localSessionsFor(ctx, home, projectPath) {
   }
 }
 
+/** Понятная ошибка, если хранилище секретов DSH недоступно (plaintext не пишем). */
+const SECRET_STORE_REQUIRED = 'Хранилище секретов DSH недоступно: пароль WebDAV нельзя сохранить открытым текстом в dsh-sync.json. Включите сейф/credential store DSH (Settings → Plugins) и сохраните настройки снова.'
+
 /** Сохранить параметры, введённые в карточке. */
 async function saveSettings(ctx, payload) {
   const home = dshHome()
@@ -1494,9 +1499,10 @@ async function saveSettings(ctx, payload) {
     const pass = typeof payload.webdavPassword === 'string' ? payload.webdavPassword.trim() : ''
     if (pass !== '' && pass !== PLACEHOLDER) {
       // Пароль в файл не пишем: только в хранилище секретов профиля.
+      // Если хранилища нет — понятная ошибка, а не plaintext-фолбэк.
       const saved = await writeSecret(ctx, pass)
-      if (saved) delete config.webdavPassword
-      else config.webdavPassword = pass
+      if (saved === false) throw new Error(SECRET_STORE_REQUIRED)
+      delete config.webdavPassword
     } else {
       delete config.webdavPassword
     }
@@ -1587,17 +1593,21 @@ async function saveSettings(ctx, payload) {
         if (login !== '') secondary.webdavLogin = login
         else if (previous?.webdavLogin) secondary.webdavLogin = previous.webdavLogin
         if (password !== '' && password !== PLACEHOLDER) {
+          // Пароль резерва — только в хранилище секретов; plaintext-фолбэка нет.
           const saved = await writeSecret(ctx, password)
-          if (saved === false) secondary.webdavPassword = password
-          secondary.passwordStored = saved
+          if (saved === false) throw new Error(SECRET_STORE_REQUIRED)
+          delete secondary.webdavPassword
+          secondary.passwordStored = true
         } else {
           secondary.passwordStored = await hasSecret(ctx)
         }
         if (previous?.webdavPassword !== undefined && secondary.webdavPassword === undefined) {
           // Старое значение из файла переносим в хранилище и убираем из файла.
+          // Хранилища нет — не перезаписываем файл с секретом молча.
           const savedOld = await writeSecret(ctx, previous.webdavPassword)
-          if (savedOld) secondary.passwordStored = true
-          else secondary.webdavPassword = previous.webdavPassword
+          if (savedOld === false) throw new Error(SECRET_STORE_REQUIRED)
+          delete secondary.webdavPassword
+          secondary.passwordStored = true
         }
         secondary.webdavPath = typeof payload.secondaryPath === 'string' && payload.secondaryPath.trim() !== ''
           ? payload.secondaryPath.trim()
@@ -1810,14 +1820,62 @@ function backendLabel(backend, config) {
   return kind === '' ? 'хранилище' : `хранилище «${kind}»`
 }
 
-/** Запустить синхронизацию: pull → push (или что-то одно). */
 /**
- * Подставить пароль WebDAV из хранилища секретов.
+ * Подставить пароль WebDAV из хранилища секретов в память настроек.
  *
- * В файле настроек пароля больше нет — он приходит из хранилища. Дочерние
- * процессы получают его через переменную окружения, поэтому на диск секрет
- * не попадает.
+ * В файле настроек пароля нет — он приходит из хранилища. Значение попадает
+ * только в объект config этого вызова (для host-пути) и в env конкретного
+ * дочернего процесса (см. syncChildEnv); process.env host-процесса не меняем.
  */
+async function applySecret(ctx, config) {
+  const stored = await readSecret(ctx)
+  if (stored === undefined) return config
+  if (config.secondary !== undefined) {
+    config.secondary = { ...config.secondary, webdavPassword: stored }
+  }
+  if (config.backend === 'webdav') config.webdavPassword = stored
+  return config
+}
+
+/**
+ * Секреты для env одного дочернего процесса синхронизации.
+ *
+ * Токен GitHub и пароль WebDAV нужны дочернему Node (git и облачные бэкенды
+ * читают их из env), но в process.env host-процесса их быть не должно: иначе
+ * секрет унаследуют все дочерние процессы, включая чужие плагины. Поэтому env
+ * собирается точечно и передаётся в runViaChild/queueSecondaryPush.
+ */
+export function syncChildEnv(config, githubToken) {
+  const env = {}
+  if (typeof githubToken === 'string' && githubToken !== '') env.GITHUB_TOKEN = githubToken
+  // Пароль один на хранилище секретов; основной WebDAV важнее резервного.
+  const webdavPassword = config?.backend === 'webdav' && typeof config?.webdavPassword === 'string'
+    ? config.webdavPassword
+    : typeof config?.secondary?.webdavPassword === 'string' ? config.secondary.webdavPassword : ''
+  if (webdavPassword !== '') env.DSH_SYNC_WEBDAV_PASSWORD = webdavPassword
+  return env
+}
+
+// Вложенные host-операции с токеном: сбрасываем токен только на выходе из
+// внешней, чтобы параллельная внутренняя операция не потеряла авторизацию.
+let hostTokenDepth = 0
+
+/**
+ * Выполнить host-операцию с токеном git в памяти модуля (lib/git.mjs).
+ * process.env при этом не меняется: токен уходит только в env git-child.
+ */
+async function withHostGitToken(token, run) {
+  if (typeof token !== 'string' || token === '') return await run()
+  setAuthToken(token)
+  hostTokenDepth += 1
+  try {
+    return await run()
+  } finally {
+    hostTokenDepth -= 1
+    if (hostTokenDepth === 0) setAuthToken('')
+  }
+}
+
 /**
  * Один раз перенести пароль из файла настроек в хранилище секретов.
  *
@@ -1851,21 +1909,6 @@ async function migrateSecret(ctx) {
   }
 }
 
-async function applySecret(ctx, config) {
-  const stored = await readSecret(ctx)
-  if (stored === undefined) return config
-  try {
-    process.env.DSH_SYNC_WEBDAV_PASSWORD = stored
-  } catch {
-    // окружение менять нельзя — останется только конфиг в памяти
-  }
-  if (config.secondary !== undefined) {
-    config.secondary = { ...config.secondary, webdavPassword: stored }
-  }
-  if (config.backend === 'webdav') config.webdavPassword = stored
-  return config
-}
-
 
 /** Записать событие в общий журнал плагина. */
 async function appendLog(kind, ok, text) {
@@ -1878,12 +1921,22 @@ async function appendLog(kind, ok, text) {
   }
 }
 
+/**
+ * Запуск синхронизации: pull → push (или что-то одно).
+ *
+ * Токен GitHub нужен host-пути (дочерние процессы получают его в env) и живёт
+ * в памяти модуля git: process.env host-процесса не мутируем, иначе секрет
+ * унаследуют все его дочерние процессы.
+ */
 async function runSync(ctx, action, options = {}) {
+  const githubToken = await resolveGitHubToken(ctx)
+  return withHostGitToken(githubToken, () => runSyncWithToken(ctx, action, options, githubToken))
+}
+
+async function runSyncWithToken(ctx, action, options = {}, githubToken = '') {
   const home = dshHome()
   const confirmPrune = options?.confirmPrune === true
   const config = await applySecret(ctx, await loadConfig(home))
-  const githubToken = await resolveGitHubToken(ctx)
-  if (githubToken !== '') process.env.GITHUB_TOKEN = githubToken
   const projectEntries = Object.keys(config.projects ?? {})
   if (projectEntries.length === 0) {
     return { ok: false, message: 'Сначала укажите проект в настройках плагина.' }
@@ -1929,7 +1982,7 @@ async function runSync(ctx, action, options = {}) {
   // прочитает их из зеркала, а режимы уже стоят локальными — push/pull такие
   // сессии пропускают.
   await prepareLocalOnlyState(home, config)
-  const viaChild = await runViaChild(action, githubToken === '' ? {} : { GITHUB_TOKEN: githubToken }, { confirmPrune })
+  const viaChild = await runViaChild(action, syncChildEnv(config, githubToken), { confirmPrune })
   if (viaChild !== undefined) {
     // Пропущенный такт (зеркало занято): сам запуск не состоялся, и запись в
     // last-run/журнал уже не сделана. Доводку host-части тоже не выполняем —
@@ -2360,13 +2413,16 @@ async function finishPlan(plan, { home, config } = {}) {
  * ни last-run, ни состояние, ни карантин.
  */
 async function runPlan(ctx) {
+  const githubToken = await resolveGitHubToken(ctx)
+  return withHostGitToken(githubToken, () => runPlanWithToken(ctx, githubToken))
+}
+
+async function runPlanWithToken(ctx, githubToken = '') {
   const home = dshHome()
   const config = await applySecret(ctx, await loadConfig(home))
   if (Object.keys(config.projects ?? {}).length === 0) {
     return { ok: false, action: 'plan', message: 'Сначала укажите проект в настройках плагина.' }
   }
-  const githubToken = await resolveGitHubToken(ctx)
-  if (githubToken !== '') process.env.GITHUB_TOKEN = githubToken
   // Лок занят записью (child синхронизации, восстановление и т. п.): второй
   // процесс не запускаем и не ждём 30 с — сразу говорим, что зеркало занято.
   const busyLock = await mirrorLockBusy(home)
@@ -2382,7 +2438,7 @@ async function runPlan(ctx) {
   }
   const viaChild = await runViaChild(
     'plan',
-    githubToken === '' ? {} : { GITHUB_TOKEN: githubToken },
+    syncChildEnv(config, githubToken),
     { record: false },
   )
   if (viaChild !== undefined) {
@@ -2414,6 +2470,11 @@ async function runPlan(ctx) {
  * Без `confirm: true` ничего не делает и просит подтверждение.
  */
 async function runPrune(ctx, payload = {}) {
+  const githubToken = await resolveGitHubToken(ctx)
+  return withHostGitToken(githubToken, () => runPruneWithToken(ctx, payload, githubToken))
+}
+
+async function runPruneWithToken(ctx, payload = {}, githubToken = '') {
   const home = dshHome()
   if (payload?.confirm !== true) {
     return {
@@ -2427,11 +2488,8 @@ async function runPrune(ctx, payload = {}) {
   if (Object.keys(config.projects ?? {}).length === 0) {
     return { ok: false, action: 'prune', message: 'Сначала укажите проект в настройках плагина.' }
   }
-  const githubToken = await resolveGitHubToken(ctx)
-  if (githubToken !== '') process.env.GITHUB_TOKEN = githubToken
-  const ids = Array.isArray(payload.ids)
-    ? payload.ids.filter(id => typeof id === 'string' && id.trim() !== '').map(id => id.trim())
-    : undefined
+  const requestedIds = normalizeIdList(payload.ids)
+  const ids = requestedIds.length > 0 ? requestedIds : undefined
   // Лок — источник истины: если зеркало уже пишет другой процесс, второй child
   // не запускаем (он всё равно подождёт и вернёт skipped).
   const busyLock = await mirrorLockBusy(home)
@@ -2447,7 +2505,7 @@ async function runPrune(ctx, payload = {}) {
   }
   const viaChild = await runViaChild(
     'prune',
-    githubToken === '' ? {} : { GITHUB_TOKEN: githubToken },
+    syncChildEnv(config, githubToken),
     { record: true, ids },
   )
   if (viaChild !== undefined) {
@@ -2700,12 +2758,54 @@ function json(value, status = 200) {
   })
 }
 
+/** Максимум тела JSON-запроса: ручные действия присылают на порядки меньше. */
+export const MAX_REQUEST_BODY_BYTES = 1_000_000
+/** Максимум ids в одном запросе: защита от гигантских списков. */
+export const MAX_REQUEST_IDS = 500
+
+/** Ошибка «тело запроса слишком большое»: route() отдаёт её как 413. */
+function requestBodyTooLarge(bytes) {
+  const error = new Error(`тело запроса больше ${MAX_REQUEST_BODY_BYTES} байт (${bytes})`)
+  error.code = 'request/body-too-large'
+  error.status = 413
+  return error
+}
+
 async function body(request) {
   try {
-    return (await request.json()) ?? {}
-  } catch {
+    const declared = Number(request?.headers?.get?.('content-length'))
+    if (Number.isFinite(declared) && declared > MAX_REQUEST_BODY_BYTES) throw requestBodyTooLarge(declared)
+    const raw = typeof request?.text === 'function' ? await request.text() : JSON.stringify(await request.json())
+    const text = typeof raw === 'string' ? raw : ''
+    if (Buffer.byteLength(text, 'utf8') > MAX_REQUEST_BODY_BYTES) {
+      throw requestBodyTooLarge(Buffer.byteLength(text, 'utf8'))
+    }
+    return text.trim() === '' ? {} : (JSON.parse(text) ?? {})
+  } catch (error) {
+    // Тело больше лимита — не «пустой запрос»: отдаём 413, а не выполняем действие.
+    if (error?.code === 'request/body-too-large') throw error
     return {}
   }
+}
+
+/**
+ * Нормализовать список id из тела запроса.
+ *
+ * Принимает массив или одиночный id, отбрасывает не-строки и дубли, обрезает
+ * до MAX_REQUEST_IDS: ручные действия не оперируют тысячами сессий, а огромный
+ * список — повод не обрабатывать его целиком.
+ */
+export function normalizeIdList(value, limit = MAX_REQUEST_IDS) {
+  const raw = Array.isArray(value) ? value : value !== undefined && value !== null ? [value] : []
+  const ids = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const id = item.trim()
+    if (id === '' || ids.includes(id)) continue
+    ids.push(id)
+    if (ids.length >= limit) break
+  }
+  return ids
 }
 
 /**
@@ -4124,9 +4224,7 @@ function normalizeRulePatch(raw) {
 async function saveSessionRulesAction(ctx, payload) {
   const home = dshHome()
   const config = await readConfigQuiet(home)
-  const rawIds = Array.isArray(payload?.ids)
-    ? payload.ids
-    : payload?.id !== undefined ? [payload.id] : []
+  const rawIds = normalizeIdList(payload?.ids !== undefined ? payload.ids : payload?.id)
   const ids = []
   for (const raw of rawIds) {
     const id = normalizeRuleId(raw)
@@ -4418,13 +4516,35 @@ async function adoptMirrorProjects(ctx, config, pullResult) {
   return added
 }
 
-/** Включить фоновую синхронизацию: первый такт через 10 с, дальше раз в минуту. */
+/**
+ * Безопасный id проекта из зеркальных метаданных (надгробия, отчёты).
+ *
+ * `projectId` приходит из файлов зеркала, то есть с другого устройства.
+ * Значение с разделителями пути или из одних точек (`.`, `..`, `..\\..`) не
+ * должно попасть в join(): такие id приводим через normalizeProjectId
+ * (разделители становятся `-`, негодный id — ''). Обычный id оставляем как
+ * есть, чтобы не потерять регистр реального каталога на Linux.
+ */
+export function safeProjectId(value) {
+  if (typeof value !== 'string') return ''
+  const id = value.trim()
+  if (id === '' || id === '.' || id === '..') return ''
+  if (/[\\/]/.test(id) || /^\.+$/.test(id)) {
+    try {
+      return normalizeProjectId(id)
+    } catch {
+      return ''
+    }
+  }
+  return id
+}
+
 /** Проект из надгробий по каноническому id (записи могли писаться коротко). */
 function tombstoneProjectId(tombstones, sessionId) {
   const canonical = normalizeSessionId(sessionId)
   for (const [storedId, entry] of Object.entries(tombstones?.sessions ?? {})) {
     if (normalizeSessionId(storedId) !== canonical) continue
-    return typeof entry?.projectId === 'string' ? entry.projectId : ''
+    return safeProjectId(entry?.projectId)
   }
   return ''
 }
@@ -4440,7 +4560,9 @@ function tombstoneProjectId(tombstones, sessionId) {
 async function canonicalizeRestoredCopy({ home, config, item, canonical }) {
   const fixed = []
   const storedId = typeof item?.id === 'string' && item.id !== '' ? item.id : canonical
-  const projectId = typeof item?.projectId === 'string' ? item.projectId : ''
+  // projectId пришёл из зеркала (метка удаления): в join() пускаем только
+  // нормализованный id, иначе `..\..` мог бы увести каталог за пределы зеркала.
+  const projectId = safeProjectId(item?.projectId)
   const projectPath = projectId !== '' && typeof config.projects?.[projectId]?.path === 'string'
     ? config.projects[projectId].path
     : ''
@@ -4551,9 +4673,8 @@ async function runDuplicatesQuarantineUnlocked(ctx, payload = {}, home = dshHome
       },
     }
   }
-  const ids = Array.isArray(payload.ids)
-    ? payload.ids.filter(id => typeof id === 'string' && id.trim() !== '').map(id => id.trim())
-    : undefined
+  const requestedDuplicateIds = normalizeIdList(payload.ids)
+  const ids = requestedDuplicateIds.length > 0 ? requestedDuplicateIds : undefined
   const project = typeof payload.project === 'string' && payload.project.trim() !== '' ? payload.project.trim() : undefined
   // Свежее зеркало — чтобы не утащить в карантин копию, которой уже нет.
   let warning = ''
@@ -4671,11 +4792,7 @@ async function restoreSessions(ctx, payload = {}) {
 async function restoreSessionsUnlocked(ctx, payload = {}, home = dshHome()) {
   const config = await loadConfig(home)
   const all = payload.all === true
-  const requestedRaw = Array.isArray(payload.ids)
-    ? payload.ids.filter(id => typeof id === 'string' && id.trim() !== '').map(id => id.trim())
-    : typeof payload.id === 'string' && payload.id.trim() !== ''
-      ? [payload.id.trim()]
-      : []
+  const requestedRaw = normalizeIdList(payload.ids !== undefined ? payload.ids : payload.id)
   if (!all && requestedRaw.length === 0) {
     return { status: 400, body: { ok: false, code: 'request/invalid', message: 'нужен id сессии или all:true' } }
   }
@@ -4766,7 +4883,7 @@ async function restoreSessionsUnlocked(ctx, payload = {}, home = dshHome()) {
         winnerId: group.winnerId ?? group.canonicalId,
         children: group.children ?? 0,
         match: group.match,
-        projectId: group.projectId,
+        projectId: safeProjectId(group.projectId),
         // В карантин уходят только живые копии; уже карантинные не трогаем.
         superseded: (group.liveSupersededIds ?? group.supersededIds ?? []).filter(id => id !== group.canonicalId),
       })
@@ -4796,6 +4913,10 @@ async function restoreSessionsUnlocked(ctx, payload = {}, home = dshHome()) {
     }
   }
 
+  // warning объявлен до записи меток: ошибка записи меток не должна терять
+  // восстановление — она станет предупреждением и уйдёт в очередь отправки.
+  let warning = ''
+  let warningQueued = false
   const result = await restoreTombstones({
     home,
     repoDir: config.repoDir,
@@ -4804,6 +4925,11 @@ async function restoreSessionsUnlocked(ctx, payload = {}, home = dshHome()) {
     deviceId: config.deviceId,
     by: 'owner',
   })
+  // Ошибка записи меток внутри restoreTombstones не отменяет восстановление,
+  // но и не теряется: показываем её в ответе и повторяем отправку из очереди.
+  if (typeof result.writeError === 'string' && result.writeError !== '') {
+    warning = `метки восстановления не записаны в зеркало: ${result.writeError}`
+  }
 
   // Тот же id: канонизируем каталог и заголовок каждой восстановленной копии.
   const canonicalRestored = []
@@ -4830,7 +4956,8 @@ async function restoreSessionsUnlocked(ctx, payload = {}, home = dshHome()) {
       if (!restoredSet.has(rank.canonicalId)) continue
       const losers = (rank.superseded ?? []).filter(id => !restoredSet.has(id))
       if (losers.length === 0) continue
-      const projectId = rank.projectId
+      const projectId = safeProjectId(rank.projectId)
+      if (projectId === '') continue
       const projectPath = typeof config.projects?.[projectId]?.path === 'string' ? config.projects[projectId].path : ''
       try {
         const moved = await quarantineSessionCopies({
@@ -4852,11 +4979,29 @@ async function restoreSessionsUnlocked(ctx, payload = {}, home = dshHome()) {
       }
     }
     // Метки проигравших копий — в тот же tombstones.json, что и restored.
-    if (losersMoved > 0) await writeTombstones(config.repoDir, tombstonesForLosers)
+    // Ошибка записи метки не отменяет восстановление: предупреждаем и ставим
+    // отправку в очередь, чтобы метки не потерялись молча.
+    if (losersMoved > 0) {
+      try {
+        const saved = await writeTombstones(config.repoDir, tombstonesForLosers)
+        if (saved?.wasCorrupt === true) {
+          warning = 'файл меток удаления был повреждён: старый сохранён в бэкапе, метки перезаписаны'
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        warning = `метки проигравших копий не записаны: ${reason}`
+        await queueFailedOperation(home, {
+          type: 'push',
+          payload: { action: 'push' },
+          error: warning,
+          errorKind: 'format',
+        })
+        warningQueued = true
+      }
+    }
   }
 
   let committed = false
-  let warning = ''
   const commitGuard = backendGuard(remote, 'commit', backendLabel(remote, config))
   if (commitGuard.ok !== true) {
     warning = `изменения сохранены в зеркале, но ${commitGuard.message}`
@@ -4871,7 +5016,7 @@ async function restoreSessionsUnlocked(ctx, payload = {}, home = dshHome()) {
         : `изменения сохранены в зеркале, но отправить их не удалось: ${failure.message}`
     }
   }
-  if (warning !== '') {
+  if (warning !== '' && !warningQueued) {
     // H6: отправку повторим из очереди, восстановление уже сделано.
     await queueFailedOperation(home, {
       type: 'push',
@@ -5164,7 +5309,7 @@ async function switchSessionMode(ctx, payload = {}) {
     invalidateSessionStates()
     return { ok: true, scope: 'workspace', ...result }
   }
-  const ids = Array.isArray(payload.ids) ? payload.ids : payload.id !== undefined ? [payload.id] : []
+  const ids = normalizeIdList(payload.ids !== undefined ? payload.ids : payload.id)
   // Режим группы: вместе с родителем переключаются его субагенты, иначе
   // ребёнок уехал бы в зеркало без родителя. Связи берём из заголовков
   // сессий (host-часть отдаёт `parent` без чтения логов).
@@ -5398,6 +5543,7 @@ export async function flushOutboxCycle(ctx, options = {}) {
   }
 }
 
+/** Включить фоновую синхронизацию: первый такт через 10 с, дальше раз в минуту. */
 function startAutomation(ctx) {
   automation.enabled = true
   void ensureProjectDefaults(ctx).catch(() => {})
@@ -5655,12 +5801,24 @@ export function apply(ctx) {
   }
 
   const route = (label, path, handler, methods = ['POST']) => {
+    // Обёртка переводит ошибку лимита тела в 413: body() бросает её до того,
+    // как действие начнёт выполняться.
+    const guarded = async (request) => {
+      try {
+        return await handler(request)
+      } catch (error) {
+        if (error?.code === 'request/body-too-large') {
+          return json({ ok: false, code: error.code, message: error.message }, 413)
+        }
+        throw error
+      }
+    }
     try {
       ctx.effect(() => ctx.connection.fetch.register({
         path,
         methods,
         requestBody: 'buffered',
-        fetch: handler,
+        fetch: guarded,
       }), `dsh-sync: ${label}`)
     } catch (error) {
       failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`)
@@ -6291,9 +6449,7 @@ export function apply(ctx) {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       // H6: смена режима не теряется — повторим из очереди.
-      const ids = Array.isArray(requestPayload?.ids)
-        ? requestPayload.ids
-        : requestPayload?.id !== undefined ? [requestPayload.id] : []
+      const ids = normalizeIdList(requestPayload?.ids !== undefined ? requestPayload.ids : requestPayload?.id)
       await queueFailedOperation(dshHome(), {
         type: 'mode',
         payload: {

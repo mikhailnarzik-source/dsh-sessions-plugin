@@ -600,6 +600,8 @@ export const BASE_CSS = [
             '.dshs-footer-sync-btn:disabled{opacity:.55;cursor:default}',
             '.dshs-footer-sync-btn[data-primary="true"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 18%,transparent);color:var(--dsw-alias-brand-primary,#4a7dcc)}',
             '.dshs-footer-sync-btn[data-primary="true"]:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 28%,transparent)}',
+            '.dshs-footer-sync-btn[data-cancel="true"]{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d1242f) 45%,transparent);color:var(--dsw-alias-state-error-primary,#d1242f)}',
+            '.dshs-footer-sync-btn[data-cancel="true"]:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d1242f) 12%,transparent)}',
             '.dshs-footer-sync-btn>svg{flex:0 0 auto;width:11px;height:11px}',
             // Панель уже 264 px (минимум драга): иконки убираем, подписи важнее.
             '@container (max-width:247px){.dshs-footer-sync[data-wide="true"] .dshs-footer-sync-btn>svg{display:none}}',

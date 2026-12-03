@@ -690,6 +690,8 @@
     ".dshs-footer-sync-btn:disabled{opacity:.55;cursor:default}",
     '.dshs-footer-sync-btn[data-primary="true"]{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 18%,transparent);color:var(--dsw-alias-brand-primary,#4a7dcc)}',
     '.dshs-footer-sync-btn[data-primary="true"]:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 28%,transparent)}',
+    '.dshs-footer-sync-btn[data-cancel="true"]{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d1242f) 45%,transparent);color:var(--dsw-alias-state-error-primary,#d1242f)}',
+    '.dshs-footer-sync-btn[data-cancel="true"]:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d1242f) 12%,transparent)}',
     ".dshs-footer-sync-btn>svg{flex:0 0 auto;width:11px;height:11px}",
     // Панель уже 264 px (минимум драга): иконки убираем, подписи важнее.
     '@container (max-width:247px){.dshs-footer-sync[data-wide="true"] .dshs-footer-sync-btn>svg{display:none}}',
@@ -712,19 +714,45 @@
   ].join("\n");
 
   // src/client/api.mjs
-  async function post(path, payload) {
-    const response = await fetch(path, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload ?? {})
-    });
-    const text = await response.text().catch(() => "");
-    if (!response.ok) {
-      const error = new Error(`${response.status} ${path}${text ? `: ${text.slice(0, 200)}` : ""}`);
-      error.status = response.status;
-      throw error;
+  var TIMEOUT_DEFAULT_MS = 3e4;
+  var TIMEOUT_STATE_MS = 15e3;
+  var TIMEOUT_RUN_MS = 6e5;
+  function requestAborted(message, code) {
+    const error = new Error(message);
+    error.name = "AbortError";
+    error.code = code;
+    return error;
+  }
+  function abortScope(timeoutMs, external) {
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = timeoutMs > 0 ? setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs) : void 0;
+    const forward = () => controller.abort();
+    if (external !== void 0 && external !== null) {
+      if (external.aborted === true) controller.abort();
+      else if (typeof external.addEventListener === "function") external.addEventListener("abort", forward, { once: true });
     }
+    return {
+      signal: controller.signal,
+      timedOut: () => timedOut,
+      cleanUp: () => {
+        if (timer !== void 0) clearTimeout(timer);
+        if (external !== void 0 && external !== null && typeof external.removeEventListener === "function") {
+          external.removeEventListener("abort", forward);
+        }
+      }
+    };
+  }
+  var statusText = (path) => String(path ?? "");
+  function httpError(path, response, text) {
+    const error = new Error(`${response.status} ${path}${text ? `: ${text.slice(0, 200)}` : ""}`);
+    error.status = response.status;
+    return error;
+  }
+  function parseJson(path, response, text) {
     try {
       return JSON.parse(text);
     } catch {
@@ -733,26 +761,53 @@
       throw error;
     }
   }
-  async function get(path) {
-    const response = await fetch(path, { method: "GET", credentials: "same-origin" });
-    const text = await response.text().catch(() => "");
-    if (!response.ok) {
-      const error = new Error(`${response.status} ${path}${text ? `: ${text.slice(0, 200)}` : ""}`);
-      error.status = response.status;
-      throw error;
-    }
+  async function request(path, init, options = {}) {
+    const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : TIMEOUT_DEFAULT_MS;
+    const scope = abortScope(timeoutMs, options.signal);
     try {
-      return JSON.parse(text);
-    } catch (error) {
-      const errorJson = new Error(`ответ без JSON: ${text.slice(0, 200)}`);
-      errorJson.status = response.status;
-      throw errorJson;
+      if (scope.signal.aborted) {
+        throw requestAborted(`ожидание остановлено: ${statusText(path)}`, "request/cancelled");
+      }
+      let response;
+      try {
+        response = await fetch(path, { ...init, signal: scope.signal });
+      } catch (error) {
+        if (scope.timedOut()) {
+          throw requestAborted(`сервер не ответил за ${Math.round(timeoutMs / 1e3)} с: ${statusText(path)}`, "request/timeout");
+        }
+        if (error?.name === "AbortError" || error?.code === "request/cancelled") {
+          throw requestAborted(`ожидание остановлено: ${statusText(path)}`, "request/cancelled");
+        }
+        throw error;
+      }
+      const text = await response.text().catch(() => "");
+      if (!response.ok) throw httpError(path, response, text);
+      return parseJson(path, response, text);
+    } finally {
+      scope.cleanUp();
     }
+  }
+  async function post(path, payload, options = {}) {
+    return request(path, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload ?? {})
+    }, options);
+  }
+  async function get(path, options = {}) {
+    return request(path, { method: "GET", credentials: "same-origin" }, options);
   }
   function explain(error) {
     const message = String(error?.message ?? error);
     if (error?.status === 404) {
       return `${message}. Host-часть плагина не загрузилась — полностью закройте DSH (включая значок в трее) и запустите снова, обновления страницы недостаточно.`;
+    }
+    if (error?.code === "request/timeout") {
+      return `${message}. Действие могло завершиться на сервере — обновите состояние панели, прежде чем повторять.`;
+    }
+    if (error?.code === "request/cancelled") {
+      return message;
     }
     return message;
   }
@@ -3634,6 +3689,8 @@
     data: null,
     error: "",
     busy: "",
+    // Ручной обмен ждёт ответа: в подвале доступна кнопка «Отменить».
+    runCanCancel: false,
     notice: "",
     // Компактная сводка последнего ручного действия (plan/push/pull): её
     // показывают карточка «Ручная синхронизация» и кнопки в подвале панели.
@@ -6375,7 +6432,8 @@
       "related.untitled": "Untitled session",
       "files.checkbox": "Also delete the files this session created ({count})",
       "files.show": "Show the paths ({count})",
-      "files.risk": "Those project files will be removed from disk. This cannot be undone.",
+      "files.risk": "The created files will be removed from disk; a backup is kept in quarantine for 30 days.",
+      "files.protected": "Existing modified files ({count}) are left in place — they are project sources.",
       "session.liveNote": "This session is open right now. It will be closed as part of the deletion.",
       "session.runningNote": "This session is generating a reply. It will be stopped and closed as part of the deletion.",
       "error.active": "The session could not be closed. Try again.",
@@ -6414,7 +6472,8 @@
       "related.untitled": "Сессия без названия",
       "files.checkbox": "Также удалить файлы, созданные этой сессией ({count})",
       "files.show": "Показать пути ({count})",
-      "files.risk": "Эти файлы проекта будут удалены с диска. Восстановить их нельзя.",
+      "files.risk": "Созданные файлы будут удалены с диска; копия сохранится в карантине (30 дней).",
+      "files.protected": "Изменённые существующие файлы ({count}) не удаляются — это исходники проекта.",
       "session.liveNote": "Сессия открыта прямо сейчас. При удалении она будет закрыта.",
       "session.runningNote": "Сессия сейчас генерирует ответ. При удалении она будет остановлена и закрыта.",
       "error.active": "Не удалось закрыть сессию. Попробуйте ещё раз.",
@@ -6453,7 +6512,8 @@
       "related.untitled": "Unbenannte Sitzung",
       "files.checkbox": "Auch die von dieser Sitzung erstellten Dateien löschen ({count})",
       "files.show": "Pfade anzeigen ({count})",
-      "files.risk": "Diese Projektdateien werden von der Festplatte entfernt. Das ist nicht rückgängig zu machen.",
+      "files.risk": "Die erstellten Dateien werden von der Festplatte entfernt; eine Sicherung bleibt 30 Tage im Quarantäneordner.",
+      "files.protected": "Geänderte vorhandene Dateien ({count}) bleiben erhalten — es sind Projektquellen.",
       "session.liveNote": "Diese Sitzung ist gerade geöffnet. Sie wird beim Löschen geschlossen.",
       "session.runningNote": "Diese Sitzung erzeugt gerade eine Antwort. Sie wird beim Löschen beendet und geschlossen.",
       "error.active": "Die Sitzung konnte nicht geschlossen werden. Versuchen Sie es erneut.",
@@ -6488,7 +6548,8 @@
       "related.untitled": "Sesión sin título",
       "files.checkbox": "Eliminar también los archivos creados por esta sesión ({count})",
       "files.show": "Mostrar las rutas ({count})",
-      "files.risk": "Estos archivos del proyecto se eliminarán del disco. No se pueden recuperar.",
+      "files.risk": "Los archivos creados se eliminarán del disco; se guarda una copia en cuarentena durante 30 días.",
+      "files.protected": "Los archivos existentes modificados ({count}) no se eliminan: son fuentes del proyecto.",
       "session.liveNote": "Esta sesión está abierta ahora mismo. Se cerrará al eliminarla.",
       "session.runningNote": "Esta sesión está generando una respuesta. Se detendrá y se cerrará al eliminarla.",
       "error.active": "No se pudo cerrar la sesión. Inténtelo de nuevo.",
@@ -6523,7 +6584,8 @@
       "related.untitled": "Session sans titre",
       "files.checkbox": "Supprimer aussi les fichiers créés par cette session ({count})",
       "files.show": "Afficher les chemins ({count})",
-      "files.risk": "Ces fichiers du projet seront supprimés du disque. C’est irréversible.",
+      "files.risk": "Les fichiers créés seront supprimés du disque ; une copie reste en quarantaine pendant 30 jours.",
+      "files.protected": "Les fichiers existants modifiés ({count}) ne sont pas supprimés : ce sont des sources du projet.",
       "session.liveNote": "Cette session est actuellement ouverte. Elle sera fermée lors de la suppression.",
       "session.runningNote": "Cette session génère une réponse. Elle sera arrêtée et fermée lors de la suppression.",
       "error.active": "Impossible de fermer la session. Réessayez.",
@@ -6558,7 +6620,8 @@
       "related.untitled": "無題のセッション",
       "files.checkbox": "このセッションが作成したファイルも削除する ({count})",
       "files.show": "パスを表示 ({count})",
-      "files.risk": "これらのプロジェクトファイルはディスクから削除されます。元に戻せません。",
+      "files.risk": "作成されたファイルはディスクから削除されますが、30日間はカランタンにコピーが残ります。",
+      "files.protected": "変更された既存ファイル（{count}）は削除されません。プロジェクトのソースです。",
       "session.liveNote": "このセッションは現在開かれています。削除時に閉じられます。",
       "session.runningNote": "このセッションは応答を生成中です。削除時に停止して閉じます。",
       "error.active": "セッションを閉じられませんでした。もう一度お試しください。",
@@ -6593,7 +6656,8 @@
       "related.untitled": "Sessão sem título",
       "files.checkbox": "Excluir também os arquivos criados por esta sessão ({count})",
       "files.show": "Mostrar os caminhos ({count})",
-      "files.risk": "Esses arquivos do projeto serão removidos do disco. Não é possível desfazer.",
+      "files.risk": "Os arquivos criados serão removidos do disco; uma cópia fica em quarentena por 30 dias.",
+      "files.protected": "Os arquivos existentes modificados ({count}) não são removidos — são fontes do projeto.",
       "session.liveNote": "Esta sessão está aberta agora. Ela será fechada ao ser excluída.",
       "session.runningNote": "Esta sessão está gerando uma resposta. Ela será interrompida e fechada ao ser excluída.",
       "error.active": "Não foi possível fechar a sessão. Tente novamente.",
@@ -6628,7 +6692,8 @@
       "related.untitled": "未命名会话",
       "files.checkbox": "同时删除此会话创建的文件（{count}）",
       "files.show": "显示路径（{count}）",
-      "files.risk": "这些项目文件将从磁盘删除，无法恢复。",
+      "files.risk": "创建的文件将从磁盘删除；备份将在隔离区保留 30 天。",
+      "files.protected": "已修改的现有文件（{count}）不会被删除——它们是项目源代码。",
       "session.liveNote": "此会话当前已打开，删除时会被关闭。",
       "session.runningNote": "此会话正在生成回复，删除时会被停止并关闭。",
       "error.active": "无法关闭会话。请重试。",
@@ -6866,6 +6931,7 @@
       const related = info !== null && Array.isArray(info.related) ? info.related : [];
       const childrenCount = related.filter((row) => row?.relation === "child").length;
       const files = info !== null && Array.isArray(info.files) ? info.files : [];
+      const protectedFiles = info !== null && Array.isArray(info.protectedFiles) ? info.protectedFiles : [];
       const busy = current.busy === true;
       const typed = current.draft.trim().toLowerCase() === CONFIRM_WORD;
       const errorNode = current.error === null ? null : h("p", { key: "error", className: `${P}-error`, role: "alert" }, current.error);
@@ -6979,7 +7045,12 @@
             onToggle: (open) => patch({ filesOpen: open }),
             t
           }) : null,
-          files.length > 0 && current.deleteFiles === true ? h("p", { key: "risk", className: `${P}-error` }, t("files.risk")) : null,
+          files.length > 0 && current.deleteFiles === true ? h("p", { key: "risk", className: `${P}-note` }, t("files.risk")) : null,
+          protectedFiles.length > 0 ? h("p", {
+            key: "protected",
+            className: `${P}-note`,
+            "data-protected-files": String(protectedFiles.length)
+          }, t("files.protected", { count: String(protectedFiles.length) })) : null,
           busy ? h("p", { key: "status", className: `${P}-status`, role: "status" }, t("dialog.deleting")) : null,
           errorNode
         ];
@@ -7077,9 +7148,34 @@
 
   // src/client/runtime.mjs
   function makeActions({ publish, store, refreshSessionStates, refreshTombstones }) {
+    let activeRun = null;
+    const beginRun = (busy) => {
+      const controller = new AbortController();
+      activeRun = controller;
+      publish({ busy, runCanCancel: true, notice: "", error: "", syncResult: null });
+      return controller;
+    };
+    const endRun = (controller) => {
+      if (activeRun === controller) activeRun = null;
+      publish({ runCanCancel: false });
+    };
+    const cancelRun = () => {
+      if (activeRun === null) return false;
+      const controller = activeRun;
+      activeRun = null;
+      controller.abort();
+      publish({
+        busy: "",
+        runCanCancel: false,
+        error: "",
+        notice: "Ожидание остановлено. Синхронизация может продолжаться на сервере — панель обновится, когда он закончит.",
+        syncResult: null
+      });
+      return true;
+    };
     const refresh = async () => {
       try {
-        const data = await post(STATE_PATH, {});
+        const data = await post(STATE_PATH, {}, { timeoutMs: TIMEOUT_STATE_MS });
         publish({ data, loading: false, error: data?.ok === false ? String(data.message ?? "") : "" });
         void pushSyncAlert(data);
       } catch (error) {
@@ -7125,7 +7221,7 @@
           });
           await refreshSessionStates(true);
         } else if (action === "sync") {
-          const result = await post(RUN_PATH, { action: "sync" });
+          const result = await post(RUN_PATH, { action: "sync" }, { timeoutMs: TIMEOUT_RUN_MS });
           publish({
             onboardingBusy: false,
             onboardingNotice: result?.message || (result?.ok === true ? "Синхронизация выполнена." : "Синхронизация не удалась.")
@@ -7200,9 +7296,12 @@
       }
     };
     const run = async (action, extra = {}) => {
-      publish({ busy: action, notice: "", error: "", syncResult: null });
+      const controller = beginRun(action);
       try {
-        const result = await post(RUN_PATH, { action, ...extra });
+        const result = await post(RUN_PATH, { action, ...extra }, {
+          timeoutMs: TIMEOUT_RUN_MS,
+          signal: controller.signal
+        });
         const summary = summarizeSync(action, result);
         if (result?.ok === true) {
           publish({ busy: "", notice: result.message || "Готово", syncResult: summary });
@@ -7213,6 +7312,9 @@
         await refreshTombstones(true);
         return result;
       } catch (error) {
+        if (error?.code === "request/cancelled") {
+          return null;
+        }
         const message = `Синхронизация не удалась: ${explain(error)}`;
         publish({
           busy: "",
@@ -7228,12 +7330,18 @@
           }
         });
         return null;
+      } finally {
+        endRun(controller);
       }
     };
     const runPlan = async () => {
-      publish({ busy: "plan", planError: "", planNote: "", syncResult: null });
+      const controller = beginRun("plan");
+      publish({ planError: "", planNote: "", syncResult: null });
       try {
-        const result = await post(PLAN_PATH, {});
+        const result = await post(PLAN_PATH, {}, {
+          timeoutMs: TIMEOUT_RUN_MS,
+          signal: controller.signal
+        });
         if (result?.ok === true) {
           publish({
             busy: "",
@@ -7255,6 +7363,7 @@
         await refresh();
         return result;
       } catch (error) {
+        if (error?.code === "request/cancelled") return null;
         const message = `Проверка не удалась: ${explain(error)}`;
         publish({
           busy: "",
@@ -7262,6 +7371,8 @@
           syncResult: { action: "plan", ok: false, at: (/* @__PURE__ */ new Date()).toISOString(), skipped: false, busy: false, message, counts: {} }
         });
         return null;
+      } finally {
+        endRun(controller);
       }
     };
     const onboarding = {
@@ -7276,6 +7387,7 @@
       copyOnboardingCommand,
       save,
       run,
+      cancelRun,
       runPlan,
       resolveConflict,
       onboarding
@@ -7844,12 +7956,15 @@
       "M6.9 9.1 8 10.2l1.1-1.1"
     ]);
   }
+  function CancelIcon({ h, size }) {
+    return svg(h, size, ["M4.6 4.6l6.8 6.8", "M11.4 4.6l-6.8 6.8"]);
+  }
   var ITEMS = [
     { action: "plan", label: "Проверить", hint: "Только сравнить, ничего не менять", Icon: PlanIcon },
     { action: "push", label: "Отправить", hint: "Отправить ваши изменения на сервер", Icon: PushIcon, primary: true },
     { action: "pull", label: "Принять", hint: "Забрать изменения с сервера", Icon: PullIcon }
   ];
-  function makeFooterSync({ h, useSnapshot, run, runPlan }) {
+  function makeFooterSync({ h, useSnapshot, run, runPlan, cancelRun }) {
     const notifyFinished = (action, result) => {
       try {
         const target = globalThis.window;
@@ -7870,6 +7985,7 @@
       const state = useSnapshot();
       const busy = typeof state?.busy === "string" ? state.busy : "";
       const running = busy !== "";
+      const canCancel = state?.runCanCancel === true && typeof cancelRun === "function";
       const result = state?.syncResult ?? null;
       const tone = syncResultTone(result);
       const shortText = result === null || result === void 0 ? "" : syncResultShort(result);
@@ -7908,7 +8024,25 @@
             },
             busy === item.action ? h("span", { className: "dshs-footer-sync-spin", "aria-hidden": "true" }) : h(item.Icon, { h, size: wide ? 12 : 16 }),
             wide ? h("span", { className: "dshs-footer-sync-label" }, item.label) : null
-          ))
+          )),
+          canCancel ? h(
+            "button",
+            {
+              key: "cancel",
+              type: "button",
+              className: "dshs-footer-sync-btn",
+              "data-cancel": "true",
+              "aria-label": "Отменить: не ждать ответа сервера",
+              title: "Отменить — не ждать ответа сервера. Синхронизация продолжится, состояние обновится после её завершения.",
+              onClick: () => {
+                try {
+                  cancelRun();
+                } catch {
+                }
+              }
+            },
+            wide ? h("span", { className: "dshs-footer-sync-label" }, "Отменить") : h(CancelIcon, { h, size: 16 })
+          ) : null
         ),
         wide && shortText !== "" ? h("span", { className: "dshs-footer-sync-result", "data-tone": tone }, shortText) : null
       );
@@ -7945,8 +8079,8 @@
     if (resolution === "fork") return "создана отдельная копия";
     return String(resolution ?? "");
   }
-  function makeSections({ h, React, S, createPortal, t, useSnapshot, run, runPlan, resolveConflict, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost, labels }) {
-    const { SyncFooterActions } = makeFooterSync({ h, useSnapshot, run, runPlan });
+  function makeSections({ h, React, S, createPortal, t, useSnapshot, run, runPlan, cancelRun, resolveConflict, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost, labels }) {
+    const { SyncFooterActions } = makeFooterSync({ h, useSnapshot, run, runPlan, cancelRun });
     function ConflictsSection({ conflicts }) {
       const [confirmKey, setConfirmKey] = React.useState("");
       const [busyKey, setBusyKey] = React.useState("");
@@ -8069,7 +8203,7 @@
         setPhase("busy");
         setText("Синхронизация сессий…");
         try {
-          const result = await post(RUN_PATH, { action: "sync" });
+          const result = await post(RUN_PATH, { action: "sync" }, { timeoutMs: TIMEOUT_RUN_MS });
           if (result?.ok === true) {
             setPhase("ok");
             setText("Сессии синхронизированы");
@@ -8678,6 +8812,14 @@
       setSyncResult: (value) => {
         store.publish({ syncResult: value ?? null });
       },
+      // Ручной обмен и его отмена: тесты подменяют fetch и проверяют, что
+      // «Отменить» снимает ожидание, а не оставляет панель в «Выполняется…».
+      actionRun: (action, extra) => actions?.run?.(action ?? "sync", extra ?? {}),
+      actionRunPlan: () => actions?.runPlan?.(),
+      actionCancelRun: () => actions?.cancelRun?.(),
+      readRunCanCancel: () => store.getSnapshot().runCanCancel === true,
+      readSyncBusy: () => store.getSnapshot().busy ?? "",
+      readSyncNotice: () => store.getSnapshot().notice ?? "",
       // Сводка плана «Проверить» из сырого ответа /plan: тесты проверяют, что
       // «к отправке» считается по pushCounts, а pull-only идёт в пояснение.
       summarizePlan,
@@ -8944,6 +9086,7 @@
           useSnapshot: store.useSnapshot,
           run: actions.run,
           runPlan: actions.runPlan,
+          cancelRun: actions.cancelRun,
           resolveConflict: actions.resolveConflict,
           SyncCard,
           SyncPageHeader: shell.SyncPageHeader,

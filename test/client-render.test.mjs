@@ -2004,3 +2004,71 @@ test('U2: «План и синхронизация» — последняя от
   assert.doesNotMatch(text, /пропущено 160/, 'совпавшие копии не попадают в «пропущено»')
   exported.__test.setHostState(readyState)
 })
+
+// ---- таймауты и отмена ручного обмена (P1 аудита) ---------------------------
+test('ручной обмен: «Отменить» прерывает ожидание, busy снимается, текст честный', async () => {
+  const previousFetch = globalThis.fetch
+  let aborted = false
+  globalThis.fetch = (_url, init = {}) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => {
+      aborted = true
+      const error = new Error('aborted')
+      error.name = 'AbortError'
+      reject(error)
+    })
+  })
+  try {
+    exported.__test.setSyncBusy('')
+    exported.__test.setSyncResult(null)
+    const pending = exported.__test.actionRun('push')
+    // Дать run опубликовать busy и runCanCancel.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    assert.equal(exported.__test.readSyncBusy(), 'push', 'обмен идёт')
+    assert.equal(exported.__test.readRunCanCancel(), true, 'отмена доступна')
+
+    const nodes = walk(resolveNode(exported.__test.SyncFooterActions({ wide: true })))
+    const cancel = nodes.find((node) => node.type === 'button' && node.props['data-cancel'] === 'true')
+    assert.ok(cancel, 'в подвале есть кнопка «Отменить»')
+    assert.equal(cancel.props.disabled, undefined, 'кнопку отмены нельзя блокировать')
+    assert.match(textOf(cancel), /Отменить/)
+    assert.match(String(cancel.props.title), /Синхронизация продолжится/, 'title честно объясняет, что сервер продолжит')
+
+    cancel.props.onClick()
+    const result = await pending
+    assert.equal(result, null, 'run не выдаёт ошибку при отмене')
+    assert.equal(aborted, true, 'fetch прерван AbortController')
+    assert.equal(exported.__test.readSyncBusy(), '', 'busy снят — панель не висит')
+    assert.equal(exported.__test.readRunCanCancel(), false)
+    assert.match(exported.__test.readSyncNotice(), /Ожидание остановлено/, 'пользователь видит, что ожидание прекращено')
+  } finally {
+    globalThis.fetch = previousFetch
+    exported.__test.setSyncBusy('')
+  }
+})
+
+test('ручной обмен: cancelRun без активного запроса — false и без изменений состояния', () => {
+  exported.__test.setSyncBusy('')
+  assert.equal(exported.__test.readSyncBusy(), '')
+  assert.equal(exported.__test.actionCancelRun(), false, 'нечего отменять — false')
+  assert.equal(exported.__test.readSyncBusy(), '', 'busy не появился')
+})
+
+// ---- удаление файлов сессии: честные тексты во всех локалях -----------------
+test('удаление файлов: созданные удаляются в карантин, изменённые — защищены', () => {
+  // Тексты живут в 8 словарях delete-plugin.mjs; проверяем bundle, чтобы
+  // поймать и потерю ключа, и откат на старый пугающий вариант.
+  assert.ok(source.includes('files.risk'), 'ключ files.risk есть в сборке')
+  assert.ok(source.includes('files.protected'), 'ключ files.protected есть в сборке')
+  assert.match(source, /копия сохранится в карантине|backup is kept in quarantine/i,
+    'текст про карантин вместо «восстановить нельзя»')
+  assert.match(source, /Созданные файлы будут удалены с диска/, 'русский текст про созданные файлы')
+  assert.match(source, /Изменённые существующие файлы \(\{count\}\) не удаляются/, 'русский текст про защищённые файлы')
+  assert.match(source, /Existing modified files \(\{count\}\) are left in place/, 'английский текст про защищённые файлы')
+  // 8 локалей в словарях + одно место рендера (esbuild приводит кавычки к ").
+  const riskUses = source.match(/["']files\.risk["']/g) ?? []
+  const protectedUses = source.match(/["']files\.protected["']/g) ?? []
+  assert.ok(riskUses.length >= 8, `files.risk во всех 8 локалях (${riskUses.length})`)
+  assert.ok(protectedUses.length >= 8, `files.protected во всех 8 локалях (${protectedUses.length})`)
+  assert.match(source, /protectedFiles/, 'хост-поле protectedFiles читается')
+})

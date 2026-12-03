@@ -8,7 +8,7 @@
  * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
  */
 import { STATE_PATH, CONFIG_PATH, RUN_PATH, PLAN_PATH, CONFLICTS_RESOLVE_PATH, LOCAL_ONLY_MIGRATION_PATH, PROFILE_APPLY_PATH, ONBOARDING_PATH } from './constants.mjs';
-import { post, get, explain } from './api.mjs';
+import { post, get, explain, TIMEOUT_STATE_MS, TIMEOUT_RUN_MS } from './api.mjs';
 import { pushSyncAlert } from './notify.mjs';
 import { summarizeSync, summarizePlan } from './sync-summary.mjs';
 import { makeStyles } from './styles.mjs';
@@ -28,9 +28,44 @@ import { createDeletePlugin } from './delete-plugin.mjs';
  * синхронизации и шаги онбординга. Маршруты — host-части /api/dsh-sync/*.
  */
 function makeActions({ publish, store, refreshSessionStates, refreshTombstones }) {
+      /**
+       * Активный ручной обмен: позволяет отменить ОЖИДАНИЕ ответа кнопкой.
+       * Host-синхронизация при этом не прерывается (это отдельный процесс) —
+       * UI честно говорит, что состояние обновится после её завершения.
+       */
+      let activeRun = null;
+      const beginRun = (busy) => {
+        const controller = new AbortController();
+        activeRun = controller;
+        publish({ busy, runCanCancel: true, notice: '', error: '', syncResult: null });
+        return controller;
+      };
+      const endRun = (controller) => {
+        if (activeRun === controller) activeRun = null;
+        publish({ runCanCancel: false });
+      };
+      /**
+       * «Отменить» ручной обмен: останавливаем только ожидание в браузере.
+       * Возвращает true, если что-то ждали.
+       */
+      const cancelRun = () => {
+        if (activeRun === null) return false;
+        const controller = activeRun;
+        activeRun = null;
+        controller.abort();
+        publish({
+          busy: '',
+          runCanCancel: false,
+          error: '',
+          notice: 'Ожидание остановлено. Синхронизация может продолжаться на сервере — панель обновится, когда он закончит.',
+          syncResult: null,
+        });
+        return true;
+      };
+
       const refresh = async () => {
         try {
-          const data = await post(STATE_PATH, {});
+          const data = await post(STATE_PATH, {}, { timeoutMs: TIMEOUT_STATE_MS });
           publish({ data, loading: false, error: data?.ok === false ? String(data.message ?? '') : '' });
           // A4: записанный алерт синхронизации уходит в общий канал dsh-notify —
           // один раз на алерт, без спама. Ошибки канала здесь не показываем:
@@ -91,7 +126,7 @@ function makeActions({ publish, store, refreshSessionStates, refreshTombstones }
             });
             await refreshSessionStates(true);
           } else if (action === 'sync') {
-            const result = await post(RUN_PATH, { action: 'sync' });
+            const result = await post(RUN_PATH, { action: 'sync' }, { timeoutMs: TIMEOUT_RUN_MS });
             publish({
               onboardingBusy: false,
               onboardingNotice: result?.message || (result?.ok === true ? 'Синхронизация выполнена.' : 'Синхронизация не удалась.'),
@@ -186,9 +221,12 @@ function makeActions({ publish, store, refreshSessionStates, refreshTombstones }
        * Возвращает ответ host-части (или null при сетевой ошибке).
        */
       const run = async (action, extra = {}) => {
-        publish({ busy: action, notice: '', error: '', syncResult: null });
+        const controller = beginRun(action);
         try {
-          const result = await post(RUN_PATH, { action, ...extra });
+          const result = await post(RUN_PATH, { action, ...extra }, {
+            timeoutMs: TIMEOUT_RUN_MS,
+            signal: controller.signal,
+          });
           const summary = summarizeSync(action, result);
           if (result?.ok === true) {
             publish({ busy: '', notice: result.message || 'Готово', syncResult: summary });
@@ -199,6 +237,10 @@ function makeActions({ publish, store, refreshSessionStates, refreshTombstones }
           await refreshTombstones(true);
           return result;
         } catch (error) {
+          if (error?.code === 'request/cancelled') {
+            // Отмену ожидания уже показал cancelRun — ошибки нет.
+            return null;
+          }
           const message = `Синхронизация не удалась: ${explain(error)}`;
           publish({
             busy: '',
@@ -214,6 +256,8 @@ function makeActions({ publish, store, refreshSessionStates, refreshTombstones }
             },
           });
           return null;
+        } finally {
+          endRun(controller);
         }
       };
 
@@ -224,9 +268,13 @@ function makeActions({ publish, store, refreshSessionStates, refreshTombstones }
        * ничего менять. Публикует plan/planNote/planError и сводку syncResult.
        */
       const runPlan = async () => {
-        publish({ busy: 'plan', planError: '', planNote: '', syncResult: null });
+        const controller = beginRun('plan');
+        publish({ planError: '', planNote: '', syncResult: null });
         try {
-          const result = await post(PLAN_PATH, {});
+          const result = await post(PLAN_PATH, {}, {
+            timeoutMs: TIMEOUT_RUN_MS,
+            signal: controller.signal,
+          });
           if (result?.ok === true) {
             publish({
               busy: '',
@@ -248,6 +296,7 @@ function makeActions({ publish, store, refreshSessionStates, refreshTombstones }
           await refresh();
           return result;
         } catch (error) {
+          if (error?.code === 'request/cancelled') return null;
           const message = `Проверка не удалась: ${explain(error)}`;
           publish({
             busy: '',
@@ -255,6 +304,8 @@ function makeActions({ publish, store, refreshSessionStates, refreshTombstones }
             syncResult: { action: 'plan', ok: false, at: new Date().toISOString(), skipped: false, busy: false, message, counts: {} },
           });
           return null;
+        } finally {
+          endRun(controller);
         }
       };
 
@@ -272,6 +323,7 @@ function makeActions({ publish, store, refreshSessionStates, refreshTombstones }
     copyOnboardingCommand,
     save,
     run,
+    cancelRun,
     runPlan,
     resolveConflict,
     onboarding,

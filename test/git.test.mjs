@@ -9,25 +9,29 @@ import {
   __setRetryBaseForTest,
   __setRunnerForTest,
   __setSpawnForTest,
+  authEnv,
   commitAndPush,
   ensureRepo,
   fetchRemote,
   git,
   isNetworkError,
   runCapture,
+  setAuthToken,
   setRemote,
 } from '../lib/git.mjs'
 
 function recorder(responses = {}) {
   const calls = []
-  const runner = async (args) => {
+  const envs = []
+  const runner = async (args, cwd, options = {}) => {
     calls.push(args.join(' '))
+    envs.push(options?.env ?? {})
     for (const [pattern, value] of Object.entries(responses)) {
       if (args.join(' ').includes(pattern)) return typeof value === 'function' ? value(args) : value
     }
     return { code: 0, stdout: '', stderr: '' }
   }
-  return { calls, runner }
+  return { calls, envs, runner }
 }
 
 /** На время теста убираем GITHUB_TOKEN: токен добавляет флаги в команды. */
@@ -180,12 +184,13 @@ test('git: сетевой сбой push повторяется, после по�
   }
 })
 
-test('git: GITHUB_TOKEN передаётся напрямую через http.extraHeader, без credential helper', async () => {
+test('git: GITHUB_TOKEN передаётся через GIT_CONFIG_* env, без argv и credential helper', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-sync-git-test-'))
   const saved = process.env.GITHUB_TOKEN
   process.env.GITHUB_TOKEN = 'test-token-123'
+  setAuthToken('')
   try {
-    const { calls, runner } = recorder({
+    const { calls, envs, runner } = recorder({
       'remote get-url origin': { code: 128, stdout: '', stderr: 'no such remote' },
       'diff --cached --name-only': { code: 0, stdout: 'x\n', stderr: '' },
     })
@@ -196,12 +201,47 @@ test('git: GITHUB_TOKEN передаётся напрямую через http.ex
     const result = await commitAndPush({ repoDir, branch: 'main', message: 'x' })
     assert.equal(result.pushed, true)
 
-    const expected = Buffer.from('x-access-token:test-token-123').toString('base64')
-    const pushCall = calls.find(call => call.includes('push --quiet'))
-    assert.ok(pushCall, 'push выполнен')
-    assert.ok(pushCall.includes(`-c http.extraHeader=Authorization: Basic ${expected}`), 'токен в http.extraHeader')
+    const expected = `Authorization: Basic ${Buffer.from('x-access-token:test-token-123').toString('base64')}`
+    const pushIndex = calls.findIndex(call => call.includes('push --quiet'))
+    assert.ok(pushIndex >= 0, 'push выполнен')
+    const pushEnv = envs[pushIndex] ?? {}
+    assert.equal(pushEnv.GIT_CONFIG_COUNT, '1', 'git получает конфиг через env')
+    assert.equal(pushEnv.GIT_CONFIG_KEY_0, 'http.extraHeader', 'ключ конфига — http.extraHeader')
+    assert.equal(pushEnv.GIT_CONFIG_VALUE_0, expected, 'токен в env, а не в argv')
+    // Ни одна команда не содержит ни токена, ни base64, ни http.extraHeader.
+    const base64 = Buffer.from('x-access-token:test-token-123').toString('base64')
+    for (const call of calls) {
+      assert.equal(call.includes('test-token-123'), false, 'сырой токен не в argv')
+      assert.equal(call.includes(base64), false, 'base64-заголовок не в argv')
+      assert.equal(call.includes('extraHeader'), false, 'http.extraHeader не в argv')
+    }
     assert.equal(calls.some(call => /credential|askpass|helper/i.test(call)), false, 'без credential helper')
+    assert.equal(authEnv().GIT_CONFIG_VALUE_0, expected, 'authEnv отдаёт тот же заголовок')
   } finally {
+    if (saved === undefined) delete process.env.GITHUB_TOKEN
+    else process.env.GITHUB_TOKEN = saved
+    setAuthToken('')
+    __setRunnerForTest(null)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('git: токен из памяти модуля (setAuthToken) не требует process.env', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-sync-git-test-'))
+  const saved = process.env.GITHUB_TOKEN
+  delete process.env.GITHUB_TOKEN
+  setAuthToken('memory-token-456')
+  try {
+    const { envs, runner } = recorder({ 'diff --cached --name-only': { code: 0, stdout: 'x\n', stderr: '' } })
+    __setRunnerForTest(runner)
+    const repoDir = join(root, 'repo')
+    await ensureRepo({ repoDir, branch: 'main' })
+    await commitAndPush({ repoDir, branch: 'main', message: 'x' })
+    const header = envs.map(env => env?.GIT_CONFIG_VALUE_0).find(value => typeof value === 'string')
+    assert.equal(header, `Authorization: Basic ${Buffer.from('x-access-token:memory-token-456').toString('base64')}`)
+    assert.equal(process.env.GITHUB_TOKEN, undefined, 'process.env host-процесса не менялся')
+  } finally {
+    setAuthToken('')
     if (saved === undefined) delete process.env.GITHUB_TOKEN
     else process.env.GITHUB_TOKEN = saved
     __setRunnerForTest(null)
@@ -213,12 +253,14 @@ test('git: без GITHUB_TOKEN заголовок авторизации не д
   const root = await mkdtemp(join(tmpdir(), 'dsh-sync-git-test-'))
   try {
     await withoutGithubToken(async () => {
-      const { calls, runner } = recorder({ 'diff --cached --name-only': { code: 0, stdout: 'x\n', stderr: '' } })
+      setAuthToken('')
+      const { calls, envs, runner } = recorder({ 'diff --cached --name-only': { code: 0, stdout: 'x\n', stderr: '' } })
       __setRunnerForTest(runner)
       const repoDir = join(root, 'repo')
       await ensureRepo({ repoDir, branch: 'main' })
       await commitAndPush({ repoDir, branch: 'main', message: 'x' })
-      assert.equal(calls.some(call => call.includes('http.extraHeader')), false)
+      assert.equal(calls.some(call => call.includes('extraHeader')), false)
+      assert.equal(envs.some(env => env?.GIT_CONFIG_COUNT !== undefined), false)
     })
   } finally {
     __setRunnerForTest(null)

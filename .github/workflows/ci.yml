@@ -16,8 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
-        node: ['24']
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        node: ['22', '24']
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,6 +28,10 @@ jobs:
       - name: Install dependencies
         shell: bash
         run: npm install --no-audit --no-fund
+      - name: Syntax check (host half)
+        shell: bash
+        run: |
+          for file in index.js cli.mjs lib/*.mjs lib/*.js delete/*.js; do node --check "$file"; done
       - name: Tests
         shell: bash
         run: |

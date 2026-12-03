@@ -20,6 +20,8 @@ export const INITIAL_SNAPSHOT = Object.freeze({
   data: null,
   error: '',
   busy: '',
+  // Ручной обмен ждёт ответа: в подвале доступна кнопка «Отменить».
+  runCanCancel: false,
   notice: '',
   // Компактная сводка последнего ручного действия (plan/push/pull): её
   // показывают карточка «Ручная синхронизация» и кнопки в подвале панели.

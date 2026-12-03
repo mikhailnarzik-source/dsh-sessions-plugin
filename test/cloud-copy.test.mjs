@@ -158,3 +158,59 @@ test('deleteCloudCopy: отказы для облачной сессии, без
     await rm(env.root, { recursive: true, force: true })
   }
 })
+
+test('deleteCloudCopy: сбой rename в карантин не удаляет копию и не ставит метку', async () => {
+  const env = await makeEnvironment()
+  try {
+    const id = `session-${randomUUID()}`
+    const bytes = makeLog(headerFor(env.localProject, id), [{ type: 'text', seq: 0 }])
+    await writeLocalSession(env.home, env.localProject, id, bytes)
+    const copyDir = await writeMirrorCopy(env.mirror, 'alpha', id, bytes, 'Локальная работа')
+    await setSessionMode(env.home, [id], MODE_LOCAL)
+
+    const result = await deleteCloudCopy({
+      home: env.home,
+      config: env.config,
+      sessionId: id,
+      options: {
+        renameImpl: async () => {
+          const error = new Error('fake EACCES')
+          error.code = 'EACCES'
+          throw error
+        },
+      },
+    })
+    assert.equal(result.ok, false)
+    assert.equal(result.code, 'quarantine/rename-failed')
+    assert.equal(existsSync(join(copyDir, LOG_NAME)), true, 'облачная копия осталась на месте')
+    assert.equal(existsSync(quarantinePath(env.mirror, 'alpha', id)), false, 'карантина нет')
+    const tombstonesPath = join(env.mirror, 'tombstones.json')
+    assert.equal(existsSync(tombstonesPath), false, 'метка не записана')
+  } finally {
+    await rm(env.root, { recursive: true, force: true })
+  }
+})
+
+test('deleteCloudCopy: битый tombstones.json не перезаписывается молча', async () => {
+  const env = await makeEnvironment()
+  try {
+    const id = `session-${randomUUID()}`
+    const bytes = makeLog(headerFor(env.localProject, id), [{ type: 'text', seq: 0 }])
+    await writeLocalSession(env.home, env.localProject, id, bytes)
+    await writeMirrorCopy(env.mirror, 'alpha', id, bytes, 'Локальная работа')
+    await setSessionMode(env.home, [id], MODE_LOCAL)
+    const broken = '{"version":2,"sessions":{"session-x":'
+    const tombstonesPath = join(env.mirror, 'tombstones.json')
+    await writeFile(tombstonesPath, broken, 'utf8')
+
+    await assert.rejects(
+      deleteCloudCopy({ home: env.home, config: env.config, sessionId: id }),
+      /повреждён/,
+    )
+    assert.equal(await readFile(tombstonesPath, 'utf8'), broken, 'битый файл не тронут')
+    // Локальная копия цела: облачная копия уже в карантине, её можно вернуть.
+    assert.equal(existsSync(localSessionDir(env.home, env.localProject, id)), true)
+  } finally {
+    await rm(env.root, { recursive: true, force: true })
+  }
+})

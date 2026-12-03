@@ -7,7 +7,7 @@
  * store и компоненты из shell/sync-card/rules/profile приходят аргументами.
  * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
  */
-import { post, explain } from './api.mjs';
+import { post, explain, TIMEOUT_RUN_MS } from './api.mjs';
 import { STATE_PATH, RUN_PATH } from './constants.mjs';
 import { shortSessionId } from './format.mjs';
 import { makeFooterSync } from './footer-sync.mjs';
@@ -67,11 +67,11 @@ export function conflictResolutionLabel(resolution) {
  * Фабрика страницы и слоёв: экран пункта панели, секция на странице плагина,
  * всплывающие карточки и окно обновления.
  */
-export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, runPlan, resolveConflict, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost, labels }) {
+export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, runPlan, cancelRun, resolveConflict, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost, labels }) {
       // Кнопки ручного обмена в подвале левой панели: тот же store и те же
       // действия, что у карточки «Ручная синхронизация», поэтому busy и итог
       // совпадают в обоих местах.
-      const { SyncFooterActions } = makeFooterSync({ h, useSnapshot, run, runPlan });
+      const { SyncFooterActions } = makeFooterSync({ h, useSnapshot, run, runPlan, cancelRun });
 
       /**
        * Центр конфликтов в панели синхронизации.
@@ -237,7 +237,7 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
           setPhase('busy');
           setText('Синхронизация сессий…');
           try {
-            const result = await post(RUN_PATH, { action: 'sync' });
+            const result = await post(RUN_PATH, { action: 'sync' }, { timeoutMs: TIMEOUT_RUN_MS });
             if (result?.ok === true) {
               setPhase('ok');
               setText('Сессии синхронизированы');

@@ -57,6 +57,11 @@ function PullIcon({ h, size }) {
   ]);
 }
 
+/** Крестик «Отменить»: тот же рисунок линиями, что у остальных иконок. */
+function CancelIcon({ h, size }) {
+  return svg(h, size, ['M4.6 4.6l6.8 6.8', 'M11.4 4.6l-6.8 6.8']);
+}
+
 /** Пункты ряда: одно действие = один шаг ручного обмена. */
 const ITEMS = [
   { action: 'plan', label: 'Проверить', hint: 'Только сравнить, ничего не менять', Icon: PlanIcon },
@@ -68,7 +73,7 @@ const ITEMS = [
  * Фабрика компонента для слота: h, снимок store и действия панели приходят
  * из index.mjs. Своих таймеров и сети компонент не заводит.
  */
-export function makeFooterSync({ h, useSnapshot, run, runPlan }) {
+export function makeFooterSync({ h, useSnapshot, run, runPlan, cancelRun }) {
   /**
    * Сообщить остальному интерфейсу, что ручной обмен завершён. Событие
    * необязательное: без window/CustomEvent (headless-тест) молча пропускаем.
@@ -96,6 +101,9 @@ export function makeFooterSync({ h, useSnapshot, run, runPlan }) {
     const state = useSnapshot();
     const busy = typeof state?.busy === 'string' ? state.busy : '';
     const running = busy !== '';
+    // Долгий ручной обмен можно перестать ждать: host-процесс продолжит работу,
+    // но панель не висит в «Выполняется…» и сразу покажет это текстом.
+    const canCancel = state?.runCanCancel === true && typeof cancelRun === 'function';
     const result = state?.syncResult ?? null;
     const tone = syncResultTone(result);
     const shortText = result === null || result === undefined ? '' : syncResultShort(result);
@@ -140,6 +148,29 @@ export function makeFooterSync({ h, useSnapshot, run, runPlan }) {
             : h(item.Icon, { h, size: wide ? 12 : 16 }),
           wide ? h('span', { className: 'dshs-footer-sync-label' }, item.label) : null,
         )),
+        canCancel
+          ? h(
+            'button',
+            {
+              key: 'cancel',
+              type: 'button',
+              className: 'dshs-footer-sync-btn',
+              'data-cancel': 'true',
+              'aria-label': 'Отменить: не ждать ответа сервера',
+              title: 'Отменить — не ждать ответа сервера. Синхронизация продолжится, состояние обновится после её завершения.',
+              onClick: () => {
+                try {
+                  cancelRun();
+                } catch {
+                  // отмена — подсказка, а не условие работы панели
+                }
+              },
+            },
+            wide
+              ? h('span', { className: 'dshs-footer-sync-label' }, 'Отменить')
+              : h(CancelIcon, { h, size: 16 }),
+          )
+          : null,
       ),
       wide && shortText !== ''
         ? h('span', { className: 'dshs-footer-sync-result', 'data-tone': tone }, shortText)

@@ -58,7 +58,8 @@ export function createDeletePlugin(require) {
       'related.untitled': 'Untitled session',
       'files.checkbox': 'Also delete the files this session created ({count})',
       'files.show': 'Show the paths ({count})',
-      'files.risk': 'Those project files will be removed from disk. This cannot be undone.',
+      'files.risk': 'The created files will be removed from disk; a backup is kept in quarantine for 30 days.',
+      'files.protected': 'Existing modified files ({count}) are left in place — they are project sources.',
       'session.liveNote': 'This session is open right now. It will be closed as part of the deletion.',
       'session.runningNote': 'This session is generating a reply. It will be stopped and closed as part of the deletion.',
       'error.active': 'The session could not be closed. Try again.',
@@ -98,7 +99,8 @@ export function createDeletePlugin(require) {
       'related.untitled': 'Сессия без названия',
       'files.checkbox': 'Также удалить файлы, созданные этой сессией ({count})',
       'files.show': 'Показать пути ({count})',
-      'files.risk': 'Эти файлы проекта будут удалены с диска. Восстановить их нельзя.',
+      'files.risk': 'Созданные файлы будут удалены с диска; копия сохранится в карантине (30 дней).',
+      'files.protected': 'Изменённые существующие файлы ({count}) не удаляются — это исходники проекта.',
       'session.liveNote': 'Сессия открыта прямо сейчас. При удалении она будет закрыта.',
       'session.runningNote': 'Сессия сейчас генерирует ответ. При удалении она будет остановлена и закрыта.',
       'error.active': 'Не удалось закрыть сессию. Попробуйте ещё раз.',
@@ -138,7 +140,8 @@ export function createDeletePlugin(require) {
       'related.untitled': 'Unbenannte Sitzung',
       'files.checkbox': 'Auch die von dieser Sitzung erstellten Dateien löschen ({count})',
       'files.show': 'Pfade anzeigen ({count})',
-      'files.risk': 'Diese Projektdateien werden von der Festplatte entfernt. Das ist nicht rückgängig zu machen.',
+      'files.risk': 'Die erstellten Dateien werden von der Festplatte entfernt; eine Sicherung bleibt 30 Tage im Quarantäneordner.',
+      'files.protected': 'Geänderte vorhandene Dateien ({count}) bleiben erhalten — es sind Projektquellen.',
       'session.liveNote': 'Diese Sitzung ist gerade geöffnet. Sie wird beim Löschen geschlossen.',
       'session.runningNote': 'Diese Sitzung erzeugt gerade eine Antwort. Sie wird beim Löschen beendet und geschlossen.',
       'error.active': 'Die Sitzung konnte nicht geschlossen werden. Versuchen Sie es erneut.',
@@ -174,7 +177,8 @@ export function createDeletePlugin(require) {
       'related.untitled': 'Sesión sin título',
       'files.checkbox': 'Eliminar también los archivos creados por esta sesión ({count})',
       'files.show': 'Mostrar las rutas ({count})',
-      'files.risk': 'Estos archivos del proyecto se eliminarán del disco. No se pueden recuperar.',
+      'files.risk': 'Los archivos creados se eliminarán del disco; se guarda una copia en cuarentena durante 30 días.',
+      'files.protected': 'Los archivos existentes modificados ({count}) no se eliminan: son fuentes del proyecto.',
       'session.liveNote': 'Esta sesión está abierta ahora mismo. Se cerrará al eliminarla.',
       'session.runningNote': 'Esta sesión está generando una respuesta. Se detendrá y se cerrará al eliminarla.',
       'error.active': 'No se pudo cerrar la sesión. Inténtelo de nuevo.',
@@ -210,7 +214,8 @@ export function createDeletePlugin(require) {
       'related.untitled': 'Session sans titre',
       'files.checkbox': 'Supprimer aussi les fichiers créés par cette session ({count})',
       'files.show': 'Afficher les chemins ({count})',
-      'files.risk': 'Ces fichiers du projet seront supprimés du disque. C’est irréversible.',
+      'files.risk': 'Les fichiers créés seront supprimés du disque ; une copie reste en quarantaine pendant 30 jours.',
+      'files.protected': 'Les fichiers existants modifiés ({count}) ne sont pas supprimés : ce sont des sources du projet.',
       'session.liveNote': 'Cette session est actuellement ouverte. Elle sera fermée lors de la suppression.',
       'session.runningNote': 'Cette session génère une réponse. Elle sera arrêtée et fermée lors de la suppression.',
       'error.active': 'Impossible de fermer la session. Réessayez.',
@@ -246,7 +251,8 @@ export function createDeletePlugin(require) {
       'related.untitled': '無題のセッション',
       'files.checkbox': 'このセッションが作成したファイルも削除する ({count})',
       'files.show': 'パスを表示 ({count})',
-      'files.risk': 'これらのプロジェクトファイルはディスクから削除されます。元に戻せません。',
+      'files.risk': '作成されたファイルはディスクから削除されますが、30日間はカランタンにコピーが残ります。',
+      'files.protected': '変更された既存ファイル（{count}）は削除されません。プロジェクトのソースです。',
       'session.liveNote': 'このセッションは現在開かれています。削除時に閉じられます。',
       'session.runningNote': 'このセッションは応答を生成中です。削除時に停止して閉じます。',
       'error.active': 'セッションを閉じられませんでした。もう一度お試しください。',
@@ -282,7 +288,8 @@ export function createDeletePlugin(require) {
       'related.untitled': 'Sessão sem título',
       'files.checkbox': 'Excluir também os arquivos criados por esta sessão ({count})',
       'files.show': 'Mostrar os caminhos ({count})',
-      'files.risk': 'Esses arquivos do projeto serão removidos do disco. Não é possível desfazer.',
+      'files.risk': 'Os arquivos criados serão removidos do disco; uma cópia fica em quarentena por 30 dias.',
+      'files.protected': 'Os arquivos existentes modificados ({count}) não são removidos — são fontes do projeto.',
       'session.liveNote': 'Esta sessão está aberta agora. Ela será fechada ao ser excluída.',
       'session.runningNote': 'Esta sessão está gerando uma resposta. Ela será interrompida e fechada ao ser excluída.',
       'error.active': 'Não foi possível fechar a sessão. Tente novamente.',
@@ -318,7 +325,8 @@ export function createDeletePlugin(require) {
       'related.untitled': '未命名会话',
       'files.checkbox': '同时删除此会话创建的文件（{count}）',
       'files.show': '显示路径（{count}）',
-      'files.risk': '这些项目文件将从磁盘删除，无法恢复。',
+      'files.risk': '创建的文件将从磁盘删除；备份将在隔离区保留 30 天。',
+      'files.protected': '已修改的现有文件（{count}）不会被删除——它们是项目源代码。',
       'session.liveNote': '此会话当前已打开，删除时会被关闭。',
       'session.runningNote': '此会话正在生成回复，删除时会被停止并关闭。',
       'error.active': '无法关闭会话。请重试。',
@@ -594,6 +602,8 @@ export function createDeletePlugin(require) {
       // подтверждении, чтобы удаление группы не было неожиданностью.
       const childrenCount = related.filter((row) => row?.relation === 'child').length
       const files = info !== null && Array.isArray(info.files) ? info.files : []
+      // Изменённые существующие файлы хост не удаляет: это исходники проекта.
+      const protectedFiles = info !== null && Array.isArray(info.protectedFiles) ? info.protectedFiles : []
       const busy = current.busy === true
       const typed = current.draft.trim().toLowerCase() === CONFIRM_WORD
       const errorNode = current.error === null
@@ -723,7 +733,14 @@ export function createDeletePlugin(require) {
             t,
           }) : null,
           files.length > 0 && current.deleteFiles === true
-            ? h('p', { key: 'risk', className: `${P}-error` }, t('files.risk'))
+            ? h('p', { key: 'risk', className: `${P}-note` }, t('files.risk'))
+            : null,
+          protectedFiles.length > 0
+            ? h('p', {
+                key: 'protected',
+                className: `${P}-note`,
+                'data-protected-files': String(protectedFiles.length),
+              }, t('files.protected', { count: String(protectedFiles.length) }))
             : null,
           busy ? h('p', { key: 'status', className: `${P}-status`, role: 'status' }, t('dialog.deleting')) : null,
           errorNode,

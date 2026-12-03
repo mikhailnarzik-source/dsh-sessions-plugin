@@ -22,6 +22,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { addTombstone, readTombstones, writeTombstones } from '../lib/tombstones.mjs'
 import { loadConfig, resolveDshHome } from '../lib/config.mjs'
+import { withMirrorLock } from '../lib/mirror-write.mjs'
 
 export const name = 'session-delete'
 
@@ -115,18 +116,36 @@ async function handleInspect(ctx, request) {
  * пользователя), `size` — сколько сессий было в группе, название — для панели
  * «Удалённые», откуда её можно вернуть в течение 30 дней.
  *
+ * Все записи в зеркало идут под общим межпроцессным локом (lib/mirror-write.mjs):
+ * иначе параллельный pull сделал бы fetch+reset поверх только что записанной
+ * метки, и удаление молча «воскресло» бы. Метка пишется в `config.repoDir`
+ * независимо от `config.remote`: у folder/WebDAV/Яндекс.Диска отдельного remote
+ * нет, а кеш зеркала — такое же зеркало.
+ *
  * @param sessionId удалённая сессия.
  * @param title название сессии на момент удаления (может быть пустым).
  * @param options.descendants — субагенты, удалённые вместе с родителем.
  * @param options.titles — Map id → название субагента (до удаления).
- * @returns {{ marked: boolean, descendants: number }}
+ * @returns {{ marked: boolean, descendants: number, message?: string, corrupt?: boolean }}
  */
 async function markDeletedInMirror(sessionId, title = '', options = {}) {
+  const home = resolveDshHome()
+  const outcome = await withMirrorLock(home, 'session-delete', () => (
+    markDeletedInMirrorUnlocked(sessionId, title, { ...options, home })
+  ))
+  if (outcome !== null && typeof outcome === 'object' && outcome.busy === true) {
+    console.warn('[session-delete] зеркало занято, метка удаления не записана:', outcome.message)
+    return { marked: false, descendants: 0, busy: true, message: outcome.message }
+  }
+  return outcome
+}
+
+/** Тело markDeletedInMirror под уже взятым локом зеркала. */
+async function markDeletedInMirrorUnlocked(sessionId, title = '', options = {}) {
   try {
-    const config = await loadConfig(resolveDshHome())
-    if (config === undefined || typeof config.repoDir !== 'string') return { marked: false, descendants: 0 }
-    if (config.remote === undefined || config.remote === '') {
-      // Без удалённого хранилища помечать нечего.
+    const home = typeof options.home === 'string' && options.home !== '' ? options.home : resolveDshHome()
+    const config = await loadConfig(home)
+    if (config === undefined || typeof config.repoDir !== 'string' || config.repoDir === '') {
       return { marked: false, descendants: 0 }
     }
     const descendants = (Array.isArray(options.descendants) ? options.descendants : [])
@@ -135,6 +154,25 @@ async function markDeletedInMirror(sessionId, title = '', options = {}) {
     const device = config.deviceId ?? 'device'
     const size = 1 + descendants.length
     const tombstones = await readTombstones(config.repoDir)
+    if (tombstones.corrupt === true) {
+      // Битый файл нельзя перезаписать молча: неизвестные метки были бы потеряны,
+      // а удаление — не подтверждено. Бэкап и починку делает отправка (push).
+      console.error('[session-delete] tombstones.json повреждён, метка не записана:', tombstones.error)
+      return {
+        marked: false,
+        descendants: 0,
+        corrupt: true,
+        message: `tombstones.json повреждён (${tombstones.error ?? 'parse error'}); пометка удаления не записана, чтобы не потерять метки`,
+      }
+    }
+    if (tombstones.unreadable === true) {
+      console.error('[session-delete] tombstones.json не читается, метка не записана:', tombstones.error)
+      return {
+        marked: false,
+        descendants: 0,
+        message: `tombstones.json не читается (${tombstones.error ?? 'read error'}); пометка удаления не записана`,
+      }
+    }
     addTombstone(tombstones, sessionId, device, {
       reason: 'manual',
       by: 'owner',
@@ -150,11 +188,20 @@ async function markDeletedInMirror(sessionId, title = '', options = {}) {
         size,
       })
     }
-    await writeTombstones(config.repoDir, tombstones)
-    return { marked: true, descendants: descendants.length }
+    const written = await writeTombstones(config.repoDir, tombstones, { home })
+    return {
+      marked: true,
+      descendants: descendants.length,
+      backup: written.backup,
+      wasCorrupt: written.wasCorrupt === true,
+    }
   } catch (error) {
     console.error('[session-delete] не удалось пометить сессию в зеркале:', error)
-    return { marked: false, descendants: 0 }
+    return {
+      marked: false,
+      descendants: 0,
+      message: error instanceof Error ? error.message : String(error),
+    }
   }
 }
 
@@ -193,6 +240,11 @@ async function handleDelete(ctx, request) {
       ...result,
       markedInMirror: mirrorMark.marked,
       markedDescendants: mirrorMark.descendants,
+      // Честно говорим, почему метка не записана (битый tombstones.json, занятое
+      // зеркало или ошибка записи): молчаливое «удалено» без метки вернулось бы
+      // при следующем приёме.
+      ...(mirrorMark.message !== undefined ? { mirrorMessage: mirrorMark.message } : {}),
+      ...(mirrorMark.busy === true ? { mirrorBusy: true } : {}),
       localOnly,
     }, result.ok ? 200 : 409)
   } catch (error) {
@@ -241,7 +293,9 @@ async function inspectSession(ctx, sessionId) {
   const workspace = findWorkspace(ctx, sessionId)
   const cwd = sessionDirectoryOf(snapshot, workspace)
   const related = await relatedSessions(ctx, sessionId)
-  const files = cwd === undefined ? [] : await collectSessionFiles(ctx, sessionId, cwd)
+  const files = cwd === undefined
+    ? { created: [], protected: [] }
+    : await collectSessionFiles(ctx, sessionId, cwd)
   const remaining = workspace === undefined
     ? 0
     : workspace.sessionIds.filter((id) => id !== sessionId).length
@@ -260,7 +314,11 @@ async function inspectSession(ctx, sessionId) {
     live: live.live,
     running: live.running,
     related,
-    files: files.map((file) => ({ relative: file.relative })),
+    // Удаляются только файлы, созданные этой сессией. Изменённые существующие
+    // файлы — исходники проекта: они остаются на диске и перечислены отдельно,
+    // чтобы интерфейс честно сказал об этом.
+    files: files.created.map((file) => ({ relative: file.relative })),
+    protectedFiles: files.protected.map((file) => ({ relative: file.relative })),
   }
 }
 
@@ -303,7 +361,7 @@ async function deleteSession(ctx, sessionId, options) {
   const descendants = await descendantIds(ctx, sessionId)
   const projectFiles = options.deleteFiles && cwd !== undefined
     ? await collectSessionFiles(ctx, sessionId, cwd)
-    : []
+    : { created: [], protected: [] }
 
   /* Pinning and archival are mutually exclusive; both setters tolerate an absent id. */
   await ignore(() => ctx.workspaceRegistry.unpinSession(sessionId), 'unpin', sessionId)
@@ -322,7 +380,7 @@ async function deleteSession(ctx, sessionId, options) {
   }
 
   /* Project files go first: a failure there must not leave the Session half-deleted. */
-  const projectFileResult = await removeProjectFiles(projectFiles)
+  const projectFileResult = await removeProjectFiles(projectFiles.created, resolvedHome())
 
   const removedFiles = []
   const removedDirectories = []
@@ -346,7 +404,8 @@ async function deleteSession(ctx, sessionId, options) {
     `[session-delete] removed ${sessionId}` +
     `${workspaceId === null ? '' : ` (workspace ${workspaceId}${workspaceRemoved ? ' removed' : ''})`}` +
     `: ${String(removedDirectories.length)} session directories, ${String(removedFiles.length)} session files, ` +
-    `${String(childrenRemoved.length)} child sessions, ${String(projectFileResult.deleted)} project files`,
+    `${String(childrenRemoved.length)} child sessions, ${String(projectFileResult.deleted)} created project files` +
+    `${projectFiles.protected.length > 0 ? `, ${String(projectFiles.protected.length)} modified project files kept` : ''}`,
   )
 
   return {
@@ -363,6 +422,11 @@ async function deleteSession(ctx, sessionId, options) {
     descendantsSkipped: childrenSkipped,
     projectFilesDeleted: projectFileResult.deleted,
     projectFilesFailed: projectFileResult.failed,
+    // Изменённые существующие файлы не тронуты: это исходники проекта.
+    projectFilesProtected: projectFiles.protected.length,
+    // Куда сохранены копии удалённых созданных файлов (карантин вместо
+    // безвозвратного удаления).
+    ...(projectFileResult.backupDir !== '' ? { projectFilesBackup: projectFileResult.backupDir } : {}),
   }
 }
 
@@ -392,10 +456,24 @@ async function removeSessionArtifacts(ctx, sessionId, snapshot, removedFiles, re
 
 /**
  * Read the Session's tool calls and resolve the files they named.
+ *
+ * Файлы разделяются по происхождению: `created` — файл появился в этой сессии
+ * (его можно удалить), `protected` — существовавший файл был изменён/удалён
+ * сессией (это исходник проекта: он остаётся). Источник вида:
+ *   - `apply_patch`: заголовки `*** Add File:` = создание, `Update/Delete/Move`
+ *     = изменение существующего;
+ *   - `write`: результат самого инструмента прямо говорит `Created file` или
+ *     `Updated file` (пятистрочный конверт DSH), поэтому отличие точное;
+ *   - `edit`/`multi_edit`/`notebook_edit`: меняют существующий файл;
+ *   - `create_file` / `str_replace_editor` с командой `create`: создание;
+ *   - `str_replace_editor` `view`/`undo_edit` не трогают файл.
+ * Если вид доказать нельзя (нет результата инструмента), файл считается
+ * существующим: «удалить созданные» не должно сносить непроверенный исходник.
+ *
  * @param ctx - owning plugin context.
  * @param sessionId - exact Session identity.
  * @param cwd - the Session working directory every relative path resolves against.
- * @returns existing regular files inside `cwd`, deduplicated.
+ * @returns {{ created: Array<{absolute: string, relative: string}>, protected: Array<{absolute: string, relative: string}> }}
  */
 async function collectSessionFiles(ctx, sessionId, cwd) {
   let events
@@ -403,43 +481,83 @@ async function collectSessionFiles(ctx, sessionId, cwd) {
     events = await readLogEvents(ctx, sessionId)
   } catch (error) {
     console.warn(`[session-delete] reading the log of ${sessionId} failed:`, error)
-    return []
+    return { created: [], protected: [] }
   }
-  const seen = new Set()
-  const candidates = []
+  const origins = classifySessionFileCalls(events, cwd)
+  const created = []
+  const protect = []
+  for (const entry of origins.values()) {
+    try {
+      const info = await fs.stat(entry.absolute)
+      if (!info.isFile()) continue
+    } catch {
+      /* Deleted since the call, or never materialized: nothing to remove. */
+      continue
+    }
+    if (entry.kind === 'created') created.push({ absolute: entry.absolute, relative: entry.relative })
+    else protect.push({ absolute: entry.absolute, relative: entry.relative })
+  }
+  return { created, protected: protect }
+}
+
+/**
+ * Classify every file-writing call of a Session by whether it created the file
+ * or modified one that already existed.
+ * @param events - durable Session events.
+ * @param cwd - Session working directory.
+ * @returns {Map<string, {absolute: string, relative: string, kind: string}>} keyed by lowercased absolute path.
+ */
+function classifySessionFileCalls(events, cwd) {
+  // Сначала результаты: для `write` именно они говорят Created/Updated.
+  const results = new Map()
+  for (const event of events) {
+    if (event === null || typeof event !== 'object' || event.type !== 'tool/result') continue
+    const message = event.data !== null && typeof event.data === 'object' ? event.data.message : undefined
+    const callId = message !== null && typeof message === 'object' && typeof message.toolCallId === 'string'
+      ? message.toolCallId
+      : ''
+    if (callId === '') continue
+    results.set(callId, toolResultText(message))
+  }
+  const origins = new Map()
   for (const event of events) {
     if (event === null || typeof event !== 'object' || event.type !== 'tool/call') continue
     const data = event.data
     if (data === null || typeof data !== 'object') continue
-    for (const raw of filePathsNamedByCall(data.name, data.arguments)) {
-      const resolved = resolveInside(cwd, raw)
+    const callId = typeof data.callId === 'string' ? data.callId : ''
+    const writes = fileWritesByCall(data.name, data.arguments, callId === '' ? '' : (results.get(callId) ?? ''))
+    for (const write of writes) {
+      const resolved = resolveInside(cwd, write.path)
       if (resolved === undefined) continue
       const key = resolved.absolute.toLowerCase()
-      if (seen.has(key)) continue
-      seen.add(key)
-      candidates.push(resolved)
-      if (candidates.length >= MAX_TRACKED_FILES) return existingFiles(candidates)
+      const kind = write.kind === 'created' ? 'created' : write.kind === 'modified' ? 'modified' : 'unknown'
+      const previous = origins.get(key)
+      if (previous === undefined) {
+        origins.set(key, { ...resolved, kind })
+      } else if (previous.kind === 'unknown' && kind !== 'unknown') {
+        // Позднее доказательство уточняет: файл создан этой сессией.
+        previous.kind = kind
+      }
+      if (origins.size >= MAX_TRACKED_FILES) return origins
     }
   }
-  return existingFiles(candidates)
+  return origins
 }
 
 /**
- * Keep only candidates that are still regular files.
- * @param candidates - resolved absolute paths.
- * @returns the surviving entries.
+ * Concatenate the text blocks of one tool-result message.
+ * @param message - ToolResultMessage.
+ * @returns its text.
  */
-async function existingFiles(candidates) {
-  const existing = []
-  for (const candidate of candidates) {
-    try {
-      const info = await fs.stat(candidate.absolute)
-      if (info.isFile()) existing.push(candidate)
-    } catch {
-      /* Deleted since the call, or never materialized: nothing to remove. */
+function toolResultText(message) {
+  if (message === null || typeof message !== 'object' || !Array.isArray(message.content)) return ''
+  const parts = []
+  for (const block of message.content) {
+    if (block !== null && typeof block === 'object' && block.type === 'text' && typeof block.text === 'string') {
+      parts.push(block.text)
     }
   }
-  return existing
+  return parts.join('\n')
 }
 
 /**
@@ -462,44 +580,73 @@ async function readLogEvents(ctx, sessionId) {
 }
 
 /**
- * Extract every path a file-writing tool call names.
+ * Extract every path a file-writing tool call names, with its origin kind.
  * @param name - tool name.
  * @param argumentsText - the call's raw JSON argument text.
- * @returns raw path spellings, unresolved.
+ * @param resultText - the call's model-facing result text (Created/Updated).
+ * @returns {Array<{path: string, kind: 'created'|'modified'|'unknown'}>}
  */
-function filePathsNamedByCall(name, argumentsText) {
+function fileWritesByCall(name, argumentsText, resultText = '') {
   if (typeof name !== 'string' || !FILE_WRITING_TOOLS.has(name)) return []
   if (typeof argumentsText !== 'string' || argumentsText === '') return []
   let args
   try {
     args = JSON.parse(argumentsText)
   } catch {
-    return name === 'apply_patch' ? patchPaths(argumentsText) : []
+    return name === 'apply_patch' ? patchWrites(argumentsText) : []
   }
   if (args === null || typeof args !== 'object') return []
-  const found = []
-  for (const key of ['file_path', 'filePath', 'path', 'target_file', 'filename']) {
-    if (typeof args[key] === 'string') found.push(args[key])
-  }
-  if (name === 'apply_patch') {
-    for (const key of ['patch', 'input', 'diff']) {
-      if (typeof args[key] === 'string') found.push(...patchPaths(args[key]))
+  const writes = []
+  const kind = writeKindOf(name, args, resultText)
+  if (kind !== 'none') {
+    for (const key of ['file_path', 'filePath', 'path', 'target_file', 'filename']) {
+      if (typeof args[key] === 'string') writes.push({ path: args[key], kind })
     }
   }
-  return found
+  if (name === 'apply_patch') {
+    // У apply_patch путь и вид операции задаёт сам патч, а не поле аргумента.
+    for (const key of ['patch', 'input', 'diff']) {
+      if (typeof args[key] === 'string') writes.push(...patchWrites(args[key]))
+    }
+  }
+  return writes
 }
 
 /**
- * Read the `*** Add|Update|Delete File:` headers of a patch document.
- * @param text - patch body.
- * @returns raw path spellings.
+ * Decide what a tool does to the file it names.
+ * @returns 'created' | 'modified' | 'unknown' | 'none' (does not touch the file).
  */
-function patchPaths(text) {
-  const paths = []
-  for (const match of text.matchAll(/\*\*\* (?:Add|Update|Delete) File: ([^\r\n]+)/g)) {
-    paths.push(match[1].trim())
+function writeKindOf(name, args, resultText) {
+  const result = typeof resultText === 'string' ? resultText : ''
+  if (name === 'write') {
+    // DSH `write` возвращает конверт с `<content>Created file</content>` или
+    // `<content>Updated file</content>` — самый точный признак создания.
+    if (/\bCreated file\b/.test(result)) return 'created'
+    if (/\bUpdated file\b/.test(result)) return 'modified'
+    return 'unknown'
   }
-  return paths
+  if (name === 'create_file') return 'created'
+  if (name === 'str_replace_editor') {
+    const command = args !== null && typeof args === 'object' && typeof args.command === 'string' ? args.command : ''
+    if (command === 'view' || command === 'undo_edit') return 'none'
+    return command === 'create' ? 'created' : 'modified'
+  }
+  if (name === 'apply_patch') return 'none'
+  // edit/multi_edit/notebook_edit: правка существующего файла.
+  return 'modified'
+}
+
+/**
+ * Read the `*** Add|Update|Delete|Move File:` headers of a patch document.
+ * @param text - patch body.
+ * @returns tuples with the operation's origin kind.
+ */
+function patchWrites(text) {
+  const writes = []
+  for (const match of text.matchAll(/\*\*\* (Add|Update|Delete|Move) File: ([^\r\n]+)/g)) {
+    writes.push({ path: match[2].trim(), kind: match[1] === 'Add' ? 'created' : 'modified' })
+  }
+  return writes
 }
 
 /**
@@ -519,14 +666,41 @@ function resolveInside(cwd, raw) {
 }
 
 /**
- * Delete the selected project files, reporting failures instead of aborting.
- * @param files - resolved candidates.
- * @returns deleted and failed counts.
+ * Move the created project files to a backup folder, then delete them.
+ *
+ * Копии кладутся в `<DSH_HOME>/dsh-sync/backups/<stamp>/project-files/<относительный
+ * путь>`: так удаление обратимо, а GC убирает старые копии по тем же правилам,
+ * что и бэкапы логов. Если копию сделать не удалось, файл не удаляется —
+ * «безвозвратное удаление» без копии недопустимо.
+ *
+ * @param files - resolved candidates (only files created by the Session).
+ * @param home - DSH home for the backup folder.
+ * @returns deleted/failed counts and the backup folder.
  */
-async function removeProjectFiles(files) {
-  const result = { deleted: 0, failed: 0 }
+async function removeProjectFiles(files, home) {
+  const result = { deleted: 0, failed: 0, backupDir: '' }
+  if (!Array.isArray(files) || files.length === 0) return result
+  const homeDir = typeof home === 'string' && home !== '' ? home : resolvedHome()
+  if (homeDir === undefined) {
+    result.failed = files.length
+    console.warn('[session-delete] home is unavailable: project files are not removed')
+    return result
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const backupRoot = path.join(homeDir, 'dsh-sync', 'backups', stamp, 'project-files')
+  try {
+    await fs.mkdir(backupRoot, { recursive: true })
+  } catch (error) {
+    result.failed = files.length
+    console.warn('[session-delete] creating the project-files backup folder failed:', error)
+    return result
+  }
+  result.backupDir = backupRoot
   for (const file of files) {
     try {
+      const target = path.join(backupRoot, ...file.relative.split('/'))
+      await fs.mkdir(path.dirname(target), { recursive: true })
+      await fs.copyFile(file.absolute, target)
       await fs.rm(file.absolute, { force: true })
       result.deleted += 1
     } catch (error) {
