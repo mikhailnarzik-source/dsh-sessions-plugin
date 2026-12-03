@@ -72,7 +72,7 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
       /** Подпись-легенда под рядом кнопок: что именно делает шаг. */
       const hints = [
         { key: 'plan', text: 'Проверить — только сравнить, ничего не менять' },
-        { key: 'push', text: 'Отправить — ваши изменения уйдут на сервер' },
+        { key: 'push', text: 'Отправить — ваши изменения уйдут на сервер (pull-only проекты не отправляются)' },
         { key: 'pull', text: 'Принять — забрать изменения с сервера' },
       ];
       return function ManualSyncCard() {
@@ -1251,9 +1251,18 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         const lastPushPushed = Number(last?.push?.pushed ?? 0) || 0;
         const lastPushConsidered = Number(last?.push?.considered ?? 0) || 0;
         const lastPushUnsent = Number(last?.push?.unsent ?? 0) || 0;
+        // Частая причина «отправлено 1 из 23» — pull-only проект: сессии чужой
+        // машины читаются, но обратно не пишутся. Пишем это словами, а не кодом.
+        const lastPushPullOnly = lastPushReasons.filter((reason) => reason.code === 'pullOnly');
+        const lastPushOnlyPullOnly = lastPushPullOnly.length > 0
+          && lastPushReasons.every((reason) => reason.code === 'pullOnly');
         const lastPushLine = lastPushConsidered > 0 || lastPushUnsent > 0
-          ? `Отправлено ${lastPushPushed} из ${lastPushConsidered}`
-            + (lastPushUnsent > 0 ? ` · пропущено ${skipReasonsText(lastPushReasons) || lastPushUnsent}` : '')
+          ? `Отправлено ${lastPushPushed}${lastPushConsidered > 0 ? ` из ${lastPushConsidered}` : ''}`
+            + (lastPushUnsent > 0
+              ? lastPushOnlyPullOnly
+                ? ` · ${lastPushUnsent} не отправлено: проект только на приём (pull-only) — защита чужой машины`
+                : ` · не отправлено ${skipReasonsText(lastPushReasons) || lastPushUnsent}`
+              : '')
           : '';
         // Вид последней ошибки и число неудач — из summary (контракт с host).
         const lastError = lastErrorLine(data);
@@ -1771,7 +1780,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                   type: 'button',
                   style: S.button,
                   disabled: busy,
-                  title: 'Отправить — ваши изменения уйдут на сервер, чужие не принимать',
+                  title: 'Отправить разрешённые изменения; проект «только принимать» (pull-only) не отправляется',
                   onClick: () => void run('push'),
                 },
                 'Отправить',

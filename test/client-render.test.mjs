@@ -1980,7 +1980,7 @@ test('P2-GC: строка «К уборке: N» и кнопка «Убрать 
   exported.__test.setHostState(readyState)
 })
 
-test('U2: «План и синхронизация» — последняя отправка «отправлено X из N · пропущено …»', () => {
+test('U2: «План и синхронизация» — последняя отправка «отправлено X из N · не отправлено …»', () => {
   exported.__test.setHostState({
     ...readyState,
     lastRun: {
@@ -2000,7 +2000,7 @@ test('U2: «План и синхронизация» — последняя от
   })
   const nodes = walk(resolveNode(main.component({})))
   const text = nodes.map(textOf).join('\n')
-  assert.match(text, /Отправлено 3 из 5 · пропущено 2: локальная по режиму\./, 'последний запуск объясняет пропуск')
+  assert.match(text, /Отправлено 3 из 5 · не отправлено 2: локальная по режиму\./, 'последний запуск объясняет пропуск')
   assert.doesNotMatch(text, /пропущено 160/, 'совпавшие копии не попадают в «пропущено»')
   exported.__test.setHostState(readyState)
 })
