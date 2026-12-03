@@ -185,6 +185,7 @@ window.__ModuleLoader__.load({
         useSnapshot: store.useSnapshot,
         run: actions.run,
         runPlan: actions.runPlan,
+        resolveConflict: actions.resolveConflict,
         SyncCard,
         SyncPageHeader: shell.SyncPageHeader,
         ProgressRow: shell.ProgressRow,

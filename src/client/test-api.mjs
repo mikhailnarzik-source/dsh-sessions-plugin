@@ -8,7 +8,8 @@
  * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
  */
 import { shortSessionId, formatBytesShort, formatMbValue } from './format.mjs';
-import { reserveStatusOf, reserveErrorText, storageDirtyOf, clampRetentionDays, clampBlankQuarantineHours } from './sync-card.mjs';
+import { automationStateLine, formatRetryDelay, reserveStatusOf, reserveErrorText, storageDirtyOf, clampRetentionDays, clampBlankQuarantineHours } from './sync-card.mjs';
+import { conflictActionNeedsConfirm, conflictKeyOf, conflictKindLabel, conflictResolutionLabel } from './sections.mjs';
 import { summarizePlan, summarizeSync, syncProjectLines, skipReasonsOf, skipReasonsText, SYNC_REASON_HINT } from './sync-summary.mjs';
 import { NOTIFY_PUSH_ROUTE, alertPushPayload, pushSyncAlert, resetAlertPushMemory } from './notify.mjs';
 
@@ -139,6 +140,14 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
       reserveStatusOf: (payload) => reserveStatusOf(payload, labels),
       reserveStatusOfWith: (payload, customLabels) => reserveStatusOf(payload, customLabels),
       reserveErrorText,
+      // Машина состояний автоматизации: строка панели и «повтор через X».
+      automationStateLine,
+      formatRetryDelay,
+      // Центр конфликтов: подписи видов и разрешений для headless-тестов.
+      conflictKindLabel,
+      conflictResolutionLabel,
+      conflictActionNeedsConfirm,
+      conflictKeyOf,
       // Полоса прогресса полной сверки резерва: для headless-тестов рендера
       // (N из M файлов, X из Y МБ, текущий файл, кнопка «Отменить»).
       ReserveProgress: (props) => (typeof hooks.reserveProgress === 'function' ? hooks.reserveProgress(props ?? {}) : null),

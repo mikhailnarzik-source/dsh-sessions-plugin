@@ -7,7 +7,7 @@
  * (refresh/save/run/онбординг) живут здесь же, потому что не зависят от ctx.
  * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
  */
-import { STATE_PATH, CONFIG_PATH, RUN_PATH, PLAN_PATH, LOCAL_ONLY_MIGRATION_PATH, PROFILE_APPLY_PATH, ONBOARDING_PATH } from './constants.mjs';
+import { STATE_PATH, CONFIG_PATH, RUN_PATH, PLAN_PATH, CONFLICTS_RESOLVE_PATH, LOCAL_ONLY_MIGRATION_PATH, PROFILE_APPLY_PATH, ONBOARDING_PATH } from './constants.mjs';
 import { post, get, explain } from './api.mjs';
 import { pushSyncAlert } from './notify.mjs';
 import { summarizeSync, summarizePlan } from './sync-summary.mjs';
@@ -130,6 +130,43 @@ function makeActions({ publish, store, refreshSessionStates, refreshTombstones }
         }
       };
 
+      /**
+       * Разрешение конфликта из центра конфликтов: 'local' | 'remote' | 'fork'.
+       * Ответ host-части несёт свежий снимок inbox — сразу публикуем его в
+       * store, чтобы блок в панели обновился без ожидания опроса /state.
+       * Возвращает ответ host-части (или null при сетевой ошибке).
+       */
+      const resolveConflict = async (item, resolution) => {
+        const id = String(item?.id ?? '');
+        const projectId = String(item?.projectId ?? '');
+        const choice = ['local', 'remote', 'fork'].includes(resolution) ? resolution : '';
+        if (id === '' || choice === '') return null;
+        publish({ busy: `conflict:${id}`, conflictsNotice: '', conflictsError: '' });
+        try {
+          const result = await post(CONFLICTS_RESOLVE_PATH, { id, projectId, resolution: choice });
+          if (result?.ok === true) {
+            publish({
+              busy: '',
+              conflictsNotice: result.message || 'Конфликт разрешён.',
+              conflictsError: '',
+            });
+          } else {
+            publish({
+              busy: '',
+              conflictsNotice: '',
+              conflictsError: result?.message ?? 'Не удалось разрешить конфликт.',
+            });
+          }
+          // Состояние панели (счётчик и бейдж строки) перечитываем из /state.
+          await refresh();
+          await refreshSessionStates(true);
+          return result;
+        } catch (error) {
+          publish({ busy: '', conflictsNotice: '', conflictsError: `Не удалось разрешить конфликт: ${explain(error)}` });
+          return null;
+        }
+      };
+
       const save = async (draft) => {
         publish({ busy: 'save', notice: '', error: '' });
         try {
@@ -236,6 +273,7 @@ function makeActions({ publish, store, refreshSessionStates, refreshTombstones }
     save,
     run,
     runPlan,
+    resolveConflict,
     onboarding,
   };
 }

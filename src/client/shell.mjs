@@ -143,6 +143,9 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
         // P2: предупреждение об алерте синхронизации (серия ошибок / низкий
         // success rate) — компактный чип в шапке, подробности — в панели.
         const metricsAlert = data?.metrics?.alert ?? data?.metrics?.pendingAlert ?? null;
+        // Центр конфликтов: компактный чип в шапке, подробности и кнопки — в
+        // блоке «Конфликты» панели. При 0 блок и чип скрыты.
+        const conflictsOpen = Number(data?.conflicts?.open ?? 0) || 0;
         const chipColor = ready
           ? 'var(--dsw-alias-state-success-primary, #2f9e44)'
           : loading
@@ -184,6 +187,17 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
                   title: `${metricsAlert.message}${metricsAlert.hint ? ` — ${metricsAlert.hint}` : ''}`,
                 },
                 t('metricsAlert'),
+              )
+              : null,
+            conflictsOpen > 0
+              ? h(
+                'span',
+                {
+                  className: 'dshs-conflicts-chip',
+                  style: { ...S.badge, background: 'rgba(236,96,100,0.16)', color: 'var(--dsw-alias-state-error-primary, #d1242f)' },
+                  title: 'Приём не стал склеивать версии: конфликты ждут решения в блоке «Конфликты»',
+                },
+                `конфликты: ${conflictsOpen}`,
               )
               : null,
             h(

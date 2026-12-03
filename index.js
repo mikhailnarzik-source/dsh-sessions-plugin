@@ -33,7 +33,27 @@ import { matchProjectPath } from './lib/mirror-meta.mjs'
 import { listLocalSessions, listMirrorSessionsCached, localSessionDir, remapTo, sessionsOfProject, splitLog } from './lib/store.mjs'
 import { canonicalRestoreId, chooseCanonical, findQuarantineProject, quarantineSupersededCopy, rankCandidates, resolveTombstoneIds, restoredFromOf } from './lib/deletions.mjs'
 import { deriveSubagentTitles, resolveSessionTitle, resolveTombstoneTitle } from './lib/titles.mjs'
-import { collectDuplicateGroups, quarantineDuplicates, quarantineSessionCopies } from './lib/sync.mjs'
+import { acceptRemoteVersion, collectDuplicateGroups, createForkFromRemote, quarantineDuplicates, quarantineSessionCopies } from './lib/sync.mjs'
+import {
+  CONFLICTS_FILE,
+  CONFLICT_RESOLUTIONS,
+  ConflictResolveError,
+  conflictsSnapshot,
+  ingestPullConflicts,
+  markConflictResolved,
+  noteConflictError,
+  readConflicts,
+  syncConflictBadge,
+  validateResolutionRequest,
+} from './lib/conflicts.mjs'
+import {
+  BACKOFF_CAP_MS,
+  backoffSnapshot,
+  emptyBackoff,
+  registerBackoffBusy,
+  registerBackoffFailure,
+  registerBackoffSuccess,
+} from './lib/backoff.mjs'
 import {
   clearBlankCache,
   inspectBlankLogFile,
@@ -131,6 +151,9 @@ export const inject = ['connection', 'tools', 'sessionPersistence', 'workspaceRe
 
 const STATE_PATH = '/api/dsh-sync/state'
 const METRICS_PATH = '/api/dsh-sync/metrics'
+// Центр конфликтов: GET — открытые конфликты и счётчики, POST — разрешение.
+const CONFLICTS_PATH = '/api/dsh-sync/conflicts'
+const CONFLICTS_RESOLVE_PATH = '/api/dsh-sync/conflicts/resolve'
 const CONFIG_PATH = '/api/dsh-sync/config'
 const RUN_PATH = '/api/dsh-sync/run'
 // План «Проверить»: только чтение, ничего не меняет.
@@ -238,6 +261,12 @@ const automation = {
   enabled: false,
   running: false,
   flushing: false,
+  // Машина состояний фоновой синхронизации для /state и панели:
+  // idle | running | backoff | error | paused.
+  state: 'idle',
+  // Экспоненциальный backoff при ошибках pull/push: 60 с → 2 → 5 → 15 мин.
+  // Busy lock не ошибка: счётчик и пауза не меняются.
+  backoff: emptyBackoff(),
   lastPullAt: 0,
   lastPushAt: 0,
   lastTickAt: 0,
@@ -259,6 +288,82 @@ const automation = {
 /** Кеш сетевого опроса зеркала (ls-remote дорогой). */
 const REMOTE_PROBE_TTL_MS = 60_000
 let remoteProbe = null
+
+/**
+ * Применить итог запуска к машине состояний автоматизации.
+ *
+ * - busy — зеркало держит другой процесс: не ошибка, пауза не растёт;
+ * - ok:false — ошибка pull/push: экспоненциальный backoff (60 с → 15 мин);
+ * - ok:true — успех: лестница сбрасывается, состояние idle.
+ */
+function noteAutomationRun(record) {
+  if (record === null || record === undefined || typeof record !== 'object') return
+  if (record.busy === true) {
+    // Занятое зеркало — не ошибка: счётчик и пауза остаются прежними.
+    automation.backoff = registerBackoffBusy(automation.backoff, { now: Date.now() })
+    if (automation.state === 'running') {
+      automation.state = Number(automation.backoff.nextAt ?? 0) > Date.now() ? 'backoff' : 'idle'
+    }
+    return
+  }
+  if (record.ok === false) {
+    automation.backoff = registerBackoffFailure(automation.backoff, {
+      message: typeof record.message === 'string' ? record.message : '',
+      now: Date.now(),
+    })
+    automation.lastError = String(record.message ?? '')
+    automation.state = 'backoff'
+    return
+  }
+  automation.backoff = registerBackoffSuccess()
+  automation.lastError = ''
+  if (!automation.running) automation.state = 'idle'
+}
+
+/**
+ * Итог запуска для панели: состояние машины, backoff и центр конфликтов.
+ *
+ * Детали приёма (`summary.conflictDetails`) переезжают в постоянный inbox
+ * `dsh-sync/conflicts.json`. Без конфликтов файл не создаётся; ошибка inbox не
+ * отменяет саму синхронизацию.
+ */
+async function finalizeRunOutcome(home, config, record) {
+  noteAutomationRun(record)
+  try {
+    const details = Array.isArray(record?.conflictDetails)
+      ? record.conflictDetails
+      : Array.isArray(record?.pull?.conflictDetails) ? record.pull.conflictDetails : []
+    if (details.length > 0) {
+      await ingestPullConflicts(home, { conflictDetails: details }, config)
+      // Бейдж строки — по открытым конфликтам inbox: разрешённый пользователем
+      // конфликт не должен «возвращаться» красной строкой на следующем приёме.
+      await syncConflictBadge(home, config)
+      invalidateStateSnapshot()
+    }
+  } catch {
+    // центр конфликтов — вспомогательный слой, обмен уже выполнен
+  }
+  return record
+}
+
+/** Состояние фоновой синхронизации для /state: idle/running/backoff/error/paused. */
+function automationStateOf(config) {
+  const enabled = config?.autoSync?.enabled !== false
+  if (!enabled) return { state: 'paused', backoff: backoffSnapshot(automation.backoff) }
+  // Пока первый такт не прошёл, state 'idle': конфиг уже прочитан, ошибок нет.
+  const state = automation.state === 'paused' ? 'idle' : automation.state
+  return { state, backoff: backoffSnapshot(automation.backoff) }
+}
+
+/** Снимок центра конфликтов для /state; битый inbox не ломает состояние. */
+async function readConflictsSnapshot(home, config) {
+  const empty = { open: 0, resolved: 0, total: 0, badgeIds: [], items: [] }
+  try {
+    return conflictsSnapshot(await readConflicts(home), config)
+  } catch {
+    return empty
+  }
+}
 
 /** Известные сторонние плагины синхронизации сессий (проверяются в профиле). */
 const KNOWN_SYNC_PLUGINS = [
@@ -1245,6 +1350,9 @@ async function readState(ctx) {
     automation: {
       enabled: automation.enabled,
       running: automation.running,
+      // Машина состояний: idle | running | backoff | error | paused.
+      // `backoff` — пауза перед повтором после ошибки (`retryInMs` для панели).
+      ...automationStateOf(config),
       lastPullAt: automation.lastPullAt === 0 ? null : new Date(automation.lastPullAt).toISOString(),
       lastPushAt: automation.lastPushAt === 0 ? null : new Date(automation.lastPushAt).toISOString(),
       lastError: automation.lastError,
@@ -1253,6 +1361,10 @@ async function readState(ctx) {
       lastBlankError: automation.lastBlankError,
       settings: config.autoSync ?? {},
     },
+    // Центр конфликтов: открытые записи inbox, счётчики и id для бейджа.
+    // Файла нет — пустой снимок; конфликт в pullOnly-проекте виден в списке,
+    // но в badgeIds не попадает (строка не краснеет).
+    conflicts: await readConflictsSnapshot(home, config),
     debug: { home, sessionsScanned: scanned, cwds: [...cwds], projectPath: project?.path ?? '', scanError, source: located.source },
     lastRun,
   }
@@ -1800,7 +1912,7 @@ async function runSync(ctx, action, options = {}) {
   // равно подождёт лок и вернёт skipped, а панель сразу получит понятный ответ.
   const busyLock = await mirrorLockBusy(home)
   if (busyLock !== undefined) {
-    return {
+    return finalizeRunOutcome(home, config, {
       ok: true,
       skipped: true,
       busy: true,
@@ -1808,7 +1920,7 @@ async function runSync(ctx, action, options = {}) {
       mode: 'host',
       message: `синхронизация уже выполняется: ${busyLock.owner === '' ? 'другая операция' : `операция ${busyLock.owner}`} — повторите позже`,
       durationMs: 0,
-    }
+    })
   }
 
   // Основной путь — отдельный процесс: в host-процессе DSH файловый обход и
@@ -1896,21 +2008,22 @@ async function runSync(ctx, action, options = {}) {
     // пишем dsh-sync/alerts.json (не чаще раза в 6 ч). Ошибка записи не влияет
     // на результат синхронизации.
     void evaluateAlerts(home, { config }).catch(() => {})
-    return viaChild
+    // Машина состояний/backoff и центр конфликтов — по итогу дочернего прогона.
+    return finalizeRunOutcome(home, config, viaChild)
   }
 
   // Host-путь (дочернего Node нет) пишет в зеркало сам — только под общим
   // локом: ждём до 30 с, затем busy вместо выполнения.
   const hostResult = await mirrorWrite('sync-host', () => runSyncInHost({ ctx, home, config, action, confirmPrune }))
   if (hostResult?.busy === true) {
-    return {
+    return finalizeRunOutcome(home, config, {
       ...mirrorBusyBody(hostResult, { action, at: new Date().toISOString(), mode: 'host' }),
       durationMs: Number(hostResult.waitedMs ?? 0) || 0,
-    }
+    })
   }
   // P2: алерты и по host-пути (дочернего Node нет) — данные уже в last-run.
   void evaluateAlerts(home, { config }).catch(() => {})
-  return hostResult
+  return finalizeRunOutcome(home, config, hostResult)
 }
 
 /**
@@ -2121,6 +2234,21 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
     // Бейдж «конфликт» — только по writable-проектам: расхождение в pullOnly
     // зеркале (старая копия HOME) не красит строку (см. filterConflictsForBadge).
     conflictIds: filterConflictsForBadge(result.pull?.conflictDetails ?? [], config?.projects),
+    // Центр конфликтов: детали приёма host-пути (только длины/сообщения) —
+    // по ним заполняется dsh-sync/conflicts.json.
+    conflictDetails: (Array.isArray(result.pull?.conflictDetails) ? result.pull.conflictDetails : [])
+      .slice(0, 100)
+      .map((item) => ({
+        id: item?.id,
+        projectId: item?.projectId,
+        kind: item?.kind,
+        ownerDevice: item?.ownerDevice,
+        ruleSource: item?.ruleSource,
+        message: item?.message,
+        localTail: item?.localTail,
+        remoteTail: item?.remoteTail,
+        forkExists: item?.forkExists,
+      })),
     // Сводка плана и отложенные удаления — в журнал последнего запуска:
     // панель и sync_status показывают «удалений: N (ждёт подтверждения)».
     plan: result.push?.plan,
@@ -2684,9 +2812,21 @@ async function autoTick(ctx) {
     return
   }
   const options = config.autoSync ?? {}
-  if (options.enabled === false || Object.keys(config.projects ?? {}).length === 0) return
+  if (options.enabled === false || Object.keys(config.projects ?? {}).length === 0) {
+    // Автосинхронизация выключена в настройках — машина состояний «paused»,
+    // фоновых попыток нет.
+    automation.state = 'paused'
+    return
+  }
+  // Пауза после ошибки pull/push (экспоненциальный backoff): такт пропускаем,
+  // ручные действия маршрут /run не блокируются — они вызывают runSync напрямую.
+  if (Number(automation.backoff.nextAt ?? 0) > Date.now()) {
+    automation.state = 'backoff'
+    return
+  }
 
   automation.running = true
+  automation.state = 'running'
   try {
     const now = Date.now()
     const pullEvery = Math.max(60_000, (options.pullIntervalMinutes ?? 15) * 60_000)
@@ -2764,8 +2904,14 @@ async function autoTick(ctx) {
     }
   } catch (error) {
     automation.lastError = error instanceof Error ? error.message : String(error)
+    // Ошибка вне pull/push (например, отпечаток локального стора): повтор
+    // автоматически не планируем, но панель должна честно показать error.
+    if (automation.state !== 'backoff') automation.state = 'error'
   } finally {
     automation.running = false
+    if (automation.state === 'running') {
+      automation.state = Number(automation.backoff.nextAt ?? 0) > Date.now() ? 'backoff' : 'idle'
+    }
   }
 }
 
@@ -5406,6 +5552,9 @@ function stateSnapshotFiles(home, config) {
     join(home, 'dsh-sync', LOCAL_ONLY_FILE),
     join(home, 'dsh-sync', STATE_FILE),
     join(home, 'dsh-sync', SECONDARY_STATUS_FILE),
+    // Центр конфликтов: разрешение обновляет inbox — панель должна увидеть это
+    // без ожидания TTL снапшота.
+    join(home, 'dsh-sync', CONFLICTS_FILE),
     join(home, WORKSPACE_STORE),
   ]
   const repoDir = typeof config?.repoDir === 'string' ? config.repoDir : ''
@@ -5523,6 +5672,152 @@ export function apply(ctx) {
     const { value } = await stateSnapshot.get()
     if (value.stateError !== '') throw new Error(value.stateError)
     return json(value.state)
+  })
+
+  /** Настройки и снимок центра конфликтов для GET/ответа разрешения. */
+  const conflictsView = async () => {
+    const home = dshHome()
+    let config
+    try {
+      config = await loadConfig(home)
+    } catch {
+      config = { projects: {} }
+    }
+    const inbox = await readConflicts(home)
+    return { home, config, inbox, view: conflictsSnapshot(inbox, config) }
+  }
+
+  // Центр конфликтов: постоянный inbox `dsh-sync/conflicts.json`. GET — только
+  // чтение (открытые конфликты и счётчики), POST — явное разрешение конфликта.
+  route('conflicts', CONFLICTS_PATH, async () => {
+    try {
+      const { view, inbox } = await conflictsView()
+      return json({
+        ok: true,
+        readOnly: true,
+        ...view,
+        resolutions: [...CONFLICT_RESOLUTIONS],
+        updatedAt: inbox.updatedAt,
+      })
+    } catch (error) {
+      return json({
+        ok: false,
+        code: 'conflicts/read-failed',
+        message: `Центр конфликтов не прочитан: ${error instanceof Error ? error.message : String(error)}`,
+        open: 0,
+        resolved: 0,
+        total: 0,
+        badgeIds: [],
+        items: [],
+      }, 500)
+    }
+  }, ['GET'])
+
+  // POST /conflicts/resolve { id, projectId, resolution: 'local'|'remote'|'fork' }.
+  // Действия идемпотентны: повторный вызов для закрытого конфликта возвращает
+  // alreadyResolved. Неизвестный id/статус/разрешение — 400. Ошибка действия
+  // (владелец, целостность, занятое зеркало) оставляет конфликт открытым.
+  route('conflicts-resolve', CONFLICTS_RESOLVE_PATH, async (request) => {
+    const home = dshHome()
+    let config
+    try {
+      config = await loadConfig(home)
+    } catch {
+      config = { projects: {} }
+    }
+    let payload
+    try {
+      payload = await body(request)
+    } catch {
+      payload = {}
+    }
+    const id = typeof payload?.id === 'string' ? payload.id.trim() : ''
+    const projectId = typeof payload?.projectId === 'string' ? payload.projectId : ''
+    const resolution = typeof payload?.resolution === 'string' ? payload.resolution.trim() : ''
+    const inbox = await readConflicts(home)
+    const validated = validateResolutionRequest(inbox, { id, projectId, resolution })
+    if (validated.ok !== true) {
+      return json({
+        ok: false,
+        code: validated.code,
+        message: validated.message,
+        ...conflictsSnapshot(inbox, config),
+      }, 400)
+    }
+    const conflict = validated.item
+    if (conflict.status === 'resolved') {
+      return json({
+        ok: true,
+        alreadyResolved: true,
+        id,
+        projectId,
+        resolution: conflict.resolution,
+        changed: false,
+        message: `Конфликт уже разрешён (${conflict.resolution}) — повтор не требуется.`,
+        ...conflictsSnapshot(inbox, config),
+      })
+    }
+    let action
+    try {
+      if (resolution === 'local') {
+        action = { ok: true, changed: false }
+      } else {
+        // Запись в локальный стор — под общим локом зеркала, как остальные
+        // операции: чужой child/восстановление не должны идти параллельно.
+        action = await withMirrorLock(home, `conflict-${resolution}`, () => (
+          resolution === 'remote'
+            ? acceptRemoteVersion({ home, config, projectId, sessionId: id })
+            : createForkFromRemote({ home, config, projectId, sessionId: id })
+        ))
+        if (action?.busy === true) {
+          // Занятое зеркало — не ошибка: конфликт остаётся открытым, повторите.
+          return json({
+            ok: false,
+            busy: true,
+            code: MIRROR_BUSY_CODE,
+            message: action.message,
+            ...conflictsSnapshot(await readConflicts(home), config),
+          }, 409)
+        }
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      const code = error instanceof ConflictResolveError ? error.code : 'resolve-failed'
+      // Конфликт не закрываем: пользователь увидит причину и сможет выбрать иначе.
+      await noteConflictError(home, { id, projectId, message })
+      return json({
+        ok: false,
+        code,
+        message: `Конфликт не разрешён: ${message}`,
+        ...conflictsSnapshot(await readConflicts(home), config),
+      }, 400)
+    }
+    const note = resolution === 'remote'
+      ? `принята версия из зеркала${typeof action?.backup === 'string' && action.backup !== '' ? ' (бэкап локальной копии сделан)' : ''}`
+      : resolution === 'fork'
+        ? `создана отдельная копия${typeof action?.forkId === 'string' && action.forkId !== '' ? `: ${action.forkId}` : ''}`
+        : 'оставлена локальная версия'
+    const marked = await markConflictResolved(home, { id, projectId, resolution, note })
+    if (marked.ok !== true) {
+      return json({ ok: false, code: marked.code, message: marked.message }, 400)
+    }
+    // Бейдж строки и состояние панели — по открытым конфликтам inbox.
+    await syncConflictBadge(home, config)
+    invalidateSessionStates()
+    invalidateStateSnapshot()
+    const after = await readConflicts(home)
+    return json({
+      ok: true,
+      alreadyResolved: marked.alreadyResolved === true,
+      id,
+      projectId,
+      resolution,
+      changed: action?.changed === true,
+      forkId: typeof action?.forkId === 'string' ? action.forkId : undefined,
+      backup: typeof action?.backup === 'string' ? action.backup : '',
+      message: `Конфликт разрешён: ${note}.`,
+      ...conflictsSnapshot(after, config),
+    })
   })
 
   // P2: метрики синхронизации — только чтение. Полная агрегация за 24 ч и 7 д

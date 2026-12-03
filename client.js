@@ -8,6 +8,7 @@
   // src/client/constants.mjs
   var NS = "dshSync";
   var STATE_PATH = "/api/dsh-sync/state";
+  var CONFLICTS_RESOLVE_PATH = "/api/dsh-sync/conflicts/resolve";
   var CONFIG_PATH = "/api/dsh-sync/config";
   var RUN_PATH = "/api/dsh-sync/run";
   var ATTACHMENTS_RETENTION_DEFAULT_DAYS = 30;
@@ -1059,6 +1060,37 @@
   }
 
   // src/client/sync-card.mjs
+  function formatRetryDelay(value) {
+    const ms = Number(value) || 0;
+    if (ms <= 0) return "сейчас";
+    if (ms < 6e4) return `${Math.max(1, Math.round(ms / 1e3))} с`;
+    return `${Math.ceil(ms / 6e4)} мин`;
+  }
+  function automationStateLine(automation) {
+    if (automation === null || automation === void 0 || typeof automation !== "object") return "";
+    if (automation.enabled === false || automation.state === "paused") return "Автосинхронизация выключена в настройках.";
+    const settings = automation.settings ?? {};
+    const parts = [
+      `Автосинхронизация: приём раз в ${settings.pullIntervalMinutes ?? 15} мин, отправка при изменениях (не чаще ${settings.pushMinIntervalMinutes ?? 5} мин)`
+    ];
+    const backoff = automation.backoff ?? {};
+    if (automation.state === "running") parts.push("выполняется");
+    if (automation.state === "backoff") {
+      const attempts = Number(backoff.attempts ?? 0) || 0;
+      parts.push(`повтор через ${formatRetryDelay(backoff.retryInMs)}${attempts > 0 ? ` (ошибок подряд: ${attempts})` : ""}`);
+    }
+    if (automation.state === "error") parts.push("ошибка — повтор не запланирован, нажмите «Повторить»");
+    if (automation.lastPushAt) {
+      parts.push(`последняя отправка ${new Date(automation.lastPushAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`);
+    }
+    const error = typeof automation.lastError === "string" ? automation.lastError : "";
+    const backoffError = typeof backoff.lastError === "string" ? backoff.lastError : "";
+    const shownError = error !== "" ? error : backoffError;
+    if (shownError !== "" && (automation.state === "backoff" || automation.state === "error")) {
+      parts.push(`ошибка: ${shownError}`);
+    }
+    return parts.join("; ");
+  }
   function makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan, useState }) {
     const hints = [
       { key: "plan", text: "Проверить — только сравнить, ничего не менять" },
@@ -2480,8 +2512,8 @@
           h("span", { style: S.hint }, "После приёма новых сессий перезапустите DSH — список обновляется при старте."),
           data?.automation ? h(
             "span",
-            { style: data.automation.lastError ? S.error : S.hint },
-            data.automation.enabled === false ? "Автосинхронизация выключена." : `Автосинхронизация: приём раз в ${data.automation.settings?.pullIntervalMinutes ?? 15} мин, отправка при изменениях (не чаще ${data.automation.settings?.pushMinIntervalMinutes ?? 5} мин)` + (data.automation.lastPushAt ? `; последняя отправка ${new Date(data.automation.lastPushAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}` : "") + (data.automation.lastError ? `; ошибка: ${data.automation.lastError}` : "")
+            { style: data.automation.state === "backoff" || data.automation.state === "error" || data.automation.lastError ? S.error : S.hint },
+            automationStateLine(data.automation)
           ) : null,
           h(
             "div",
@@ -7127,6 +7159,35 @@
         publish({ onboardingNotice: `Не удалось скопировать автоматически. Команда: ${text}` });
       }
     };
+    const resolveConflict = async (item, resolution) => {
+      const id = String(item?.id ?? "");
+      const projectId = String(item?.projectId ?? "");
+      const choice = ["local", "remote", "fork"].includes(resolution) ? resolution : "";
+      if (id === "" || choice === "") return null;
+      publish({ busy: `conflict:${id}`, conflictsNotice: "", conflictsError: "" });
+      try {
+        const result = await post(CONFLICTS_RESOLVE_PATH, { id, projectId, resolution: choice });
+        if (result?.ok === true) {
+          publish({
+            busy: "",
+            conflictsNotice: result.message || "Конфликт разрешён.",
+            conflictsError: ""
+          });
+        } else {
+          publish({
+            busy: "",
+            conflictsNotice: "",
+            conflictsError: result?.message ?? "Не удалось разрешить конфликт."
+          });
+        }
+        await refresh();
+        await refreshSessionStates(true);
+        return result;
+      } catch (error) {
+        publish({ busy: "", conflictsNotice: "", conflictsError: `Не удалось разрешить конфликт: ${explain(error)}` });
+        return null;
+      }
+    };
     const save = async (draft) => {
       publish({ busy: "save", notice: "", error: "" });
       try {
@@ -7216,6 +7277,7 @@
       save,
       run,
       runPlan,
+      resolveConflict,
       onboarding
     };
   }
@@ -7491,6 +7553,7 @@
       const last = data?.lastRun;
       const chipText = ready ? t("statusReady") : loading ? t("statusChecking") : t("statusOff");
       const metricsAlert = data?.metrics?.alert ?? data?.metrics?.pendingAlert ?? null;
+      const conflictsOpen = Number(data?.conflicts?.open ?? 0) || 0;
       const chipColor = ready ? "var(--dsw-alias-state-success-primary, #2f9e44)" : loading ? "var(--dsw-alias-state-warn-primary, #e8590c)" : "var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))";
       const lastText = last ? `${t("statusLast")}: ${new Date(last.at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}` : t("statusNever");
       return h(
@@ -7525,6 +7588,15 @@
               title: `${metricsAlert.message}${metricsAlert.hint ? ` — ${metricsAlert.hint}` : ""}`
             },
             t("metricsAlert")
+          ) : null,
+          conflictsOpen > 0 ? h(
+            "span",
+            {
+              className: "dshs-conflicts-chip",
+              style: { ...S.badge, background: "rgba(236,96,100,0.16)", color: "var(--dsw-alias-state-error-primary, #d1242f)" },
+              title: "Приём не стал склеивать версии: конфликты ждут решения в блоке «Конфликты»"
+            },
+            `конфликты: ${conflictsOpen}`
           ) : null,
           h(
             "button",
@@ -7848,15 +7920,144 @@
   var NOTIFICATIONS_PATH = "/api/dsh-sync/notifications";
   var TOAST_LIFETIME_MS = 12e3;
   var TOAST_POLL_MS = 2e4;
-  function makeSections({ h, React, S, createPortal, t, useSnapshot, run, runPlan, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost, labels }) {
+  var CONFLICT_KIND_LABELS = {
+    "rule-owner": "правило владельца",
+    "forbid-fork": "запрет развилки",
+    divergence: "расхождение версий",
+    integrity: "повреждённая копия"
+  };
+  function conflictKeyOf(item) {
+    return `${String(item?.projectId ?? "")}\0${String(item?.id ?? "")}`;
+  }
+  function conflictActionNeedsConfirm(confirmKey, item, resolution) {
+    const key = conflictKeyOf(item);
+    if (resolution !== "remote") return { perform: true, confirmKey: "" };
+    if (confirmKey !== key) return { perform: false, confirmKey: key };
+    return { perform: true, confirmKey: "" };
+  }
+  function conflictKindLabel(kind) {
+    const code = String(kind ?? "");
+    return CONFLICT_KIND_LABELS[code] ?? (code === "" ? "расхождение" : code);
+  }
+  function conflictResolutionLabel(resolution) {
+    if (resolution === "local") return "оставлена локальная версия";
+    if (resolution === "remote") return "принята версия из зеркала";
+    if (resolution === "fork") return "создана отдельная копия";
+    return String(resolution ?? "");
+  }
+  function makeSections({ h, React, S, createPortal, t, useSnapshot, run, runPlan, resolveConflict, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost, labels }) {
     const { SyncFooterActions } = makeFooterSync({ h, useSnapshot, run, runPlan });
+    function ConflictsSection({ conflicts }) {
+      const [confirmKey, setConfirmKey] = React.useState("");
+      const [busyKey, setBusyKey] = React.useState("");
+      const [note, setNote] = React.useState("");
+      const [error, setError] = React.useState("");
+      const open = Number(conflicts?.open ?? 0) || 0;
+      const items = Array.isArray(conflicts?.items) ? conflicts.items : [];
+      if (open === 0 && items.length === 0) return null;
+      const act = async (item, resolution) => {
+        const key = conflictKeyOf(item);
+        const decision = conflictActionNeedsConfirm(confirmKey, item, resolution);
+        if (!decision.perform) {
+          setConfirmKey(decision.confirmKey);
+          setNote("");
+          setError("");
+          return;
+        }
+        setConfirmKey("");
+        setBusyKey(key);
+        setNote("");
+        setError("");
+        try {
+          const result = await resolveConflict?.(item, resolution);
+          if (result?.ok === true) {
+            setNote(result.message || `Конфликт разрешён: ${conflictResolutionLabel(resolution)}.`);
+          } else {
+            setError(result?.message ?? "Не удалось разрешить конфликт.");
+          }
+        } catch (failure) {
+          setError(`Не удалось разрешить конфликт: ${explain(failure)}`);
+        } finally {
+          setBusyKey("");
+        }
+      };
+      return h(
+        "section",
+        {
+          className: "dshs-conflicts",
+          style: { ...S.card, gap: 10, borderColor: "rgba(236,96,100,0.35)" },
+          "aria-label": "Конфликты синхронизации"
+        },
+        h(
+          "div",
+          { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", minWidth: 0 } },
+          h("h2", { style: { ...S.cardTitle, margin: 0 } }, "Конфликты"),
+          h(
+            "span",
+            { className: "dshs-conflicts-chip", style: { ...S.badge, background: "rgba(236,96,100,0.16)", color: "var(--dsw-alias-state-error-primary, #d1242f)" } },
+            String(open)
+          ),
+          h("span", { style: S.hint }, "Приём не стал склеивать версии — выберите, что делать с каждой. Ничего не изменено без вашего решения.")
+        ),
+        ...items.map((item) => {
+          const key = `${item?.projectId ?? ""}\0${item?.id ?? ""}`;
+          const busy = busyKey === key;
+          const project = typeof item?.projectId === "string" && item.projectId !== "" ? item.projectId : "проект не указан";
+          const date = item?.at ? new Date(item.at).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+          return h(
+            "div",
+            {
+              key,
+              className: "dshs-conflict-row",
+              style: { display: "flex", flexDirection: "column", gap: 6, padding: "8px 10px", borderRadius: 10, border: "1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,0.28))", minWidth: 0 }
+            },
+            h(
+              "div",
+              { style: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", minWidth: 0 } },
+              h("span", { style: { ...S.label, margin: 0 } }, `Сессия ${shortSessionId(item.id)}`),
+              h("span", { style: S.meta }, `${project} · ${conflictKindLabel(item.kind)}${date === "" ? "" : ` · ${date}`}`),
+              item.pullOnly === true ? h("span", { className: "dshs-conflict-pullonly", style: { ...S.badge, background: "rgba(128,128,128,0.16)" }, title: "Проект только на приём: локальные данные не отправляются, строка не подсвечивается" }, "только приём") : null
+            ),
+            h(
+              "span",
+              { style: { ...S.hint, minWidth: 0, textAlign: "justify", hyphens: "auto" } },
+              item.message !== "" && item.message !== void 0 ? item.message : `локальный хвост ${Number(item.localTail ?? 0)} Б, в зеркале ${Number(item.remoteTail ?? 0)} Б`
+            ),
+            h(
+              "div",
+              { style: { ...S.buttons, flexWrap: "wrap" } },
+              h(
+                "button",
+                { type: "button", style: S.button, disabled: busy, title: "Оставить локальную версию, зеркало не перезаписывать", onClick: () => void act(item, "local") },
+                busy ? "Выполняется…" : "Оставить моё"
+              ),
+              h(
+                "button",
+                { type: "button", style: S.button, disabled: busy, title: "Принять версию из зеркала поверх локальной (с бэкапом)", onClick: () => void act(item, "remote") },
+                "Взять из зеркала"
+              ),
+              h(
+                "button",
+                { type: "button", style: S.button, disabled: busy, title: "Создать копию удалённой версии отдельной сессией", onClick: () => void act(item, "fork") },
+                "Создать копию"
+              )
+            ),
+            confirmKey === key ? h("span", { style: { ...S.note, color: "var(--dsw-alias-state-warn-primary, #e8590c)" } }, "Взять версию из зеркала поверх локальной? Локальная копия сначала уйдёт в бэкап. Нажмите «Взять из зеркала» ещё раз для подтверждения.") : null
+          );
+        }),
+        note !== "" ? h("span", { style: S.ok }, note) : null,
+        error !== "" ? h("span", { style: S.error }, error) : null
+      );
+    }
     function DetailSection(props) {
+      const state = useSnapshot();
       const subject = props?.subject;
       const packageName = subject?.kind === "bundle" && typeof subject?.pkg?.name === "string" ? subject.pkg.name : typeof subject?.id === "string" ? subject.id : "";
       if (packageName !== "dsh-sessions" && packageName !== "dsh-sync") return null;
       return h(
         "div",
         { className: "dshs-detail", style: { ...S.container, gap: 12 } },
+        h(ConflictsSection, { conflicts: state?.data?.conflicts ?? null }),
         h(SyncCard, { view: null })
       );
     }
@@ -7955,6 +8156,8 @@
             )
           ),
           h(SyncCard, { view: null }),
+          // Центр конфликтов: блок появляется только при открытых конфликтах.
+          h(ConflictsSection, { conflicts: pageState?.data?.conflicts ?? null }),
           // Браузерные настройки (dsh-polish, dsh-cards) не видны host-части:
           // панель отдаёт их наверх и забирает очередь после приёма профиля.
           h(BrowserSettingsBridge, null)
@@ -8326,7 +8529,8 @@
       SyncHeaderBadge,
       SyncPopover,
       SyncSidebarIcon,
-      SyncFooterActions
+      SyncFooterActions,
+      ConflictsSection
     };
   }
 
@@ -8455,6 +8659,14 @@
       reserveStatusOf: (payload) => reserveStatusOf(payload, labels),
       reserveStatusOfWith: (payload, customLabels) => reserveStatusOf(payload, customLabels),
       reserveErrorText,
+      // Машина состояний автоматизации: строка панели и «повтор через X».
+      automationStateLine,
+      formatRetryDelay,
+      // Центр конфликтов: подписи видов и разрешений для headless-тестов.
+      conflictKindLabel,
+      conflictResolutionLabel,
+      conflictActionNeedsConfirm,
+      conflictKeyOf,
       // Полоса прогресса полной сверки резерва: для headless-тестов рендера
       // (N из M файлов, X из Y МБ, текущий файл, кнопка «Отменить»).
       ReserveProgress: (props) => typeof hooks.reserveProgress === "function" ? hooks.reserveProgress(props ?? {}) : null,
@@ -8732,6 +8944,7 @@
           useSnapshot: store.useSnapshot,
           run: actions.run,
           runPlan: actions.runPlan,
+          resolveConflict: actions.resolveConflict,
           SyncCard,
           SyncPageHeader: shell.SyncPageHeader,
           ProgressRow: shell.ProgressRow,

@@ -6,6 +6,10 @@
  */
 export const NS = 'dshSync';
 export const STATE_PATH = '/api/dsh-sync/state';
+    // Центр конфликтов: GET — открытые конфликты и счётчики, POST — разрешение
+    // { id, projectId, resolution: 'local'|'remote'|'fork' }.
+export const CONFLICTS_PATH = '/api/dsh-sync/conflicts';
+export const CONFLICTS_RESOLVE_PATH = '/api/dsh-sync/conflicts/resolve';
 export const CONFIG_PATH = '/api/dsh-sync/config';
 export const RUN_PATH = '/api/dsh-sync/run';
     // «Хранить вложения в облаке (дней)»: 0 — не хранить, максимум 3650.

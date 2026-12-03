@@ -16,6 +16,50 @@ import { formatBytesShort, shortSha, shortSessionId } from './format.mjs';
 import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summarizePlan, skipReasonsOf, skipReasonsText, SYNC_REASON_HINT } from './sync-summary.mjs';
 
     /**
+     * Человеческая пауза: «45 с», «2 мин». 0 — повтор уже можно выполнять.
+     */
+    export function formatRetryDelay(value) {
+      const ms = Number(value) || 0;
+      if (ms <= 0) return 'сейчас';
+      if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} с`;
+      return `${Math.ceil(ms / 60_000)} мин`;
+    }
+
+    /**
+     * Строка состояния фоновой синхронизации для панели.
+     *
+     * Машина состояний host-части: idle | running | backoff | error | paused.
+     * Для backoff показываем «повтор через X» и число ошибок подряд — именно
+     * это просил пользователь: не «долбить» зеркало, но видеть, когда будет
+     * следующая попытка. Ошибка в тексте — уже очищенная host-частью строка.
+     */
+    export function automationStateLine(automation) {
+      if (automation === null || automation === undefined || typeof automation !== 'object') return '';
+      if (automation.enabled === false || automation.state === 'paused') return 'Автосинхронизация выключена в настройках.';
+      const settings = automation.settings ?? {};
+      const parts = [
+        `Автосинхронизация: приём раз в ${settings.pullIntervalMinutes ?? 15} мин, отправка при изменениях (не чаще ${settings.pushMinIntervalMinutes ?? 5} мин)`,
+      ];
+      const backoff = automation.backoff ?? {};
+      if (automation.state === 'running') parts.push('выполняется');
+      if (automation.state === 'backoff') {
+        const attempts = Number(backoff.attempts ?? 0) || 0;
+        parts.push(`повтор через ${formatRetryDelay(backoff.retryInMs)}${attempts > 0 ? ` (ошибок подряд: ${attempts})` : ''}`);
+      }
+      if (automation.state === 'error') parts.push('ошибка — повтор не запланирован, нажмите «Повторить»');
+      if (automation.lastPushAt) {
+        parts.push(`последняя отправка ${new Date(automation.lastPushAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`);
+      }
+      const error = typeof automation.lastError === 'string' ? automation.lastError : '';
+      const backoffError = typeof backoff.lastError === 'string' ? backoff.lastError : '';
+      const shownError = error !== '' ? error : backoffError;
+      if (shownError !== '' && (automation.state === 'backoff' || automation.state === 'error')) {
+        parts.push(`ошибка: ${shownError}`);
+      }
+      return parts.join('; ');
+    }
+
+    /**
      * Верхний блок «Ручная синхронизация»: три явных шага для панели.
      *
      * Пользователь не находил кнопки ручного обмена — они лежали в карточке
@@ -1811,14 +1855,8 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             data?.automation
               ? h(
                   'span',
-                  { style: data.automation.lastError ? S.error : S.hint },
-                  data.automation.enabled === false
-                    ? 'Автосинхронизация выключена.'
-                    : `Автосинхронизация: приём раз в ${data.automation.settings?.pullIntervalMinutes ?? 15} мин, отправка при изменениях (не чаще ${data.automation.settings?.pushMinIntervalMinutes ?? 5} мин)`
-                      + (data.automation.lastPushAt
-                        ? `; последняя отправка ${new Date(data.automation.lastPushAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`
-                        : '')
-                      + (data.automation.lastError ? `; ошибка: ${data.automation.lastError}` : ''),
+                  { style: data.automation.state === 'backoff' || data.automation.state === 'error' || data.automation.lastError ? S.error : S.hint },
+                  automationStateLine(data.automation),
                 )
               : null,
             h(
