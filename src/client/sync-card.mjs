@@ -69,12 +69,11 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
      * syncResult — итог последнего действия с «что дальше» и «Повторить».
      */
     export function makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan, useState }) {
-      /** Подпись-легенда под рядом кнопок: что именно делает шаг. */
-      const hints = [
-        { key: 'plan', text: 'Проверить — только сравнить, ничего не менять' },
-        { key: 'push', text: 'Отправить — ваши изменения уйдут на сервер (pull-only проекты не отправляются)' },
-        { key: 'pull', text: 'Принять — забрать изменения с сервера' },
-      ];
+      /**
+       * Легенда шагов — одна строка вместо трёх абзацев. Подробности у каждой
+       * кнопки в title/aria-label: дублировать их в карточке больше не нужно.
+       */
+      const STEPS_HINT = 'Синхронизировать — принять изменения с сервера и отправить свои · Отправить — ваши изменения уйдут на сервер (pull-only проекты не отправляются) · Принять — забрать изменения с сервера.';
       return function ManualSyncCard() {
         const state = useSnapshot();
         const busy = state.busy !== '';
@@ -97,7 +96,7 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
         const retry = () => {
           if (busy || result === null || result === undefined) return;
           if (result.action === 'plan') void runPlan();
-          else if (result.action === 'push' || result.action === 'pull') void run(result.action);
+          else if (typeof result.action === 'string' && result.action !== '') void run(result.action);
         };
         /**
          * «Убрать пустые сейчас»: два шага. Первый клик показывает
@@ -159,7 +158,7 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
           Card,
           {
             title: 'Ручная синхронизация',
-            hint: 'Три кнопки — три разных шага. «Проверить» только сравнивает: ничего не отправляется, не принимается и не удаляется.',
+            hint: STEPS_HINT,
             meta: automationOn
               ? h(
                   'span',
@@ -187,31 +186,9 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
           h(
             'div',
             { className: 'dshs-manual-row', style: { ...S.buttons, gap: 8 } },
-            button({ key: 'plan', label: 'Проверить', busyText: 'Проверяю…', hint: 'Только сравнить, ничего не менять' }),
-            button({ key: 'push', label: 'Отправить', busyText: 'Отправляю…', hint: 'Отправить ваши изменения на сервер', primary: true }),
+            button({ key: 'sync', label: 'Синхронизировать', busyText: 'Синхронизация…', hint: 'Принять изменения с сервера и отправить свои', primary: true }),
+            button({ key: 'push', label: 'Отправить', busyText: 'Отправляю…', hint: 'Отправить разрешённые изменения; проект «только принимать» (pull-only) не отправляется' }),
             button({ key: 'pull', label: 'Принять', busyText: 'Принимаю…', hint: 'Забрать изменения с сервера' }),
-          ),
-          h(
-            'div',
-            { className: 'dshs-manual-hints', style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } },
-            ...hints.map((item) => h(
-              'span',
-              {
-                key: item.key,
-                style: { fontSize: 11.5, lineHeight: 1.45, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))', overflowWrap: 'normal', wordBreak: 'normal', hyphens: 'auto' },
-              },
-              item.text,
-            )),
-            // Задача 45: подсказка, почему субагенты не уезжают отдельно.
-            h(
-              'span',
-              {
-                key: 'subagents',
-                className: 'dshs-manual-hint-subagents',
-                style: { fontSize: 11.5, lineHeight: 1.45, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))', overflowWrap: 'normal', wordBreak: 'normal', hyphens: 'auto' },
-              },
-              SYNC_REASON_HINT,
-            ),
           ),
           // P1-4: пустые сессии — строка статуса и кнопка «Убрать пустые
           // сейчас» с подтверждением. Видна, когда пустые есть или когда
@@ -1366,9 +1343,14 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
           state.notice ? h('div', { style: S.ok }, state.notice) : null,
           state.error ? h('div', { style: S.error }, state.error) : null,
 
-          // --- 0. «Ручная синхронизация»: три явных шага вверху панели ----
+          // --- ОСНОВНОЕ: статус, ручные действия и ключевые настройки -------
+          // Всё остальное живёт в свёрнутом «Дополнительно» ниже: страница
+          // открывается короткой и не пугает десятками полей.
+          h('div', { className: 'dshs-group-label', style: S.groupLabel }, 'Основное'),
+
+          // --- 0. «Ручная синхронизация»: ручные действия вверху панели ----
           // Пользователь не находил кнопки в карточке «План и синхронизация»
-          // ниже настроек, поэтому шаги ручного обмена стоят первыми.
+          // ниже настроек, поэтому ручной обмен стоит первым.
           h(ManualSyncCard, null),
 
           // --- 1. «Хранилище»: бэкенд, адрес/папка, ветка, проект ---------
@@ -1377,7 +1359,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             Card,
             {
               title: 'Хранилище',
-              hint: 'Хранилище с копией сессий и проект, который синхронизируется с этого компьютера. «Сохранить» применяет поля этой карточки.',
+              hint: 'Хранилище с копией сессий и проект, который синхронизируется с этого компьютера. «Сохранить» применяет поля карточки.',
               meta: h(SaveBadge, { dirty: storageDirty }),
             },
             h(
@@ -1453,11 +1435,6 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                     onChange: (event) => set({ webdavPath: event.target.value }),
                   }),
                   h(
-                    'span',
-                    { style: S.hint },
-                    'Пароль приложения создаётся на id.yandex.ru → Безопасность → Пароли приложений (тип «Файлы»). Программа Яндекс.Диска не нужна.',
-                  ),
-                  h(
                     'button',
                     { type: 'button', style: S.button, disabled: busy, onClick: () => void checkYandex() },
                     state.busy === 'yandex' ? 'Проверка…' : 'Проверить доступ',
@@ -1490,11 +1467,6 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                     placeholder: 'dsh-sync',
                     onChange: (event) => set({ yandexPath: event.target.value }),
                   }),
-                  h(
-                    'span',
-                    { style: S.hint },
-                    'Программа Яндекс.Диска не нужна: плагин сам загружает и скачивает файлы. Инструкция по токену — в README плагина.',
-                  ),
                   h(
                     'button',
                     { type: 'button', style: S.button, disabled: busy, onClick: () => void checkYandex() },
@@ -1591,6 +1563,31 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
               }),
               h('span', null, 'Синхронизировать вложения (картинки и файлы из чата)'),
             ),
+            h(SaveRow, {
+              dirty: storageDirty,
+              busy: busy,
+              busyText: 'Сохранение…',
+              onSave: saveCard,
+              note: storageDirty ? 'Поля изменены — нажмите «Сохранить».' : 'Все изменения сохранены.',
+            }),
+          ),
+
+          // --- 2. «Дополнительно»: всё, что нужно не каждый день -------------
+          h(
+            SectionAccordion,
+            {
+              title: 'Дополнительно',
+              summary: 'Вложения, план, резерв, правила, проверка окружения и обслуживание',
+            },
+
+          // --- 2a. «Автоматизация и вложения»: retention/пустые/GC/уведомления
+          h(
+            Card,
+            {
+              title: 'Автоматизация и вложения',
+              hint: 'Вложения, пустые сессии, уведомления и уборка старых бэкапов. «Сохранить» применяет поля карточки.',
+              meta: h(SaveBadge, { dirty: storageDirty }),
+            },
             // §5.4: сколько дней вложения хранятся в облаке. 0 — не хранить:
             // в зеркало они не уходят, локальные копии остаются.
             h(
@@ -1611,7 +1608,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
               h(
                 'span',
                 { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
-                '0 — не хранить вложения в облаке; локальные копии не трогаются. Максимум 3650 дней.',
+                '0 — не хранить в облаке; локальные копии остаются. Максимум 3650 дней.',
               ),
             ),
             // P1-4: пустые сессии (только заголовок, без названия) не уходят в
@@ -1634,7 +1631,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
               h(
                 'span',
                 { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
-                'Пустые сессии (только заголовок, без названия и сообщений) в облако не отправляются. 0 — не убирать их автоматически; кнопка «Убрать пустые сейчас» работает всегда.',
+                'Пустые в облако не отправляются; 0 — не убирать автоматически. Кнопка «Убрать пустые сейчас» работает всегда.',
               ),
             ),
             // A4: записанный алерт синхронизации дублируется в общий канал
@@ -1655,7 +1652,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             h(
               'span',
               { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
-              'Уведомление приходит через плагин «Уведомления» (dsh-notify): «DSH: ошибка синхронизации» с видом ошибки и советом, что сделать. Нужен установленный dsh-notify; без него сообщение не показывается.',
+              'Через dsh-notify: «DSH: ошибка синхронизации» с видом ошибки и советом. Нужен установленный dsh-notify.',
             ),
             // P2-GC: старые бэкапы перед pull и локальный карантин удалённых
             // сессий занимают место в dsh-sync. Убираем только по сроку и только
@@ -1697,7 +1694,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
               'div',
               { style: S.row },
               h('span', { style: { ...S.dot, background: 'var(--dsw-alias-state-success-primary, #2f9e44)' } }),
-              h('span', null, 'Автообновление плагина включено: проверка раз в 6 часов, установка новой версии — автоматически.'),
+              h('span', null, 'Автообновление плагина включено: проверка раз в 6 часов, установка — автоматически.'),
             ),
             h(SaveRow, {
               dirty: storageDirty,
@@ -1708,12 +1705,12 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             }),
           ),
 
-          // --- 2. «План и синхронизация»: состояние, запуск и «Проверить» --
+          // --- 2b. «План и синхронизация»: состояние и «Проверить» -----------
           h(
             Card,
             {
               title: 'План и синхронизация',
-              hint: 'Состояние зеркала, прогресс копирования и ручной запуск. «Проверить» только сравнивает — ничего не изменяется.',
+              hint: 'Состояние зеркала и проверка плана: «Проверить» только читает — ничего не изменяется.',
             },
             status
               ? h(
@@ -1748,55 +1745,6 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                   'На этом устройстве пока нет локальных сессий — они появятся после первой отправки или скачивания из зеркала.',
                 )
               : null,
-            h(
-              'div',
-              { style: S.buttons },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dshs-btn-primary',
-                  style: S.primary,
-                  disabled: busy,
-                  title: 'Полная синхронизация: принять изменения с сервера и отправить свои',
-                  onClick: () => void run('sync'),
-                },
-                state.busy === 'sync' ? 'Синхронизация…' : 'Синхронизировать',
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  style: S.button,
-                  disabled: busy,
-                  title: 'Принять — забрать изменения с сервера, свои не отправлять',
-                  onClick: () => void run('pull'),
-                },
-                'Принять',
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  style: S.button,
-                  disabled: busy,
-                  title: 'Отправить разрешённые изменения; проект «только принимать» (pull-only) не отправляется',
-                  onClick: () => void run('push'),
-                },
-                'Отправить',
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  style: S.button,
-                  disabled: busy,
-                  title: 'Перечитать состояние зеркала без обмена',
-                  onClick: () => void refresh(),
-                },
-                'Обновить',
-              ),
-            ),
             last
               ? h(
                   'span',
@@ -1908,8 +1856,11 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
               plan === null || plan === undefined
                 ? h(
                     'span',
-                    { style: S.hint },
-                    'Сравнение локальных сессий с зеркалом по идентификаторам и хвостам логов. Нажмите «Проверить»: покажем, что уедет в зеркало, что приедет и что было бы удалено. Проверка только читает — ничего не изменяется. Удаления выполняются только кнопкой «Применить удаления» в «Опасной зоне».',
+                    {
+                      style: S.hint,
+                      title: 'Сравнение идёт с копией зеркала на этом компьютере: сеть не используется, журнал запусков не меняется.',
+                    },
+                    'Сравнение локальных сессий с зеркалом; ничего не изменяется. Удаления выполняются только кнопкой «Применить удаления» в «Опасной зоне».',
                   )
                 : h(
                     Collapsible,
@@ -2040,7 +1991,14 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                         : null,
                     ),
                   ),
-              h('span', { style: S.hint }, 'Проверка сравнивает с копией зеркала на этом компьютере: сеть не используется, журнал запусков не меняется.'),
+              h(
+                'span',
+                {
+                  style: S.hint,
+                  title: 'Проверка идёт с копией зеркала на этом компьютере: сеть не используется, журнал запусков не меняется.',
+                },
+                'Проверка идёт с копией зеркала локально: сеть не используется.',
+              ),
             ),
           ),
 
@@ -2063,19 +2021,6 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             // основные карточки страницы остались как в M3.
             h(SessionRulesPanel, null),
           ),
-
-          // --- 3b. «Это новое устройство»: онбординг нового компьютера ------
-          // Открывается чипом в шапке карточки «Сессии и режим»; шаги и блоки
-          // «Песочница и доступы»/«Секреты» приносит GET /onboarding.
-          state.onboardingOpen === true
-            ? h(OnboardingCard, {
-                data: state.onboarding,
-                busy: state.onboardingBusy === true,
-                error: state.onboardingError ?? '',
-                notice: state.onboardingNotice ?? '',
-                confirm: state.onboardingConfirm ?? '',
-              })
-            : null,
 
           // --- 4. «Резервный канал»: выбор режима, поля, сверка -----------
           h(
@@ -2223,7 +2168,9 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                     ? h('span', { style: S.error }, reserveErrorText(secondary.status))
                     : null,
                 )
-              : h('span', { style: S.hint }, 'Резерв выключен: сессии дублируются только в основное хранилище.'),
+              // Резерв выключен — об этом уже сказано одним пояснением выше,
+              // второй такой же строки не нужно.
+              : null,
             secondaryDirty && secondary?.enabled === true
               ? h('span', { style: S.note }, 'Настройки резерва ещё не сохранены — сначала «Сохранить», потом «Сверить».')
               : null,
@@ -2295,19 +2242,16 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
               : null,
             h(
               'span',
-              { style: S.hint },
-              '«Сверить» сравнивает только состав: PROPFIND корня и profile/manifest.json, без скачивания логов, 10–30 с. «Синхронизировать резерв» — полная сверка с загрузкой: сначала принимает данные из облака, потом разрешает выгрузку; файлы качаются резюмируемо (30 с на файл, 15 мин на операцию, кнопка «Отменить»), уже скачанное не перекачивается. Сессии и настройки дублируются в оба места, вложения — только в основное.',
+              {
+                style: S.hint,
+                title: '«Сверить» — только состав (PROPFIND корня и profile/manifest.json, без скачивания логов, 10–30 с). «Синхронизировать резерв» — полная сверка с загрузкой: сначала принимает данные из облака, потом разрешает выгрузку; скачивание резюмируемое, кнопка «Отменить». Сессии и настройки дублируются в оба места, вложения — только в основное.',
+              },
+              '«Сверить» — состав без скачивания логов (10–30 с). «Синхронизировать резерв» — полная сверка с загрузкой, продолжается с места остановки.',
             ),
           ),
 
-          // --- аккордеон 1: «Дополнительно» (свёрнут по умолчанию) ---------
-          h(
-            SectionAccordion,
-            {
-              title: 'Дополнительно',
-              summary: 'Проверка окружения, профиль, обновления и служебные действия',
-            },
-            external?.found
+          // --- служебные карточки идут внутри «Дополнительно» ---------------
+          external?.found
             ? h(
                 Card,
                 { title: t('sectionExternal') },
@@ -2415,30 +2359,10 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
               'div',
               { style: S.actionsText },
               h('span', { style: S.label }, 'Действия'),
-              h('span', { style: S.meta }, 'Настройки применяются кнопкой «Сохранить».'),
             ),
             h(
               'div',
               { style: S.buttons },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dshs-btn-primary',
-                  style: S.primary,
-                  disabled: busy || data === null,
-                  onClick: () => {
-                    
-                    
-                    if (data === null) {
-                      publish({ error: 'Настройки ещё загружаются — подождите пару секунд.' });
-                      return;
-                    }
-                    void save({ ...draft, attachmentsRetentionDays: clampRetentionDays(draft.attachmentsRetentionDays) });
-                  },
-                },
-                state.busy === 'save' ? 'Сохранение…' : 'Сохранить',
-              ),
               h(
                 'button',
                 {
@@ -2466,9 +2390,22 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             h(
             'span',
             { style: S.hint },
-            'Репозиторий создаётся приватным через токен GitHub из хранилища DSH. Если токена нет — создайте репозиторий вручную и вставьте его HTTPS-адрес выше.',
+            'Репозиторий создаётся приватным через токен GitHub из хранилища DSH.',
           ),
           ),
+
+          // --- 3b. «Это новое устройство»: онбординг нового компьютера ------
+          // Открывается чипом в шапке карточки «Сессии и режим»; шаги и блоки
+          // «Песочница и доступы»/«Секреты» приносит GET /onboarding.
+          state.onboardingOpen === true
+            ? h(OnboardingCard, {
+                data: state.onboarding,
+                busy: state.onboardingBusy === true,
+                error: state.onboardingError ?? '',
+                notice: state.onboardingNotice ?? '',
+                confirm: state.onboardingConfirm ?? '',
+              })
+            : null,
 
           // --- аккордеон 2: «Опасная зона» (свёрнут, красный акцент) -------
           h(

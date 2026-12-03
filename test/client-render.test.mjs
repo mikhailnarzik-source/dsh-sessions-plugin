@@ -304,12 +304,14 @@ test('P2: в панели «Синхронизация» строка метри
 });
 
 test('поле «Хранить вложения в облаке (дней)»: 0–3650, подсказка и сохранение', () => {
-  const storage = nodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
-  assert.ok(storage, 'карточка «Хранилище»')
-  const labels = walk(storage).map(textOf).join('\n')
+  // Поле перенесено в «Дополнительно» → «Автоматизация и вложения»: видимая
+  // часть страницы должна оставаться короткой.
+  const automation = nodes.find((node) => node.type === 'section' && textOf(node).includes('Автоматизация и вложения'))
+  assert.ok(automation, 'карточка «Автоматизация и вложения»')
+  const labels = walk(automation).map(textOf).join('\n')
   assert.match(labels, /Хранить вложения в облаке \(дней\)/, 'подпись поля есть')
-  assert.match(labels, /0 — не хранить вложения в облаке/, 'подсказка объясняет 0')
-  const field = walk(storage).find((node) => node.type === 'input' && node.props?.type === 'number'
+  assert.match(labels, /0 — не хранить в облаке/, 'подсказка объясняет 0')
+  const field = walk(automation).find((node) => node.type === 'input' && node.props?.type === 'number'
     && Number(node.props?.max) === 3650)
   assert.ok(field, 'числовое поле с максимумом 3650')
   assert.equal(Number(field.props.min), 0, 'минимум 0')
@@ -317,13 +319,14 @@ test('поле «Хранить вложения в облаке (дней)»: 0
   // Текущее значение приходит из /state (в readyState оно не задано — 30).
   assert.equal(Number(field.props.value), 30, 'по умолчанию 30 дней')
 
-  // Изменение поля делает карточку «грязной» (бейдж «есть изменения»).
+  // Изменение поля делает карточку «Хранилище» «грязной»: «Сохранить» живёт
+  // в видимой карточке, поэтому бейдж «есть изменения» появляется на ней.
   exported.__test.setDraft({ attachmentsRetentionDays: 14 })
   const withDraft = walk(resolveNode(main.component({})))
   const dirtyStorage = withDraft.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
   assert.ok(walk(dirtyStorage).some((node) => node.props?.className === 'dshs-save-badge'), 'бейдж «есть изменения»')
-  const changed = walk(dirtyStorage).find((node) => node.type === 'input' && node.props?.type === 'number'
-    && Number(node.props?.max) === 3650)
+  const changed = walk(withDraft.find((node) => node.type === 'section' && textOf(node).includes('Автоматизация и вложения')))
+    .find((node) => node.type === 'input' && node.props?.type === 'number' && Number(node.props?.max) === 3650)
   assert.equal(Number(changed.props.value), 14, 'новое значение показано в поле')
   exported.__test.resetDraft()
 
@@ -439,7 +442,7 @@ test('панель действий и подсказки внизу стран�
   assert.ok(actions, 'панель действий есть')
   assert.equal(actions.props.style.borderRadius, 14, 'панель оформлена как карточка')
   const actionButtons = walk(actions).filter((node) => node.type === 'button').map((node) => textOf(node).trim())
-  assert.deepEqual(actionButtons.sort(), ['Диагностика', 'Создать репозиторий', 'Сохранить'].sort(), 'в панели три действия')
+  assert.deepEqual(actionButtons.sort(), ['Диагностика', 'Создать репозиторий'].sort(), 'в панели два служебных действия: глобальный «Сохранить» убран, сохранение — в карточках')
   assert.match(texts, /Репозиторий создаётся приватным/, 'подсказка про токен GitHub сохранена')
 })
 
@@ -1424,27 +1427,29 @@ test('карточка «Проверка»: план из шести корзи
 })
 
 // ---- ручная синхронизация: карточка сверху панели --------------------------
-test('верхний блок «Ручная синхронизация»: три шага, подписи и стиль 36/10', () => {
+test('верхний блок «Ручная синхронизация»: три шага, одна строка легенды и стиль 36/10', () => {
   exported.__test.setSyncBusy('')
   exported.__test.setSyncResult(null)
   const manualNodes = walk(resolveNode(main.component({})))
   const manual = manualNodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
   assert.ok(manual, 'карточка «Ручная синхронизация» есть на странице')
 
-  // Блок стоит первым в панели — до «Хранилища» и «Плана и синхронизации».
+  // Блок стоит первым в панели — до «Хранилища».
   const cards = manualNodes.filter((node) => typeof node.props?.className === 'string' && String(node.props.className).split(' ').includes('dshs-sync-card'))
   assert.ok(cards.length >= 5, `карточек на странице: ${cards.length}`)
   assert.equal(cards[0], manual, 'блок ручного обмена — первый в панели')
+  // Объяснения шагов — ОДНА строка-легенда, а не три абзаца под кнопками:
+  // подробности у каждой кнопки в title/aria-label.
   const manualText = textOf(manual)
-  assert.match(manualText, /Проверить — только сравнить, ничего не менять/)
-  assert.match(manualText, /Отправить — ваши изменения уйдут на сервер/)
+  assert.match(manualText, /Синхронизировать — принять изменения с сервера и отправить свои/)
+  assert.match(manualText, /Отправить — ваши изменения уйдут на сервер \(pull-only проекты не отправляются\)/)
   assert.match(manualText, /Принять — забрать изменения с сервера/)
 
   const manualButtons = walk(manual).filter((node) => node.type === 'button')
   assert.deepEqual(
     manualButtons.map((button) => textOf(button).trim()),
-    ['Проверить', 'Отправить', 'Принять'],
-    'три кнопки в порядке шагов',
+    ['Синхронизировать', 'Отправить', 'Принять'],
+    'три кнопки: полный обмен и два направления',
   )
   for (const button of manualButtons) {
     assert.equal(button.props.style.height, 36, 'кнопка блока — 36 px')
@@ -1453,20 +1458,22 @@ test('верхний блок «Ручная синхронизация»: тр�
     assert.equal(button.props.style.whiteSpace, 'nowrap', 'подпись не переносится')
     assert.equal(button.props.disabled, false, 'без операции кнопки активны')
   }
-  assert.equal(manualButtons[0].props.title, 'Только сравнить, ничего не менять')
-  assert.equal(manualButtons[1].props.title, 'Отправить ваши изменения на сервер')
+  assert.equal(manualButtons[0].props.title, 'Принять изменения с сервера и отправить свои')
+  assert.equal(manualButtons[1].props.title, 'Отправить разрешённые изменения; проект «только принимать» (pull-only) не отправляется')
   assert.equal(manualButtons[2].props.title, 'Забрать изменения с сервера')
-  assert.equal(manualButtons[1].props.className, 'dshs-btn-primary', '«Отправить» — primary')
-  assert.equal(manualButtons[0].props.className, undefined, '«Проверить» — secondary')
-  // Кнопки вызывают существующие действия: checkPlan и run(push/pull).
+  // Ровно один primary в карточке.
+  assert.equal(manualButtons[0].props.className, 'dshs-btn-primary', '«Синхронизировать» — primary')
+  assert.equal(manualButtons[1].props.className, undefined, '«Отправить» — secondary')
+  assert.equal(manualButtons[2].props.className, undefined, '«Принять» — secondary')
+  // Кнопки вызывают существующие действия: run(sync/push/pull).
   const onClickOf = (action) => manualButtons.find((button) => button.props['data-action'] === action).props.onClick
-  assert.equal(typeof onClickOf('plan'), 'function')
+  assert.equal(typeof onClickOf('sync'), 'function')
   assert.equal(typeof onClickOf('push'), 'function')
   assert.equal(typeof onClickOf('pull'), 'function')
 })
 
-test('во время операции: disabled у всех, спиннер и «Проверяю…/Отправляю…/Принимаю…»', () => {
-  for (const [busy, busyLabel] of [['plan', 'Проверяю…'], ['push', 'Отправляю…'], ['pull', 'Принимаю…']]) {
+test('во время операции: disabled у всех, спиннер и «Синхронизация…/Отправляю…/Принимаю…»', () => {
+  for (const [busy, busyLabel] of [['sync', 'Синхронизация…'], ['push', 'Отправляю…'], ['pull', 'Принимаю…']]) {
     exported.__test.setSyncBusy(busy)
     const nodes = walk(resolveNode(main.component({})))
     const manual = nodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
@@ -1693,17 +1700,17 @@ test('P1-4: строка «Пустых: N» и кнопка «Убрать пу
   exported.__test.setHostState(readyState)
 })
 
-test('P1-4: поле «Убирать пустые сессии через (часов)» в «Хранилище» и clamp 0–8760', () => {
+test('P1-4: поле «Убирать пустые сессии через (часов)» в «Автоматизации» и clamp 0–8760', () => {
   exported.__test.setHostState({
     ...readyState,
     config: { ...readyState.config, blankQuarantineHours: 24 },
   })
   const nodes = walk(resolveNode(main.component({})))
-  const storage = nodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
-  assert.ok(storage, 'карточка «Хранилище»')
-  const storageText = walk(storage).map(textOf).join('\n')
-  assert.match(storageText, /Убирать пустые сессии через \(часов\)/, 'подпись поля есть')
-  const field = walk(storage).find((node) => node.type === 'input'
+  const automation = nodes.find((node) => node.type === 'section' && textOf(node).includes('Автоматизация и вложения'))
+  assert.ok(automation, 'карточка «Автоматизация и вложения»')
+  const automationText = walk(automation).map(textOf).join('\n')
+  assert.match(automationText, /Убирать пустые сессии через \(часов\)/, 'подпись поля есть')
+  const field = walk(automation).find((node) => node.type === 'input'
     && Number(node.props?.max) === 8760)
   assert.ok(field, 'числовое поле с максимумом 8760')
   assert.equal(Number(field.props.min), 0, 'минимум 0')
@@ -1724,13 +1731,13 @@ test('P1-4: поле «Убирать пустые сессии через (ча
   exported.__test.setHostState(readyState)
 })
 
-test('A4: галка «Уведомлять об ошибках синхронизации» в «Хранилище»', () => {
+test('A4: галка «Уведомлять об ошибках синхронизации» в «Автоматизации»', () => {
   // По умолчанию (в конфиге нет alerts) уведомления включены.
   const defaults = walk(resolveNode(main.component({})))
-  const defaultStorage = defaults.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
-  const defaultLabel = walk(defaultStorage).find((node) => node.type === 'label'
+  const defaultAutomation = defaults.find((node) => node.type === 'section' && textOf(node).includes('Автоматизация и вложения'))
+  const defaultLabel = walk(defaultAutomation).find((node) => node.type === 'label'
     && textOf(node).includes('Уведомлять об ошибках синхронизации'))
-  assert.ok(defaultLabel, 'галка есть в карточке «Хранилище»')
+  assert.ok(defaultLabel, 'галка есть в карточке «Автоматизация и вложения»')
   const defaultInput = walk(defaultLabel).find((node) => node.type === 'input' && node.props?.type === 'checkbox')
   assert.equal(defaultInput.props.checked, true, 'по умолчанию уведомления включены')
   assert.match(String(defaultLabel.props.title), /dsh-notify/, 'подсказка называет канал уведомлений')
@@ -1741,12 +1748,12 @@ test('A4: галка «Уведомлять об ошибках синхрони
     config: { ...readyState.config, alerts: { enabled: true, notify: false } },
   })
   const nodes = walk(resolveNode(main.component({})))
-  const storage = nodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
-  const label = walk(storage).find((node) => node.type === 'label'
+  const automation = nodes.find((node) => node.type === 'section' && textOf(node).includes('Автоматизация и вложения'))
+  const label = walk(automation).find((node) => node.type === 'label'
     && textOf(node).includes('Уведомлять об ошибках синхронизации'))
   const input = walk(label).find((node) => node.type === 'input' && node.props?.type === 'checkbox')
   assert.equal(input.props.checked, false, 'notify=false — галка снята')
-  assert.match(walk(storage).map(textOf).join('\n'), /ошибка синхронизации/, 'текст объясняет, что придёт')
+  assert.match(walk(automation).map(textOf).join('\n'), /[Оо]шибка синхронизации/, 'текст объясняет, что придёт')
 
   // Изменение галки делает карточку «грязной» (общий механизм «Сохранить»).
   assert.equal(exported.__test.storageDirtyOf({ alertsNotify: true }, { alerts: { notify: false } }), true)
@@ -1922,7 +1929,7 @@ test('U1: план «Проверить» — разбивка по проект
   exported.__test.setPlan(null)
 })
 
-test('P2-GC: строка «К уборке: N» и кнопка «Убрать старые бэкапы» в «Хранилище»', () => {
+test('P2-GC: строка «К уборке: N» и кнопка «Убрать старые бэкапы» в «Автоматизации»', () => {
   const withGc = {
     ...readyState,
     config: { ...readyState.config, gc: { enabled: true, backupDays: 30, quarantineDays: 30 } },
@@ -1942,8 +1949,8 @@ test('P2-GC: строка «К уборке: N» и кнопка «Убрать 
   }
   exported.__test.setHostState(withGc)
   const nodes = walk(resolveNode(main.component({})))
-  const storage = nodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
-  assert.ok(storage, 'карточка «Хранилище»')
+  const storage = nodes.find((node) => node.type === 'section' && textOf(node).includes('Автоматизация и вложения'))
+  assert.ok(storage, 'карточка «Автоматизация и вложения»')
   const storageNodes = walk(storage)
   const line = storageNodes.find((node) => node.props?.className === 'dshs-gc-line')
   assert.ok(line, 'строка GC есть')
@@ -1960,7 +1967,7 @@ test('P2-GC: строка «К уборке: N» и кнопка «Убрать 
     gc: { ...withGc.gc, candidates: 0, files: 0, bytes: 0 },
   })
   const emptyNodes = walk(resolveNode(main.component({})))
-  const emptyStorage = emptyNodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
+  const emptyStorage = emptyNodes.find((node) => node.type === 'section' && textOf(node).includes('Автоматизация и вложения'))
   const emptyNodesAll = walk(emptyStorage)
   const emptyLine = emptyNodesAll.find((node) => node.props?.className === 'dshs-gc-line')
   assert.match(textOf(emptyLine), /Старых бэкапов и карантина нет/, 'пустое состояние объяснено')
@@ -1974,7 +1981,7 @@ test('P2-GC: строка «К уборке: N» и кнопка «Убрать 
     gc: { ...withGc.gc, enabled: false },
   })
   const offNodes = walk(resolveNode(main.component({})))
-  const offStorage = offNodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
+  const offStorage = offNodes.find((node) => node.type === 'section' && textOf(node).includes('Автоматизация и вложения'))
   const offLine = walk(offStorage).find((node) => node.props?.className === 'dshs-gc-line')
   assert.match(textOf(offLine), /уборка старых бэкапов выключена/i, 'выключение объяснено')
   exported.__test.setHostState(readyState)

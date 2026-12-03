@@ -279,6 +279,9 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
 
       /** Строка «Сохранить» рядом с полями карточки. */
       function SaveRow({ dirty, busy, busyText, onSave, note }) {
+        // Primary — только когда есть что сохранять: в обычном состоянии
+        // карточка не должна перетягивать внимание второй яркой кнопкой.
+        const active = dirty === true;
         return h(
           'div',
           { className: 'dshs-save-row', style: { ...S.cardActions, marginTop: 2 } },
@@ -286,8 +289,8 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
             'button',
             {
               type: 'button',
-              className: 'dshs-btn-primary',
-              style: S.primary,
+              className: active ? 'dshs-btn-primary' : undefined,
+              style: active ? S.primary : S.button,
               disabled: dirty !== true || busy,
               onClick: () => {
                 if (typeof onSave === 'function') void onSave();

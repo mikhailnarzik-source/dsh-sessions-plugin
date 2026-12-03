@@ -746,7 +746,11 @@ async function renderClientWithPayload({ state, sessions }) {
 }
 
 function resolveTree(node, depth = 0) {
-  if (depth > 40 || node === null || node === undefined || typeof node !== 'object') return node
+  // Глубина 80: после 1.1.34 рабочие карточки лежат внутри аккордеона
+  // «Дополнительно», дерево стало глубже — 40 уровней не хватало.
+  if (depth > 80 || node === null || node === undefined || typeof node !== 'object') return node
+  // Аккордеон передаёт содержимое одним массивом: его тоже раскрываем.
+  if (Array.isArray(node)) return node.map((child) => resolveTree(child, depth + 1))
   const type = node.type
   const children = node.children ?? []
   const props = {

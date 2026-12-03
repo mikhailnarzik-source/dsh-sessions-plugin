@@ -318,24 +318,12 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
               metrics?.line
                 ? h('span', { className: 'dshs-sync-metrics', style: S.hint }, metrics.line)
                 : null,
-              h(
-                'div',
-                { style: S.cardActions },
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    style: S.button,
-                    onClick: () => void run(),
-                    disabled: phase === 'busy',
-                  },
-                  phase === 'busy' ? t('actionSyncing') : t('actionSyncAgain'),
-                ),
-              ),
+              // Автосинхронизация — одна строка: подробности в карточке
+              // «Ручная синхронизация» и в «Дополнительно» (состояние машины).
               h(
                 'span',
                 { style: S.hint },
-                'Автосинхронизация работает в фоне: приём при старте и раз в 15 минут, отправка при изменениях.',
+                'Автосинхронизация: приём при старте и раз в 15 минут, отправка при изменениях.',
               ),
             ),
             h(SyncCard, { view: null }),

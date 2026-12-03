@@ -213,18 +213,22 @@ const buttonTexts = (node) => walk(node)
   .filter((child) => child.type === 'button')
   .map((child) => textOf(child).trim())
 
-// --- 1. 4 карточки + 2 аккордеона -----------------------------------------
+// --- 1. Основное + 2 свёрнутых аккордеона ---------------------------------
 
-test('страница настроек: 4 основные карточки, блок ручного обмена и 2 свёрнутых аккордеона', () => {
+test('страница настроек: в «Основном» только ручные действия и «Хранилище», остальное — в аккордеонах', () => {
   const { main } = renderClient()
   const tree = resolveNode(main.component({}))
   const { children } = pageSections(tree)
   const cards = children.filter((child) => child.type === 'section' && classNameOf(child).includes('dshs-sync-card'))
   const accordions = children.filter((child) => child.type === 'section' && classNameOf(child).includes('dshs-accordion'))
 
-  // 1.1.10: над «Хранилищем» появился блок «Ручная синхронизация» — кнопки
-  // ручного обмена вынесены наверх, чтобы их было видно сразу.
-  assert.deepEqual(cards.map(titleOf), ['Ручная синхронизация', 'Хранилище', 'План и синхронизация', 'Сессии и режим', 'Резервный канал'], 'блок обмена и четыре основные карточки по порядку')
+  // 1.1.34: перегруз убран — видимы только «Ручная синхронизация» и
+  // «Хранилище» (тип, remote, путь/ID проекта, «Сохранить»). Всё остальное
+  // живёт в свёрнутом «Дополнительно», чтобы страница открывалась короткой.
+  assert.deepEqual(cards.map(titleOf), ['Ручная синхронизация', 'Хранилище'], 'в «Основном» две карточки')
+  const basicLabel = children.find((child) => classNameOf(child) === 'dshs-group-label')
+  assert.ok(basicLabel, 'метка группы «Основное» есть')
+  assert.equal(textOf(basicLabel).trim(), 'Основное')
   assert.equal(accordions.length, 2, 'два аккордеона: «Дополнительно» и «Опасная зона»')
   assert.deepEqual(accordions.map(titleOf), ['Дополнительно', 'Опасная зона'])
 
@@ -245,10 +249,49 @@ test('страница настроек: 4 основные карточки, б
   const dangerBody = walk(danger).find((node) => classNameOf(node).includes('dshs-accordion-body'))
   assert.equal(dangerBody.props.style.display, 'none')
 
-  // Внутри аккордеонов — служебные секции, а не новые основные карточки.
-  assert.ok(walk(extra).some((node) => node.type === 'h2' && textOf(node).trim() === 'Проверка окружения'), 'проверка окружения спрятана в «Дополнительно»')
-  assert.ok(walk(extra).some((node) => node.type === 'h2' && textOf(node).trim() === 'Обслуживание'), 'обновления — в «Дополнительно»')
+  // Внутри «Дополнительно» — рабочие карточки: автоматизация, план, сессии,
+  // резерв, проверка окружения, профиль, обслуживание.
+  for (const title of ['Автоматизация и вложения', 'План и синхронизация', 'Сессии и режим', 'Резервный канал', 'Проверка окружения', 'Профиль', 'Обслуживание']) {
+    assert.ok(
+      walk(extra).some((node) => node.type === 'h2' && textOf(node).trim() === title),
+      `карточка «${title}» — в «Дополнительно»`,
+    )
+  }
   assert.ok(walk(danger).some((node) => node.type === 'h2' && textOf(node).trim() === 'Удалённые'), 'удалённые — в «Опасной зоне»')
+})
+
+test('«Дополнительно»: свёрнуто по умолчанию, а все поля доступны после раскрытия', () => {
+  const { main } = renderClient()
+  const tree = resolveNode(main.component({}))
+  const extra = walk(tree).find((node) => classNameOf(node).includes('dshs-accordion'))
+  assert.equal(extra.props['data-open'], 'false', 'по умолчанию «Дополнительно» свёрнуто')
+  const body = walk(extra).find((node) => classNameOf(node).includes('dshs-accordion-body'))
+  // Содержимое остаётся в дереве — раскрытие не пересоздаёт поля и не теряет
+  // черновик; в живом DOM display переключается кликом по шапке.
+  assert.equal(body.props.style.display, 'none', 'тело скрыто, пока не раскрыли')
+
+  const fields = walk(extra)
+  // Все функции доступны после раскрытия: поля вложений, пустых сессий,
+  // уведомлений, GC, резерва и проверки плана — на месте.
+  for (const label of [
+    'Хранить вложения в облаке (дней)',
+    'Убирать пустые сессии через (часов)',
+    'Уведомлять об ошибках синхронизации',
+    'Убрать старые бэкапы',
+    'Папка облака для резерва',
+    'Сверить',
+    'Проверить',
+    'Найти дубли',
+  ]) {
+    assert.ok(
+      fields.some((node) => textOf(node).includes(label)) || textOf(extra).includes(label),
+      `после раскрытия доступно: ${label}`,
+    )
+  }
+  assert.ok(fields.some((node) => node.type === 'input' && Number(node.props?.max) === 3650), 'поле retention вложений внутри')
+  assert.ok(fields.some((node) => node.type === 'input' && Number(node.props?.max) === 8760), 'поле пустых сессий внутри')
+  const searchInputs = fields.filter((node) => node.type === 'button' && textOf(node).trim() === 'Сверить')
+  assert.equal(searchInputs.length, 1, '«Сверить» — в карточке резерва внутри «Дополнительно»')
 })
 
 // --- 2. «Сохранить» рядом с полями и бейдж изменений ----------------------

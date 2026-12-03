@@ -96,6 +96,20 @@ export function makeStyles(themeScheme) {
       },
       chipDot: { width: 8, height: 8, borderRadius: 4, flex: '0 0 auto' },
       sections: { display: 'flex', flexDirection: 'column', gap: 16 },
+      // Метка группы «Основное»: мелкий заголовок-капс над карточками,
+      // которые видны сразу. Не карточка, поэтому в общий ряд не попадает.
+      groupLabel: {
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: 8,
+        minWidth: 0,
+        margin: '2px 2px -4px',
+        fontSize: 11.5,
+        fontWeight: 700,
+        letterSpacing: '0.05em',
+        textTransform: 'uppercase',
+        color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))',
+      },
       // Секция-карточка: единые поля 16/18 px и радиус 14.
       card: {
         display: 'flex',
@@ -587,7 +601,10 @@ export const BASE_CSS = [
             // левой панели (sidebar.footer.action). Кнопки карточки — общая система
             // 36/10 (S.button/S.primary); здесь только спиннер и адаптив подписей.
             '.dshs-sync-spinner{display:inline-block;flex:0 0 auto;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:dsh-sync-spin .9s linear infinite}',
-            '@media (max-width:640px){.dshs-manual-hints{flex-direction:column;gap:4px}.dshs-manual-row button{flex:1 1 auto}}',
+            '@media (max-width:640px){.dshs-manual-row button{flex:1 1 auto}.dshs-group-label{margin:0}}',
+            // 480 px: кнопки ручного обмена занимают строку целиком, поля
+            // страницы уже, метка группы без верхнего отступа.
+            '@media (max-width:480px){.dshs-sync-page{padding:16px 12px 28px}.dshs-manual-row button{flex:1 1 100%}}',
             // Подвал левой панели: кнопки обмена стоят отдельной строкой выше
             // «Обновить» (order 85 против 90 у dsh-polish). Ряд переносится по
             // строкам, чтобы ничего не вылезало за 280 px панели.

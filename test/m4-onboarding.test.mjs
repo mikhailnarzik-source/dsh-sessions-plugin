@@ -641,14 +641,14 @@ const titleOf = (node) => {
   return heading === undefined ? '' : textOf(heading).trim()
 }
 
-/** M3-контракт: четыре основные карточки не должны пострадать от M4. */
+/** Контракт «Основное» (1.1.34): две видимые карточки + два аккордеона. */
 function assertM3Cards(main) {
   const tree = resolveNode(main.component({}))
   const { children } = pageSections(tree)
   const cards = children.filter((child) => child.type === 'section' && classNameOf(child).includes('dshs-sync-card'))
   const accordions = children.filter((child) => child.type === 'section' && classNameOf(child).includes('dshs-accordion'))
-  assert.deepEqual(cards.map(titleOf), ['Ручная синхронизация', 'Хранилище', 'План и синхронизация', 'Сессии и режим', 'Резервный канал'], 'M3-карточки на месте')
-  assert.equal(accordions.length, 2, 'M3-аккордеоны на месте')
+  assert.deepEqual(cards.map(titleOf), ['Ручная синхронизация', 'Хранилище'], 'в «Основном» две карточки')
+  assert.equal(accordions.length, 2, 'аккордеоны «Дополнительно» и «Опасная зона» на месте')
   return { tree, cards, accordions }
 }
 
@@ -666,8 +666,9 @@ test('client: чип «Это новое устройство? N шагов» в
   assert.equal(chip.props['data-ready'], 'false')
   assert.match(textOf(chip), /Это новое устройство\? 2 шага/)
   assert.equal(chip.props['aria-expanded'], 'false')
-  // Чип стоит в шапке карточки «Сессии и режим», рядом со счётчиком групп.
-  const sessionsCard = pageSections(tree).children.find((child) => titleOf(child) === 'Сессии и режим')
+  // Чип стоит в шапке карточки «Сессии и режим» (карточка теперь в
+  // «Дополнительно», но остаётся в дереве страницы), рядом со счётчиком групп.
+  const sessionsCard = walk(tree).find((child) => child.type === 'section' && titleOf(child) === 'Сессии и режим')
   assert.ok(sessionsCard, 'карточка «Сессии и режим» найдена')
   assert.ok(walk(sessionsCard).some((node) => classNameOf(node).includes('dshs-onboarding-chip')), 'чип именно в её шапке')
   assertM3Cards(main)
