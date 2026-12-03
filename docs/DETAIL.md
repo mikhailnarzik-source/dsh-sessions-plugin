@@ -217,8 +217,10 @@
    `profile/manifest.json`).
 2. Нажмите «Синхронизировать» на странице — в зеркало уедут `profile/`:
    тема/шрифт (`ui-theme`), язык (`locale`), MCP-серверы (`mcp-manager`),
-   список включённых плагинов, настройки плагинов по белому списку, история
-   расходов, задачи автоматизации и настройки/белый список «Входящих».
+   список включённых плагинов, настройки плагинов по их объявлению
+   `dsh.profile.settings`, данные плагинов по объявлению `dsh.profile.files`
+   (история расходов и пополнения, данные календаря), а для данных без
+   объявления — старый fallback: задачи автоматизации (ядро DSH).
 3. На втором устройстве — «Принять»: приём построит **план применения**
    (файлы, размер, дата, устройство-источник, конфликты) и положит его в
    `~/.dsh/dsh-sync/profile-plan.json`. Локальные файлы пока не меняются.
@@ -508,12 +510,15 @@ Git-команды (`git ls-remote`, `git clone`) копируются кноп�
 - `profile/cordis.patch.yml` — только безопасные записи: тема/шрифт, язык, MCP
   (пути заменены на `${HOME}`/`${DSH_HOME}`);
 - `profile/bundles.json` — `dsh.profile.bundles`: какие плагины включены;
-- `profile/settings/<плагин>.json` — настройки плагинов по белому списку;
-- `profile/expenses-sessions.json` — история расходов: записи по id, без
-  счётчиков «за сегодня» (слияние по `updatedAt`, лимит 500);
-- `profile/schedule.json` — задачи автоматизации по id (слияние по `updatedAt`,
-  лимит 200, пути нейтрализованы);
-- `profile/inbox-settings.json` — только настройки и белый список «Входящих»;
+- `profile/settings/<плагин>.json` — настройки плагинов по объявлению
+  `dsh.profile.settings` (для старых версий — по встроенному белому списку);
+- `profile/files/<id>.json` — данные плагинов по объявлению `dsh.profile.files`
+  (например, история расходов и пополнения `dsh-expenses`, данные календаря);
+- `profile/schedule.json` — задачи автоматизации по id: fallback ядра DSH
+  (слияние по `updatedAt`, лимит 200, пути нейтрализованы);
+- `profile/expenses-sessions.json`, `profile/expenses-topups.json`,
+  `profile/inbox-settings.json` — старые единицы профиля: читаются и пишутся
+  только для плагинов без объявления (fallback на один релиз);
 - `profile/manifest.json` — `{version, device, updatedAt, files: {путь:
   {sha256, bytes}}}`: видно, что и когда приехало;
 - `profile/conflicts.json` — журнал конфликтов профиля (что и почему не
@@ -561,16 +566,34 @@ secondary — прозрачный фон с рамкой `border-l4`; danger �
 
 ### Профильный слой
 
-| Что | Откуда | Куда в зеркале |
+| Что | Откуда / объявление | Куда в зеркале |
 |---|---|---|
 | Безопасные ключи патча | `~/.dsh/profiles/<профиль>/cordis.patch.yml` | `profile/cordis.patch.yml` |
 | Включённые плагины | `<профиль>/package.json` → `dsh.profile.bundles` | `profile/bundles.json` |
-| Настройки плагинов | файлы и браузерный localStorage по белому списку | `profile/settings/<плагин>.json` |
-| История расходов | `~/.dsh/dsh-expenses/sessions.json` | `profile/expenses-sessions.json` |
-| Задачи автоматизации | `~/.dsh/storages/schedule.json` → `tables.tasks` | `profile/schedule.json` |
-| «Входящие» | `~/.dsh/dsh-inbox/state.json` (только настройки/белый список) | `profile/inbox-settings.json` |
+| Настройки плагинов | `dsh.profile.settings` (kind `file`/`browser` + белый список ключей) | `profile/settings/<плагин>.json` |
+| Данные плагинов | `dsh.profile.files`: `{path, merge, key, schema, limit}` | `profile/files/<path>.json` |
+| Задачи автоматизации (fallback ядра) | `~/.dsh/storages/schedule.json` → `tables.tasks` | `profile/schedule.json` |
 | Манифест | все файлы профиля в зеркале | `profile/manifest.json` |
 | Журнал конфликтов | приём/отправка | `profile/conflicts.json` |
+
+Чужие данные dsh-sessions не зашивает в свой код: владелец объявляет их в
+своём `package.json`. Настройки — `dsh.profile.settings` (массив описаний
+`{kind, file?, keys}` или словарь `{file: {...}, browser: {...}}`); данные —
+`dsh.profile.files` (массив `{path, merge, key, schema, limit}`). Путь
+относительный, считается от DSH_HOME, секреты и машинные ключи в путях
+запрещены. `merge` — `byId`, `byKey` или `replace`; записи массивов и словарей
+(«id → запись») сливаются по ключу, при совпадении побеждает более новая запись
+по времени (`updatedAt`/`createdAt`/`at`), лимит оставляет самые новые.
+
+**Покрытие и fallback.** Если владелец объявил путь (`files` ИЛИ `settings` с
+тем же путём), старая встроенная единица профиля для этих данных не читается и
+не пишется — данные не уезжают дважды. Fallback на один релиз остаётся только
+для единиц без объявления: `profile/expenses-sessions.json`,
+`profile/expenses-topups.json`, `profile/inbox-settings.json` (для плагинов
+старых версий) и `profile/schedule.json` (задачи лежат в ядре DSH, объявить их
+некому); каждая такая единица попадает предупреждением в статус профиля.
+Старые файлы зеркала остаются читаемыми для устройств на старой версии, пока
+владелец не объявил свои данные.
 
 Белый список `cordis.patch.yml`: записи `ui-theme` (`preference`, `fontSize`,
 `textFontSize`, `codeFontSize`, `terminalFontSize`, `*FontFamily`), `locale`
@@ -578,11 +601,17 @@ secondary — прозрачный фон с рамкой `border-l4`; danger �
 плагинов, встроенные сервисы (`ui-settings`, `ui-chat`, `agent-default-model`,
 `ui-settings-account` и т. п.) — остаётся машинным и не синхронизируется.
 
-Белый список настроек плагинов: `dsh-notify` (`settings.json`),
-`dsh-calendar` (`data.json`), `dsh-expenses` (`rates.json` — только курсы,
-временные метки кеша отбрасываются), `dsh-polish` и `dsh-cards` (браузерные
-`dsh-polish:enabled` и `dsh-polish:panel-visibility`; их приносит клиент
-host-части, потому что localStorage не виден из host-процесса).
+Белый список настроек плагинов приходит из объявлений, для старых версий
+работает встроенный fallback: `dsh-notify` (`settings.json`), `dsh-calendar`
+(`data.json`), `dsh-expenses` (`rates.json` — курсы, `budget.json` — лимиты),
+`dsh-inbox` (`state.json` — только настройки и белый список «Входящих»),
+`dsh-polish` и `dsh-cards` (браузерные `dsh-polish:enabled` и
+`dsh-polish:panel-visibility`; их приносит клиент host-части, потому что
+localStorage не виден из host-процесса). Плагин может объявить несколько файлов
+настроек (например, `dsh-expenses`: `rates.json` и `budget.json`): в зеркале это
+одна единица `profile/settings/<плагин>.json` с объединённым белым списком, а
+при приёме каждый ключ пишется в свой объявленный файл, локальные ключи вне
+объявления сохраняются.
 
 Нейтрализация путей: перед записью в зеркало локальный домашний каталог
 заменяется на `${HOME}`, каталог DSH — на `${DSH_HOME}`, затем строки проходят
@@ -598,29 +627,42 @@ host-части, потому что localStorage не виден из host-пр
 Записи плагинов при приёме не заменяются целиком: известные ключи
 обновляются, неизвестные локальные остаются.
 
-Три дополнительные единицы переносятся отдельными файлами:
+Данные владельцев, объявленные в `dsh.profile.files`, возятся по объявленным
+путям; что именно объявлено сейчас:
 
-- **История расходов** (`profile/expenses-sessions.json`). Из
-  `dsh-expenses/sessions.json` берутся только накопительные поля записи
-  (`id`, `title`, `createdAt`, `updatedAt`, `input`, `cacheHit`, `output`,
-  `requests`, `toolCalls`, `costUsd`, `subagent`, `error`); счётчики «за
-  сегодня» (`today*`) машинные и не уезжают. Слияние — по `id` записи:
-  одинаковые id не дублируются, побеждает более новый `updatedAt`, лимит
-  `EXPENSES_SESSION_LIMIT` (500) отбрасывает самые старые.
-- **Задачи автоматизации** (`profile/schedule.json`). Из
-  `~/.dsh/storages/schedule.json` берётся таблица `tables.tasks`; слияние по
+- **dsh-expenses.** `dsh-expenses/sessions.json` — словарь `sessions`
+  (`id → запись`) объявлен как `{merge: byId, key: id, limit: 500}`;
+  `dsh-expenses/topups.json` — массив записей `{id, at, currency, amount,
+  rates?}` (id — детерминированный `topup:<at>:<currency>:<amount>`) объявлен
+  как `{merge: byId, key: id, limit: 60}`. Слияние по `id` без дублей, при
+  совпадении побеждает более новая запись (`updatedAt` у сессии, `at` у
+  пополнения); лимит оставляет самые новые, как и старые
+  `EXPENSES_SESSION_LIMIT`/`TOPUPS_LIMIT`. Объявленный файл пишется в зеркало
+  с нативным форматом (словарь/массив), а счётчики «за сегодня» (`today*`)
+  уезжают как часть записи и пересчитываются на каждом устройстве по своим
+  логам.
+- **dsh-inbox.** `dsh-inbox/state.json` объявлен в `dsh.profile.settings` с
+  белым списком `enabled`, `allowedChatIds`, `allowedUserIds`, `ownerUserId`,
+  `ownerChatId`, `security`, `botUsername`. Это обычная объявленная настройка:
+  она попадает в `profile/settings/dsh-inbox.json`, старый отдельный
+  `profile/inbox-settings.json` для такой версии плагина не читается и не
+  пишется. Машинные поля (`deviceId`, `offset`/`lastUpdateId`, `queue`,
+  `messages`, `currentChatSession`, `pendingLists`, `commandsMenu`,
+  `botProfile`, `webhook`) в зеркало не уходят и при приёме не затираются:
+  меняются только ключи из объявления.
+- **Задачи автоматизации** (`profile/schedule.json`) — единственный оставшийся
+  fallback: стор `~/.dsh/storages/schedule.json` принадлежит ядру DSH, плагина
+  с объявлением у него нет. Из `tables.tasks` берутся задачи; слияние по
   `record.id`, побеждает более новый `updatedAt`, `involvedSessionIds`
   объединяется, лимит 200. Пути в `prompt`/`title` нейтрализуются токенами и
   подставляются обратно при приёме. Остальные таблицы и `global` стора не
-  трогаются.
-- **«Входящие»** (`profile/inbox-settings.json`). Только белый список полей:
-  `enabled`, `allowedChatIds`, `allowedUserIds`, `ownerUserId`, `ownerChatId`,
-  `security`, `botUsername`. Машинные поля (`deviceId`, `offset`/
-  `lastUpdateId`, `queue`, `messages`, `currentChatSession`, `pendingLists`,
-  `commandsMenu`, `botProfile`, `webhook`) не переносятся и при приёме не
-  затираются. Белый список синхронизируется как настройка: изменённый список
-  с другого устройства заменяет локальный (снятый с доступа чат снова
-  «недоверенный»).
+  трогаются. Единица остаётся на один релиз и попадает предупреждением в
+  статус профиля.
+
+Старые файлы зеркала `profile/expenses-sessions.json`,
+`profile/expenses-topups.json`, `profile/inbox-settings.json` читаются только
+тогда, когда установленный плагин ещё не объявил свои данные: так устройство на
+старой версии продолжает обмениваться с новым, пока не обновится.
 
 `profile/manifest.json` пишется при каждой отправке: `{version, device,
 updatedAt, files}`; в `files` для каждого файла профиля лежат `sha256` его
@@ -1258,15 +1300,16 @@ blank, ... }, total, actionableTotal }`; `considered` — сколько сес�
   вместе, отсутствующих локально детей плагин не удаляет из зеркала
   (`childrenMissing`), а подтверждённое удаление родителя уносит детей в
   карантин. Подробности — в разделе «Субагенты и атомарная группа».
-- **Профильный слой.** В зеркало уходят только безопасные ключи и настройки по
-  белому списку, история расходов (без счётчиков «за сегодня»), задачи
-  автоматизации и настройки/белый список «Входящих». Секреты, токены,
-  `browser-secrets.env`, `dsh-inbox/device.json`, `deviceId`, `offset`/
-  `lastUpdateId`, очередь и история сообщений «Входящих», идентификаторы
-  устройства и абсолютные пути не переносятся; пути заменяются на
-  `${HOME}`/`${DSH_HOME}`. При приёме локальный `cordis.patch.yml` изменяется
-  только в адресованных записях: комментарии, `insert` и `!!js` сохраняются,
-  перед изменением любого файла делается копия
+- **Профильный слой.** В зеркало уходят только безопасные ключи и данные,
+  которые плагин объявил сам: настройки `dsh.profile.settings` (включая
+  настройки/белый список «Входящих»), данные `dsh.profile.files` (история
+  расходов и пополнения, календарь), задачи автоматизации как fallback ядра.
+  Секреты, токены, `browser-secrets.env`, `dsh-inbox/device.json`, `deviceId`,
+  `offset`/`lastUpdateId`, очередь и история сообщений «Входящих»,
+  идентификаторы устройства и абсолютные пути не переносятся; пути заменяются
+  на `${HOME}`/`${DSH_HOME}`. При приёме локальный `cordis.patch.yml`
+  изменяется только в адресованных записях: комментарии, `insert` и `!!js`
+  сохраняются, перед изменением любого файла делается копия
   `<файл>.before-sync-<время>` рядом с оригиналом.
 - **План приёма.** По умолчанию профиль применяется вручную: приём кладёт план
   в `~/.dsh/dsh-sync/profile-plan.json`, файлы меняет кнопка «Применить».

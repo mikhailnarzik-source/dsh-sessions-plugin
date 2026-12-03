@@ -20,6 +20,7 @@ import { createNeutralizer } from '../lib/neutralize.mjs'
 import {
   normalizeSettingsDeclaration,
   clearPluginSettingsCache,
+  legacyFileCoverage,
   profileHashes,
   pullProfile,
   pushProfile,
@@ -368,7 +369,7 @@ test('форматы снимка, хешей и плана не меняютс�
   }
 })
 
-test('«Входящие»: объявление задаёт белый список отдельной единицы, двойной отправки нет', async () => {
+test('«Входящие»: объявление settings покрывает legacy-единицу, двойной отправки нет', async () => {
   const declared = await makeEnv('inbox-declared', {
     dependencies: { 'dsh-inbox': '^0.5.0' },
     manifests: {
@@ -385,26 +386,43 @@ test('«Входящие»: объявление задаёт белый спи�
         security: { groupsEnabled: false },
         botUsername: 'dsh_test_bot',
         deviceId: 'machine-id-should-not-sync',
+        offset: 42,
         messages: [{ text: 'секретная переписка' }],
       },
     },
   })
   try {
     const resolved = await resolvePluginSettings(declared.profileDir)
-    assert.deepEqual(resolved.inbox.keys, ['enabled', 'allowedChatIds', 'security'])
-    assert.equal(resolved.byPlugin.has('dsh-inbox'), false, '«Входящие» не дублируются generic-настройками')
+    // «Входящие» стали обычной объявленной настройкой: отдельной единицы больше нет.
+    assert.equal(resolved.inbox, undefined)
+    assert.equal(resolved.byPlugin.get('dsh-inbox')?.file, 'dsh-inbox/state.json')
+    assert.deepEqual(resolved.byPlugin.get('dsh-inbox')?.keys, ['enabled', 'allowedChatIds', 'security'])
+    // settings-объявление state.json покрывает старую единицу — fallback не нужен.
+    const coverage = legacyFileCoverage(resolved.files, resolved.settingsSpecs)
+    assert.equal(coverage.has('inbox'), true)
+    assert.equal(coverage.has('expenses'), false)
+
     const snapshot = await readProfileSnapshot({ home: declared.home, config: declared.config, neutralizer: neutralizerFor(declared) })
-    assert.deepEqual(snapshot.extras.inbox.settings, {
+    assert.deepEqual(snapshot.settings.settings['dsh-inbox'], {
       enabled: true,
       allowedChatIds: ['111'],
       security: { groupsEnabled: false },
     }, 'поля вне объявления (botUsername) не синхронизируются')
-    assert.equal(snapshot.settings.settings['dsh-inbox'], undefined)
+    assert.equal(snapshot.extras.inbox.found, false, 'legacy-единица не читается второй раз')
+    assert.deepEqual(snapshot.extras.inbox.settings, {})
+
     await pushProfile({ home: declared.home, config: declared.config, repoDir: declared.mirror, neutralizer: neutralizerFor(declared) })
-    const mirror = JSON.parse(await readFile(join(declared.mirror, 'profile', 'inbox-settings.json'), 'utf8'))
-    assert.equal(mirror.settings.botUsername, undefined)
-    assert.equal(mirror.settings.enabled, true)
-    assert.equal(existsSync(join(declared.mirror, 'profile', 'settings', 'dsh-inbox.json')), false, 'нет второй копии настроек')
+    const settingsMirror = JSON.parse(await readFile(join(declared.mirror, 'profile', 'settings', 'dsh-inbox.json'), 'utf8'))
+    assert.deepEqual(settingsMirror, {
+      enabled: true,
+      allowedChatIds: ['111'],
+      security: { groupsEnabled: false },
+    })
+    assert.equal(existsSync(join(declared.mirror, 'profile', 'inbox-settings.json')), false, 'старый файл не пишется второй раз')
+    const pushedText = await readFile(join(declared.mirror, 'profile', 'settings', 'dsh-inbox.json'), 'utf8')
+    assert.equal(pushedText.includes('machine-id-should-not-sync'), false, 'deviceId не уезжает')
+    assert.equal(pushedText.includes('секретная переписка'), false, 'история сообщений не уезжает')
+    assert.equal(pushedText.includes('"offset"'), false, 'offset не уезжает')
   } finally {
     await cleanup(declared)
   }
@@ -425,10 +443,12 @@ test('«Входящие» без объявления: встроенный б�
   })
   try {
     const resolved = await resolvePluginSettings(env.profileDir)
-    assert.equal(resolved.inbox, undefined)
+    assert.equal(resolved.inbox, undefined, 'отдельной единицы нет — только obъявление или встроенный fallback')
+    assert.equal(legacyFileCoverage(resolved.files, resolved.settingsSpecs).has('inbox'), false)
     const snapshot = await readProfileSnapshot({ home: env.home, config: env.config, neutralizer: neutralizerFor(env) })
     assert.equal(snapshot.extras.inbox.settings.botUsername, 'dsh_test_bot', 'встроенный белый список включает botUsername')
     assert.equal(snapshot.extras.inbox.settings.deviceId, undefined)
+    assert.match(snapshot.warnings.join(' '), /устаревшим списком/, 'fallback честно предупреждает')
   } finally {
     await cleanup(env)
   }
