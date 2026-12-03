@@ -1498,11 +1498,14 @@ test('итог действия: счётчики, «что дальше», ош
   assert.match(text, /перезапуска DSH/)
 
   // plan: только чтение — подписано «Ничего не изменено».
-  exported.__test.setSyncResult({ action: 'plan', ok: true, at: '2026-12-01T20:02:00.000Z', skipped: false, busy: false, message: '', counts: { onlyLocal: 4, onlyCloud: 2, conflicts: 0, deletions: 1 } })
+  exported.__test.setSyncResult(exported.__test.summarizePlan({ ok: true, counts: { onlyLocal: 4, onlyCloud: 2, conflicts: 0, deletions: 1 }, deletionCount: 1 }))
   nodes = walk(resolveNode(main.component({})))
   manual = nodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
   text = textOf(manual)
-  assert.match(text, /Проверено: к отправке 4, к приёму 2, конфликтов 0, к удалению 1\. Ничего не изменено\./)
+  assert.match(text, /К отправке: 4\./)
+  assert.match(text, /К приёму: 2\./)
+  assert.match(text, /К удалению: 1\./)
+  assert.match(text, /ничего не изменено/)
   assert.match(text, /Дальше: «Отправить»/)
 
   // Ошибка: текст ошибки и кнопка «Повторить» (32 px, radius 10).
@@ -1540,13 +1543,14 @@ test('план с pull-only: «к отправке» по pushCounts, поясн
   assert.ok(manual, 'карточка «Ручная синхронизация» на странице')
   assert.match(
     textOf(manual),
-    /Проверено: к отправке 1 \(pull-only не отправляется: 57\), к приёму 2, конфликтов 0\. Ничего не изменено\./,
+    /К отправке: 1 · только приём — не отправляется: 57\./,
     'реальное число к отправке и пояснение про pull-only',
   )
+  assert.match(textOf(manual), /К приёму: 2\./)
 
   // Короткая строка подвала — те же числа, без ложного «58».
   const short = textOf(resolveNode(exported.__test.SyncFooterActions({ wide: true })))
-  assert.match(short, /Проверено: к отправке 1 \(pull-only не отправляется: 57\), к приёму 2/)
+  assert.match(short, /Проверено: к отправке 1 · только приём 57/)
   assert.doesNotMatch(short, /к отправке 58/)
 
   // Без примечания (pull-only нет) текст остаётся прежним.
@@ -1564,8 +1568,9 @@ test('план с pull-only: «к отправке» по pushCounts, поясн
   const plainNodes = walk(resolveNode(main.component({})))
   const plainManual = plainNodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
   const plainText = textOf(plainManual)
-  assert.match(plainText, /Проверено: к отправке 3, к приёму 1, конфликтов 0\. Ничего не изменено\./)
-  assert.doesNotMatch(plainText, /pull-only не отправляется/)
+  assert.match(plainText, /К отправке: 3\./)
+  assert.match(plainText, /К приёму: 1\./)
+  assert.doesNotMatch(plainText, /только приём — не отправляется/)
 
   // Старый ответ без pushCounts: счёт прежний — по общим локальным корзинам.
   const legacy = exported.__test.summarizePlan({
@@ -1755,6 +1760,168 @@ test('A4: галка «Уведомлять об ошибках синхрони
   exported.__test.setHostState(readyState)
 })
 
+// ---- задача 45: понятные числа и причины (U1–U4) ---------------------------
+test('U1: 10 субагентов pull-only — «отправлено 0 из 10 · пропущено 10: pull-only родитель», зелёный тон', () => {
+  exported.__test.setSyncBusy('')
+  const ids = Array.from({ length: 10 }, (_, index) => `session-sub-${index}`)
+  const summary = exported.__test.summarizeSync('push', {
+    ok: true,
+    action: 'push',
+    message: '',
+    push: {
+      pushed: 0,
+      committed: false,
+      failures: 0,
+      considered: 10,
+      unsent: 10,
+      skipReasons: { counts: { pullOnly: 10 }, ids: { pullOnly: ids }, total: 10, actionableTotal: 10 },
+      byProject: [{ id: 'home', pullOnly: true, pushed: 0, unsent: 10, considered: 10, skipReasons: { pullOnly: 10 } }],
+    },
+  })
+  exported.__test.setSyncResult(summary)
+
+  const manual = walk(resolveNode(main.component({}))).find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+  const text = textOf(manual)
+  assert.match(text, /Готово: отправлено 0 из 10 · пропущено 10: pull-only родитель\./)
+  assert.match(text, /home: отправлено 0, пропущено 10: pull-only родитель/)
+  assert.match(text, /Субагенты едут вместе с родителем/, 'подсказка про субагентов')
+  const resultBox = walk(manual).find((node) => node.props?.className === 'dshs-manual-result')
+  assert.ok(resultBox, 'блок итога есть')
+  assert.equal(resultBox.props['data-tone'], 'ok', 'зелёный тон: ошибки нет, 0 отправлено — не потеря')
+  assert.equal(walk(manual).some((node) => node.type === 'button' && textOf(node).trim() === 'Повторить'), false)
+  exported.__test.setSyncResult(null)
+})
+
+test('U2: 3 локальные по режиму — «пропущено 3: локальная по режиму»', () => {
+  exported.__test.setSyncBusy('')
+  const summary = exported.__test.summarizeSync('push', {
+    ok: true,
+    action: 'push',
+    message: '',
+    push: {
+      pushed: 3,
+      committed: true,
+      failures: 0,
+      considered: 6,
+      unsent: 3,
+      skipReasons: { counts: { local: 3 }, ids: { local: ['session-a', 'session-b', 'session-c'] } },
+      byProject: [{ id: 'harness', pullOnly: false, pushed: 3, unsent: 3, considered: 6, skipReasons: { local: 3 } }],
+    },
+  })
+  exported.__test.setSyncResult(summary)
+  const manual = walk(resolveNode(main.component({}))).find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+  const text = textOf(manual)
+  assert.match(text, /Готово: отправлено 3 из 6 · пропущено 3: локальная по режиму, коммит создан\./)
+  assert.match(text, /harness: отправлено 3, пропущено 3: локальная по режиму/)
+  const resultBox = walk(manual).find((node) => node.props?.className === 'dshs-manual-result')
+  assert.equal(resultBox.props['data-tone'], 'ok')
+  exported.__test.setSyncResult(null)
+})
+
+test('U3: реальная ошибка сети — красный тон и текст ошибки', () => {
+  exported.__test.setSyncBusy('')
+  const summary = exported.__test.summarizeSync('push', {
+    ok: false,
+    action: 'push',
+    message: 'нет соединения с сервером',
+    push: null,
+  })
+  exported.__test.setSyncResult(summary)
+  const manual = walk(resolveNode(main.component({}))).find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+  const text = textOf(manual)
+  assert.match(text, /Ошибка: нет соединения с сервером/)
+  const resultBox = walk(manual).find((node) => node.props?.className === 'dshs-manual-result')
+  assert.equal(resultBox.props['data-tone'], 'error', 'красный — только при реальной ошибке')
+  assert.ok(walk(manual).some((node) => node.type === 'button' && textOf(node).trim() === 'Повторить'), 'есть «Повторить»')
+  exported.__test.setSyncResult(null)
+})
+
+test('U4: всё синхронизировано — «всё на месте» без цифр-пугалок, зелёный тон', () => {
+  exported.__test.setSyncBusy('')
+
+  // Отправка: отправлять нечего (все копии совпадают).
+  exported.__test.setSyncResult(exported.__test.summarizeSync('push', {
+    ok: true,
+    action: 'push',
+    message: '',
+    push: { pushed: 0, committed: false, failures: 0, considered: 0, unsent: 0, skipReasons: { counts: { same: 167 } }, byProject: [] },
+  }))
+  let manual = walk(resolveNode(main.component({}))).find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+  let text = textOf(manual)
+  assert.match(text, /Всё на месте: отправлять нечего\./)
+  assert.doesNotMatch(text, /167/, 'число совпавших копий не пугает')
+  let resultBox = walk(manual).find((node) => node.props?.className === 'dshs-manual-result')
+  assert.equal(resultBox.props['data-tone'], 'ok')
+
+  // Проверка: ни отправлять, ни принимать нечего.
+  exported.__test.setSyncResult(exported.__test.summarizePlan({
+    ok: true,
+    counts: { onlyLocal: 0, onlyCloud: 0, same: 167, localAhead: 0, cloudAhead: 0, conflicts: 0, duplicates: 0 },
+    pushCounts: { onlyLocal: 0, localAhead: 0 },
+    pullOnlyCounts: { onlyLocal: 0, localAhead: 0 },
+    skipReasons: { counts: { same: 167 } },
+    deletionCount: 0,
+  }))
+  manual = walk(resolveNode(main.component({}))).find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
+  text = textOf(manual)
+  assert.match(text, /Всё на месте: отправлять и принимать нечего\. Ничего не изменено\./)
+  assert.doesNotMatch(text, /167/)
+  assert.match(text, /Дальше ничего делать не нужно/)
+  resultBox = walk(manual).find((node) => node.props?.className === 'dshs-manual-result')
+  assert.equal(resultBox.props['data-tone'], 'ok')
+  exported.__test.setSyncResult(null)
+})
+
+test('U1: план «Проверить» — разбивка по проектам и причина у «только локально»', () => {
+  exported.__test.setPlan({
+    ok: true,
+    readOnly: true,
+    action: 'plan',
+    at: '2026-12-03T19:00:00.000Z',
+    message: 'Проверка выполнена: удалений нет; ничего не изменено. Только приём — не отправляется: 11.',
+    counts: { onlyLocal: 12, onlyCloud: 1, same: 167, localAhead: 2, cloudAhead: 0, conflicts: 0, duplicates: 0 },
+    sizes: { onlyLocal: 1024, onlyCloud: 0, same: 0, localAhead: 0, cloudAhead: 0, conflicts: 0, duplicates: 0 },
+    buckets: {
+      onlyLocal: [{ id: 'session-local-1' }],
+      onlyCloud: [],
+      same: [],
+      localAhead: [],
+      cloudAhead: [],
+      conflicts: [],
+      duplicates: [],
+    },
+    pushCounts: { onlyLocal: 1, onlyCloud: 0, same: 0, localAhead: 2, cloudAhead: 0, conflicts: 0, duplicates: 0 },
+    pullOnlyCounts: { onlyLocal: 11, onlyCloud: 0, same: 79, localAhead: 0, cloudAhead: 0, conflicts: 0, duplicates: 0 },
+    pullOnlyProjects: ['harness'],
+    byProject: [
+      { id: 'deepseek-harness', pullOnly: false, toPush: 3, pullOnlyLocal: 0, counts: { onlyLocal: 1, onlyCloud: 1, same: 88, localAhead: 2 }, skipReasons: { local: 1, same: 88 } },
+      { id: 'harness', pullOnly: true, toPush: 0, pullOnlyLocal: 11, counts: { onlyLocal: 11, onlyCloud: 0, same: 79, localAhead: 0 }, skipReasons: { pullOnly: 11, local: 1, same: 79 } },
+    ],
+    skipReasons: {
+      counts: { pullOnly: 11, local: 2, parentMissing: 0, blank: 0, ownerBlocked: 0, ruleLocal: 0, guarded: 0, failure: 0, same: 167, duplicate: 0 },
+      ids: { pullOnly: ['session-local-1'] },
+      details: [{ id: 'session-local-1', projectId: 'harness', reason: 'pullOnly' }],
+      total: 180,
+      actionableTotal: 13,
+    },
+    skippedDetails: [{ id: 'session-local-1', projectId: 'harness', reason: 'pullOnly' }],
+    deletions: [],
+    deletionCount: 0,
+    localSkipped: 2,
+    warnings: [],
+  })
+  const nodes = walk(resolveNode(main.component({})))
+  const text = nodes.map(textOf).join('\n')
+  assert.match(text, /К отправке: 3 · только приём — не отправляется: 11 · к приёму: 1/, 'общий итог без пугающей суммы')
+  assert.match(text, /deepseek-harness: к отправке 3/, 'по проекту — к отправке')
+  assert.match(text, /harness: только приём — не отправляется 11/, 'по проекту — только приём')
+  assert.match(text, /не отправляется 11 \(pull-only родитель\)/, 'причина рядом с «только локально»')
+  assert.match(text, /Локальных сессий не участвует в обмене: 2 \(локальная по режиму: 2\)/)
+  assert.match(text, /Субагенты едут вместе с родителем/, 'подсказка про субагентов в плане')
+  assert.doesNotMatch(text, /к отправке 12/, 'никакой общей пугающей суммы')
+  exported.__test.setPlan(null)
+})
+
 test('P2-GC: строка «К уборке: N» и кнопка «Убрать старые бэкапы» в «Хранилище»', () => {
   const withGc = {
     ...readyState,
@@ -1810,5 +1977,30 @@ test('P2-GC: строка «К уборке: N» и кнопка «Убрать 
   const offStorage = offNodes.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
   const offLine = walk(offStorage).find((node) => node.props?.className === 'dshs-gc-line')
   assert.match(textOf(offLine), /уборка старых бэкапов выключена/i, 'выключение объяснено')
+  exported.__test.setHostState(readyState)
+})
+
+test('U2: «План и синхронизация» — последняя отправка «отправлено X из N · пропущено …»', () => {
+  exported.__test.setHostState({
+    ...readyState,
+    lastRun: {
+      at: '2026-12-03T19:30:00.000Z',
+      ok: true,
+      action: 'sync',
+      message: 'отправлено: 3',
+      push: {
+        pushed: 3,
+        committed: true,
+        failures: 0,
+        considered: 5,
+        unsent: 2,
+        skipReasons: { counts: { local: 2, same: 160 }, total: 162, actionableTotal: 2 },
+      },
+    },
+  })
+  const nodes = walk(resolveNode(main.component({})))
+  const text = nodes.map(textOf).join('\n')
+  assert.match(text, /Отправлено 3 из 5 · пропущено 2: локальная по режиму\./, 'последний запуск объясняет пропуск')
+  assert.doesNotMatch(text, /пропущено 160/, 'совпавшие копии не попадают в «пропущено»')
   exported.__test.setHostState(readyState)
 })

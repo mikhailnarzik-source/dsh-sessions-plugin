@@ -386,13 +386,16 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
 
       /**
        * Корзина плана: свёрнутая строка со счётчиком, объёмом и списком id.
-       * Списки длинные, поэтому прокручиваются внутри строки.
+       * `note` — причина рядом с числом (задача 45): «только локально: 12 —
+       * не отправляется 11 (pull-only родитель)». Списки длинные, поэтому
+       * прокручиваются внутри строки.
        */
-      function PlanBucket({ label, count, bytes, items }) {
+      function PlanBucket({ label, count, bytes, items, note }) {
         const size = Number(bytes ?? 0) || 0;
+        const reason = typeof note === 'string' && note.trim() !== '' ? ` — ${note.trim()}` : '';
         const summary = count === 0
           ? 'нет'
-          : `${count}${size > 0 ? ` · ${(size / 1024).toFixed(1).replace('.', ',')} КБ` : ''}`;
+          : `${count}${size > 0 ? ` · ${(size / 1024).toFixed(1).replace('.', ',')} КБ` : ''}${reason}`;
         return h(
           CollapsedItem,
           { title: label, summary, badge: count > 0 ? String(count) : undefined },
@@ -411,6 +414,9 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
                     overscrollBehavior: 'contain',
                   },
                 },
+                reason !== ''
+                  ? h('span', { style: { fontSize: 11.5, opacity: 0.85 } }, `причина: ${note.trim()}`)
+                  : null,
                 ...items.slice(0, 50).map((item) => h(
                   'span',
                   {

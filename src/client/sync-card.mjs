@@ -13,7 +13,7 @@
 import { ATTACHMENTS_RETENTION_DEFAULT_DAYS, ATTACHMENTS_RETENTION_MAX_DAYS, BLANK_QUARANTINE_DEFAULT_HOURS, BLANK_QUARANTINE_MAX_HOURS, BLANK_QUARANTINE_PATH, CREATE_REPO_PATH, DIAG_PATH, DUPLICATES_PATH, DUPLICATES_QUARANTINE_PATH, GC_PATH, PRUNE_PATH, SECONDARY_INIT_CANCEL_PATH, SECONDARY_INIT_PATH, SECONDARY_PROBE_PATH, UPDATE_APPLY_PATH, UPDATE_PATH } from './constants.mjs';
 import { post, explain } from './api.mjs';
 import { formatBytesShort, shortSha, shortSessionId } from './format.mjs';
-import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.mjs';
+import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summarizePlan, skipReasonsOf, skipReasonsText, SYNC_REASON_HINT } from './sync-summary.mjs';
 
     /**
      * Верхний блок «Ручная синхронизация»: три явных шага для панели.
@@ -105,6 +105,12 @@ import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.m
         );
         // Итог последнего действия: ok/ошибка, «что дальше» и «Повторить».
         const resultStyle = tone === 'error' ? S.error : tone === 'ok' ? S.ok : S.note;
+        // Задача 45: по проектам — «к отправке N» / «только приём — не
+        // отправляется M» (план) или «отправлено X, пропущено Y» (push).
+        const projectLines = result === null || result === undefined ? [] : syncProjectLines(result);
+        const reasonHint = result !== null && result !== undefined && (result.action === 'plan' || result.action === 'push')
+          ? SYNC_REASON_HINT
+          : '';
         return h(
           Card,
           {
@@ -152,6 +158,16 @@ import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.m
               },
               item.text,
             )),
+            // Задача 45: подсказка, почему субагенты не уезжают отдельно.
+            h(
+              'span',
+              {
+                key: 'subagents',
+                className: 'dshs-manual-hint-subagents',
+                style: { fontSize: 11.5, lineHeight: 1.45, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))', overflowWrap: 'normal', wordBreak: 'normal', hyphens: 'auto' },
+              },
+              SYNC_REASON_HINT,
+            ),
           ),
           // P1-4: пустые сессии — строка статуса и кнопка «Убрать пустые
           // сейчас» с подтверждением. Видна, когда пустые есть или когда
@@ -211,6 +227,14 @@ import { syncResultTone, syncResultText, syncResultNext } from './sync-summary.m
                   style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8, minWidth: 0 },
                 },
                 h('span', { style: { ...resultStyle, minWidth: 0 } }, syncResultText(result)),
+                ...projectLines.map((line, index) => h(
+                  'span',
+                  { key: `project-${index}`, className: 'dshs-manual-project', style: { ...S.meta, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } },
+                  line,
+                )),
+                reasonHint !== ''
+                  ? h('span', { className: 'dshs-manual-reason-hint', style: { ...S.meta, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } }, reasonHint)
+                  : null,
                 h('span', { style: { ...S.meta, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } }, syncResultNext(result)),
                 tone === 'error'
                   ? h(
@@ -1148,11 +1172,45 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
               ? `К уборке: ${gcCount} каталог(ов), ${gcSize || '0 Б'}${gcMinDays > 0 ? `; старше ${gcMinDays} дн.` : ''}`
               : 'Старых бэкапов и карантина нет.';
         const plan = state.plan;
+        // Задача 45: понятные числа плана. `summarizePlan` считает «к отправке»
+        // по writable-проектам и отдельно — вклад pull-only; `syncProjectLines`
+        // даёт строку на проект. Старый ответ без новых полей тоже поддержан.
+        const planSummary = plan === null || plan === undefined ? null : summarizePlan(plan);
+        const planProjectLines = planSummary === null ? [] : syncProjectLines(planSummary);
+        const planAllReasons = plan === null || plan === undefined ? [] : skipReasonsOf(plan.skipReasons);
+        const planReasonPhrase = planSummary === null
+          ? ''
+          : skipReasonsText(skipReasonsOf(plan?.skipReasons).filter((reason) => reason.code !== 'same' && reason.code !== 'duplicate'));
+        const planPullOnlyReason = planAllReasons.find((reason) => reason.code === 'pullOnly');
+        const planLocalReasons = planAllReasons.filter((reason) => reason.code === 'local' || reason.code === 'parentMissing');
+        const planSummaryLine = planSummary === null
+          ? ''
+          : planSummary.counts.nothingToDo
+            ? 'Всё на месте: отправлять и принимать нечего.'
+            : `К отправке: ${planSummary.counts.toPush}`
+              + (planSummary.counts.pullOnlyLocal > 0 ? ` · только приём — не отправляется: ${planSummary.counts.pullOnlyLocal}` : '')
+              + (planSummary.counts.onlyCloud > 0 ? ` · к приёму: ${planSummary.counts.onlyCloud}` : '')
+              + (planReasonPhrase !== '' ? ` · пропущено ${planReasonPhrase}` : '');
+        const onlyLocalReasonNote = planPullOnlyReason === undefined
+          ? undefined
+          : `не отправляется ${planPullOnlyReason.count} (${planPullOnlyReason.label})`;
         // «Найти дубли»: отчёт последнего поиска и его подтверждение.
         const duplicates = state.duplicates;
         const duplicateGroups = Array.isArray(duplicates?.groups) ? duplicates.groups : [];
         const status = data?.status;
         const last = data?.lastRun;
+        // Задача 45: последняя отправка — «отправлено X из N · пропущено …».
+        // Причины берутся из записи запуска (top-level или push), если host-часть
+        // новой версии их прислала; старые записи просто не показывают строку.
+        const lastPushReasons = skipReasonsOf(last?.push?.skipReasons ?? last?.skipReasons)
+          .filter((reason) => reason.code !== 'same' && reason.code !== 'duplicate');
+        const lastPushPushed = Number(last?.push?.pushed ?? 0) || 0;
+        const lastPushConsidered = Number(last?.push?.considered ?? 0) || 0;
+        const lastPushUnsent = Number(last?.push?.unsent ?? 0) || 0;
+        const lastPushLine = lastPushConsidered > 0 || lastPushUnsent > 0
+          ? `Отправлено ${lastPushPushed} из ${lastPushConsidered}`
+            + (lastPushUnsent > 0 ? ` · пропущено ${skipReasonsText(lastPushReasons) || lastPushUnsent}` : '')
+          : '';
         // Вид последней ошибки и число неудач — из summary (контракт с host).
         const lastError = lastErrorLine(data);
         // Непустая очередь повторов: «в очереди: N» рядом со статусом.
@@ -1693,6 +1751,9 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                   `${new Date(last.at).toLocaleString('ru-RU')} — ${last.ok ? 'успешно' : 'ошибка'}: ${last.message}`,
                 )
               : h('span', { style: S.hint }, 'Ещё не запускалось.'),
+            lastPushLine !== ''
+              ? h('span', { className: 'dshs-last-push', style: S.note }, `${lastPushLine}.`)
+              : null,
             (last?.removed ?? 0) > 0
               ? h(
                   'span',
@@ -1820,10 +1881,27 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                       ...(plan.warnings?.length > 0
                         ? [h('div', { key: 'warnings', style: S.error }, ...plan.warnings.map((warning, index) => h('div', { key: `w${index}` }, `Внимание: ${warning}`)))]
                         : []),
+                      // Задача 45: общий итог без пугающих сумм и разбивка по
+                      // проектам: «к отправке N» / «только приём — не отправляется M».
+                      h(
+                        'div',
+                        { className: 'dshs-plan-summary', style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } },
+                        h('span', { style: { ...S.meta, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } }, planSummaryLine),
+                        ...planProjectLines.map((line, index) => h(
+                          'span',
+                          { key: `plan-project-${index}`, className: 'dshs-plan-project', style: { ...S.hint, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } },
+                          line,
+                        )),
+                        h(
+                          'span',
+                          { className: 'dshs-plan-reason-hint', style: { ...S.hint, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } },
+                          SYNC_REASON_HINT,
+                        ),
+                      ),
                       h(
                         'div',
                         { style: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 } },
-                        h(PlanBucket, { label: 'Только локально', count: plan.counts?.onlyLocal ?? 0, bytes: plan.sizes?.onlyLocal ?? 0, items: plan.buckets?.onlyLocal ?? [] }),
+                        h(PlanBucket, { label: 'Только локально', count: plan.counts?.onlyLocal ?? 0, bytes: plan.sizes?.onlyLocal ?? 0, items: plan.buckets?.onlyLocal ?? [], note: onlyLocalReasonNote }),
                         h(PlanBucket, { label: 'Только в зеркале', count: plan.counts?.onlyCloud ?? 0, bytes: plan.sizes?.onlyCloud ?? 0, items: plan.buckets?.onlyCloud ?? [] }),
                         h(PlanBucket, { label: 'Совпадают', count: plan.counts?.same ?? 0, bytes: plan.sizes?.same ?? 0, items: plan.buckets?.same ?? [] }),
                         h(PlanBucket, { label: 'Локально новее', count: plan.counts?.localAhead ?? 0, bytes: plan.sizes?.localAhead ?? 0, items: plan.buckets?.localAhead ?? [] }),
@@ -1903,7 +1981,15 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                           )
                         : null,
                       (plan.localSkipped ?? 0) > 0
-                        ? h('span', { style: S.note }, `Локальных сессий не участвует в обмене: ${plan.localSkipped} (режим «локальная»).`)
+                        ? h(
+                            'span',
+                            { style: S.note },
+                            `Локальных сессий не участвует в обмене: ${plan.localSkipped}`
+                            + (planLocalReasons.length > 0
+                              ? ` (${planLocalReasons.map((reason) => `${reason.label}: ${reason.count}`).join('; ')})`
+                              : ' (режим «локальная»)')
+                            + '.',
+                          )
                         : null,
                     ),
                   ),

@@ -787,10 +787,71 @@
     const number = Number(value ?? 0);
     return Number.isFinite(number) ? number : 0;
   };
+  var SKIP_REASON_LABELS = {
+    pullOnly: "pull-only родитель",
+    local: "локальная по режиму",
+    parentMissing: "ждёт родителя",
+    blank: "пустая",
+    ownerBlocked: "только владелец",
+    ruleLocal: "правило: только локальная",
+    guarded: "в зеркале новее",
+    failure: "ошибка чтения",
+    same: "совпадает",
+    duplicate: "дубль"
+  };
+  var ACTIONABLE_REASON_CODES = [
+    "pullOnly",
+    "local",
+    "parentMissing",
+    "blank",
+    "ownerBlocked",
+    "ruleLocal",
+    "guarded",
+    "failure"
+  ];
+  var SYNC_REASON_HINT = "Субагенты едут вместе с родителем: если родитель в pull-only, дети остаются локальными.";
+  function skipReasonsOf(raw) {
+    const source = raw?.counts ?? raw;
+    const list = [];
+    if (Array.isArray(source)) {
+      for (const item of source) {
+        const code = String(item?.code ?? item?.reason ?? "");
+        const count = toNumber(item?.count);
+        if (code === "" || count <= 0 || SKIP_REASON_LABELS[code] === void 0) continue;
+        list.push({ code, label: SKIP_REASON_LABELS[code], count });
+      }
+    } else if (source !== null && typeof source === "object") {
+      for (const [code, value] of Object.entries(source)) {
+        const count = toNumber(value);
+        if (count <= 0 || SKIP_REASON_LABELS[code] === void 0) continue;
+        list.push({ code, label: SKIP_REASON_LABELS[code], count });
+      }
+    }
+    const order = Object.keys(SKIP_REASON_LABELS);
+    return list.sort((left, right) => right.count - left.count || order.indexOf(left.code) - order.indexOf(right.code));
+  }
+  function actionableReasonsOf(raw) {
+    return skipReasonsOf(raw).filter((reason) => ACTIONABLE_REASON_CODES.includes(reason.code));
+  }
+  function reasonsTotal(reasons) {
+    return (reasons ?? []).reduce((total, reason) => total + toNumber(reason?.count), 0);
+  }
+  function skipReasonsText(reasons) {
+    const list = (reasons ?? []).filter((reason) => reason !== null && reason !== void 0 && toNumber(reason.count) > 0);
+    if (list.length === 0) return "";
+    if (list.length === 1) return `${toNumber(list[0].count)}: ${list[0].label}`;
+    return `${reasonsTotal(list)}: ${list.map((reason) => `${reason.label} ${toNumber(reason.count)}`).join(", ")}`;
+  }
   function summarizeSync(action, result) {
     const normalized = action === "push" || action === "pull" ? action : "sync";
     const pull = result?.pull ?? null;
     const push = result?.push ?? null;
+    const reasons = skipReasonsOf(push?.skipReasons ?? result?.skipReasons);
+    const actionable = reasons.filter((reason) => ACTIONABLE_REASON_CODES.includes(reason.code));
+    const sameReasons = reasons.filter((reason) => !ACTIONABLE_REASON_CODES.includes(reason.code));
+    const pushed = toNumber(push?.pushed);
+    const unsent = push?.unsent !== void 0 ? toNumber(push.unsent) : reasonsTotal(actionable);
+    const considered = push?.considered !== void 0 ? toNumber(push.considered) : pushed + unsent;
     return {
       action: normalized,
       ok: result?.ok === true,
@@ -799,7 +860,7 @@
       busy: result?.busy === true,
       message: typeof result?.message === "string" ? result.message : "",
       counts: {
-        pushed: toNumber(push?.pushed),
+        pushed,
         committed: push?.committed === true,
         failures: toNumber(push?.failures),
         imported: toNumber(pull?.imported),
@@ -807,8 +868,16 @@
         conflicts: toNumber(pull?.conflicts),
         deleted: toNumber(pull?.deleted) + toNumber(result?.removed),
         // P1-4: пустые сессии, которые не отправлены/не приняты.
-        blankSkipped: toNumber(result?.blank?.skipped)
-      }
+        blankSkipped: toNumber(result?.blank?.skipped),
+        // Задача 45: «отправлено X из N · пропущено …».
+        skipped: unsent,
+        considered,
+        sameSkipped: reasonsTotal(sameReasons)
+      },
+      // Причины пропусков и разбивка по проектам: панель показывает их рядом
+      // с числом, чтобы «0 отправлено» не выглядело потерей данных.
+      skipReasons: actionable,
+      projects: normalizePushProjects(push?.byProject)
     };
   }
   function summarizePlan(result) {
@@ -817,12 +886,14 @@
     const pullOnly = result?.pullOnlyCounts;
     const toPush = push === null || push === void 0 ? toNumber(counts.onlyLocal) + toNumber(counts.localAhead) : toNumber(push.onlyLocal) + toNumber(push.localAhead);
     const pullOnlyLocal = pullOnly === null || pullOnly === void 0 ? 0 : toNumber(pullOnly.onlyLocal) + toNumber(pullOnly.localAhead);
+    const reasons = skipReasonsOf(result?.skipReasons);
+    const actionable = reasons.filter((reason) => ACTIONABLE_REASON_CODES.includes(reason.code));
     return {
       action: "plan",
       ok: result?.ok === true,
       at: (/* @__PURE__ */ new Date()).toISOString(),
-      skipped: false,
-      busy: false,
+      skipped: result?.skipped === true,
+      busy: result?.busy === true,
       message: typeof result?.message === "string" ? result.message : "",
       counts: {
         onlyLocal: toNumber(counts.onlyLocal),
@@ -830,60 +901,159 @@
         conflicts: toNumber(counts.conflicts),
         deletions: toNumber(result?.deletionCount),
         toPush,
-        pullOnlyLocal
-      }
+        pullOnlyLocal,
+        // «Всё на месте»: ни отправлять, ни принимать нечего.
+        nothingToDo: toPush === 0 && toNumber(counts.onlyCloud) === 0 && toNumber(counts.conflicts) === 0 && toNumber(result?.deletionCount) === 0 && pullOnlyLocal === 0 && reasonsTotal(actionable) === 0
+      },
+      skipReasons: actionable,
+      projects: normalizePlanProjects(result)
     };
   }
-  function pullOnlyNote(counts) {
-    const skipped = toNumber(counts?.pullOnlyLocal);
-    return skipped > 0 ? ` (pull-only не отправляется: ${skipped})` : "";
+  function normalizePushProjects(byProject) {
+    return (Array.isArray(byProject) ? byProject : []).map((project) => ({
+      id: String(project?.id ?? ""),
+      pullOnly: project?.pullOnly === true,
+      pushed: toNumber(project?.pushed),
+      unsent: toNumber(project?.unsent),
+      considered: toNumber(project?.considered),
+      skipReasons: actionableReasonsOf(project?.skipReasons)
+    })).filter((project) => project.id !== "");
   }
-  function pushTotal(counts) {
-    if (counts?.toPush !== void 0 && counts?.toPush !== null) return toNumber(counts.toPush);
-    return toNumber(counts?.onlyLocal) + toNumber(counts?.localAhead);
+  function normalizePlanProjects(result) {
+    const byProject = Array.isArray(result?.byProject) ? result.byProject : [];
+    if (byProject.length > 0) {
+      return byProject.map((project) => ({
+        id: String(project?.id ?? ""),
+        pullOnly: project?.pullOnly === true,
+        toPush: toNumber(project?.toPush),
+        pullOnlyLocal: toNumber(project?.pullOnlyLocal),
+        skipReasons: actionableReasonsOf(project?.skipReasons)
+      })).filter((project) => project.id !== "");
+    }
+    const pullOnlyIds = new Set(Array.isArray(result?.pullOnlyProjects) ? result.pullOnlyProjects : []);
+    return (Array.isArray(result?.projects) ? result.projects : []).map((project) => {
+      const id = String(project?.id ?? "");
+      const pullOnly = pullOnlyIds.has(id);
+      const projectCounts = project?.counts ?? {};
+      const localPart = toNumber(projectCounts.onlyLocal) + toNumber(projectCounts.localAhead);
+      return {
+        id,
+        pullOnly,
+        toPush: pullOnly ? 0 : localPart,
+        pullOnlyLocal: pullOnly ? localPart : 0,
+        skipReasons: []
+      };
+    }).filter((project) => project.id !== "");
+  }
+  function syncProjectLines(summary) {
+    const projects = Array.isArray(summary?.projects) ? summary.projects : [];
+    const lines = [];
+    for (const project of projects) {
+      const id = String(project?.id ?? "");
+      if (id === "") continue;
+      if (summary?.action === "plan") {
+        const parts = [];
+        if (toNumber(project.toPush) > 0) parts.push(`к отправке ${toNumber(project.toPush)}`);
+        if (toNumber(project.pullOnlyLocal) > 0) parts.push(`только приём — не отправляется ${toNumber(project.pullOnlyLocal)}`);
+        if (parts.length > 0) lines.push(`${id}: ${parts.join(", ")}`);
+      } else {
+        const pushed = toNumber(project.pushed);
+        const unsent = toNumber(project.unsent);
+        if (pushed === 0 && unsent === 0) continue;
+        const parts = [`отправлено ${pushed}`];
+        if (unsent > 0) {
+          const phrase = skipReasonsText(project.skipReasons);
+          parts.push(phrase === "" ? `пропущено ${unsent}` : `пропущено ${phrase}`);
+        }
+        lines.push(`${id}: ${parts.join(", ")}`);
+      }
+    }
+    return lines;
   }
   function syncResultTone(summary) {
     if (summary === null || summary === void 0) return "idle";
+    const counts = summary.counts ?? {};
+    if (summary.busy === true || summary.skipped === true) return "warn";
     if (summary.ok !== true) return "error";
-    if (summary.skipped === true || summary.busy === true) return "warn";
+    if (toNumber(counts.failures) > 0) return "error";
     return "ok";
   }
   function syncResultShort(summary) {
     const tone = syncResultTone(summary);
     if (tone === "idle") return "";
-    if (tone === "error") return "Ошибка";
     if (tone === "warn") return "Уже выполняется";
+    if (tone === "error") return "Ошибка";
     const counts = summary.counts ?? {};
-    if (summary.action === "plan") return `Проверено: к отправке ${pushTotal(counts)}${pullOnlyNote(counts)}, к приёму ${counts.onlyCloud}`;
-    if (summary.action === "push") return `Готово: отправлено ${counts.pushed}`;
-    if (summary.action === "pull") return `Готово: принято ${counts.imported}`;
+    if (summary.action === "plan") {
+      if (counts.nothingToDo === true) return "Проверено: всё на месте";
+      const parts = [`к отправке ${toNumber(counts.toPush)}`];
+      if (toNumber(counts.pullOnlyLocal) > 0) parts.push(`только приём ${toNumber(counts.pullOnlyLocal)}`);
+      return `Проверено: ${parts.join(" · ")}`;
+    }
+    if (summary.action === "push") {
+      if (toNumber(counts.considered) === 0 && toNumber(counts.pushed) === 0) return "Готово: всё на месте";
+      const details = syncResultDetailLine(summary);
+      return `Готово: ${details}`;
+    }
+    if (summary.action === "pull") return `Готово: принято ${toNumber(counts.imported)}`;
     return "Готово: синхронизировано";
+  }
+  function syncResultDetailLine(summary) {
+    const counts = summary.counts ?? {};
+    const pushed = toNumber(counts.pushed);
+    const considered = toNumber(counts.considered);
+    const phrase = skipReasonsText(summary.skipReasons);
+    const parts = [considered > 0 ? `отправлено ${pushed} из ${considered}` : `отправлено ${pushed}`];
+    if (phrase !== "") parts.push(`пропущено ${phrase}`);
+    if (toNumber(counts.failures) > 0) parts.push(`ошибок чтения: ${toNumber(counts.failures)}`);
+    return parts.join(" · ");
   }
   function syncResultText(summary) {
     const tone = syncResultTone(summary);
     if (tone === "idle") return "";
     const message = typeof summary.message === "string" ? summary.message.trim() : "";
-    if (tone === "error") return `Ошибка: ${message !== "" ? message : "действие не выполнено"}`;
     if (tone === "warn") return `Операция уже выполняется: ${message !== "" ? message : "повторите позже"}`;
     const counts = summary.counts ?? {};
+    if (summary.ok !== true) return `Ошибка: ${message !== "" ? message : "действие не выполнено"}`;
     if (summary.action === "plan") {
-      return `Проверено: к отправке ${pushTotal(counts)}${pullOnlyNote(counts)}, к приёму ${counts.onlyCloud}, конфликтов ${counts.conflicts}${counts.deletions > 0 ? `, к удалению ${counts.deletions}` : ""}. Ничего не изменено.`;
+      if (counts.nothingToDo === true) return "Всё на месте: отправлять и принимать нечего. Ничего не изменено.";
+      const parts = [];
+      const localPart = toNumber(counts.pullOnlyLocal);
+      parts.push(`К отправке: ${toNumber(counts.toPush)}${localPart > 0 ? ` · только приём — не отправляется: ${localPart}` : ""}`);
+      if (toNumber(counts.onlyCloud) > 0) parts.push(`К приёму: ${toNumber(counts.onlyCloud)}`);
+      if (toNumber(counts.conflicts) > 0) parts.push(`Расхождений: ${toNumber(counts.conflicts)}`);
+      if (toNumber(counts.deletions) > 0) parts.push(`К удалению: ${toNumber(counts.deletions)}`);
+      const phrase = skipReasonsText(summary.skipReasons);
+      if (phrase !== "") parts.push(`Пропущено: ${phrase}`);
+      return `Проверено, ничего не изменено. ${parts.join(". ")}.`;
     }
     if (summary.action === "push") {
-      return `Готово: отправлено ${counts.pushed}${counts.committed ? ", коммит создан" : ""}${counts.failures > 0 ? `, ошибок чтения: ${counts.failures}` : ""}${toNumber(counts.blankSkipped) > 0 ? `, пустых не отправлено: ${counts.blankSkipped}` : ""}.`;
+      if (toNumber(counts.considered) === 0 && toNumber(counts.pushed) === 0 && toNumber(counts.failures) === 0) {
+        return "Всё на месте: отправлять нечего.";
+      }
+      const details = syncResultDetailLine(summary);
+      return `Готово: ${details}${counts.committed === true ? ", коммит создан" : ""}.`;
     }
     if (summary.action === "pull") {
-      return `Готово: принято ${counts.imported}${counts.updated > 0 ? `, обновлено ${counts.updated}` : ""}${counts.conflicts > 0 ? `, конфликтов: ${counts.conflicts}` : ""}${counts.deleted > 0 ? `, удалено по отметкам: ${counts.deleted}` : ""}${toNumber(counts.blankSkipped) > 0 ? `, пустых копий не принято: ${counts.blankSkipped}` : ""}.`;
+      return `Готово: принято ${toNumber(counts.imported)}${toNumber(counts.updated) > 0 ? `, обновлено ${toNumber(counts.updated)}` : ""}${toNumber(counts.conflicts) > 0 ? `, конфликтов: ${toNumber(counts.conflicts)}` : ""}${toNumber(counts.deleted) > 0 ? `, удалено по отметкам: ${toNumber(counts.deleted)}` : ""}${toNumber(counts.blankSkipped) > 0 ? `, пустых копий не принято: ${toNumber(counts.blankSkipped)}` : ""}.`;
     }
     return `Готово: синхронизировано${message !== "" ? `; ${message}` : ""}.`;
   }
   function syncResultNext(summary) {
     const tone = syncResultTone(summary);
     if (tone === "idle") return "";
-    if (tone === "error") return "Повторите кнопкой «Повторить»; если не помогает — «Проверить» и «Диагностика».";
     if (tone === "warn") return "Дождитесь окончания текущей операции и повторите.";
-    if (summary.action === "plan") return "Дальше: «Отправить», если ваши изменения новее, или «Принять», если новее на сервере.";
-    if (summary.action === "push") return "Изменения на сервере: на других устройствах нажмите «Принять».";
+    const counts = summary.counts ?? {};
+    if (summary.ok !== true) return "Повторите кнопкой «Повторить»; если не помогает — «Проверить» и «Диагностика».";
+    if (summary.action === "plan") {
+      if (counts.nothingToDo === true) return "Дальше ничего делать не нужно — всё на месте.";
+      return `Дальше: «Отправить», если ваши изменения новее, или «Принять», если новее на сервере. ${SYNC_REASON_HINT}`;
+    }
+    if (summary.action === "push") {
+      if (toNumber(counts.considered) === 0 && toNumber(counts.pushed) === 0) return "Отправлять нечего — всё уже на сервере.";
+      const hint = toNumber(counts.skipped) > 0 ? ` ${SYNC_REASON_HINT}` : "";
+      return `Изменения на сервере: на других устройствах нажмите «Принять».${hint}`;
+    }
     if (summary.action === "pull") return "Новые сессии появятся в списке после перезапуска DSH.";
     return "Проверьте состояние зеркала в карточке «План и синхронизация».";
   }
@@ -961,6 +1131,8 @@
         state.busy === key ? busyText : label
       );
       const resultStyle = tone === "error" ? S.error : tone === "ok" ? S.ok : S.note;
+      const projectLines = result === null || result === void 0 ? [] : syncProjectLines(result);
+      const reasonHint = result !== null && result !== void 0 && (result.action === "plan" || result.action === "push") ? SYNC_REASON_HINT : "";
       return h(
         Card,
         {
@@ -1005,7 +1177,17 @@
               style: { fontSize: 11.5, lineHeight: 1.45, color: "var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))", overflowWrap: "normal", wordBreak: "normal", hyphens: "auto" }
             },
             item.text
-          ))
+          )),
+          // Задача 45: подсказка, почему субагенты не уезжают отдельно.
+          h(
+            "span",
+            {
+              key: "subagents",
+              className: "dshs-manual-hint-subagents",
+              style: { fontSize: 11.5, lineHeight: 1.45, color: "var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))", overflowWrap: "normal", wordBreak: "normal", hyphens: "auto" }
+            },
+            SYNC_REASON_HINT
+          )
         ),
         // P1-4: пустые сессии — строка статуса и кнопка «Убрать пустые
         // сейчас» с подтверждением. Видна, когда пустые есть или когда
@@ -1055,6 +1237,12 @@
             style: { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8, minWidth: 0 }
           },
           h("span", { style: { ...resultStyle, minWidth: 0 } }, syncResultText(result)),
+          ...projectLines.map((line, index) => h(
+            "span",
+            { key: `project-${index}`, className: "dshs-manual-project", style: { ...S.meta, minWidth: 0, textAlign: "justify", hyphens: "auto" } },
+            line
+          )),
+          reasonHint !== "" ? h("span", { className: "dshs-manual-reason-hint", style: { ...S.meta, minWidth: 0, textAlign: "justify", hyphens: "auto" } }, reasonHint) : null,
           h("span", { style: { ...S.meta, minWidth: 0, textAlign: "justify", hyphens: "auto" } }, syncResultNext(result)),
           tone === "error" ? h(
             "button",
@@ -1768,10 +1956,23 @@
       const gcSize = formatBytesShort(gcBytes);
       const gcText = !gcEnabled ? "Уборка старых бэкапов выключена (gc.enabled: false в настройках синхронизации)." : gc === null ? "Сколько старых бэкапов можно убрать — пока неизвестно: обновите состояние." : gcCount > 0 ? `К уборке: ${gcCount} каталог(ов), ${gcSize || "0 Б"}${gcMinDays > 0 ? `; старше ${gcMinDays} дн.` : ""}` : "Старых бэкапов и карантина нет.";
       const plan = state.plan;
+      const planSummary = plan === null || plan === void 0 ? null : summarizePlan(plan);
+      const planProjectLines = planSummary === null ? [] : syncProjectLines(planSummary);
+      const planAllReasons = plan === null || plan === void 0 ? [] : skipReasonsOf(plan.skipReasons);
+      const planReasonPhrase = planSummary === null ? "" : skipReasonsText(skipReasonsOf(plan?.skipReasons).filter((reason) => reason.code !== "same" && reason.code !== "duplicate"));
+      const planPullOnlyReason = planAllReasons.find((reason) => reason.code === "pullOnly");
+      const planLocalReasons = planAllReasons.filter((reason) => reason.code === "local" || reason.code === "parentMissing");
+      const planSummaryLine = planSummary === null ? "" : planSummary.counts.nothingToDo ? "Всё на месте: отправлять и принимать нечего." : `К отправке: ${planSummary.counts.toPush}` + (planSummary.counts.pullOnlyLocal > 0 ? ` · только приём — не отправляется: ${planSummary.counts.pullOnlyLocal}` : "") + (planSummary.counts.onlyCloud > 0 ? ` · к приёму: ${planSummary.counts.onlyCloud}` : "") + (planReasonPhrase !== "" ? ` · пропущено ${planReasonPhrase}` : "");
+      const onlyLocalReasonNote = planPullOnlyReason === void 0 ? void 0 : `не отправляется ${planPullOnlyReason.count} (${planPullOnlyReason.label})`;
       const duplicates = state.duplicates;
       const duplicateGroups = Array.isArray(duplicates?.groups) ? duplicates.groups : [];
       const status = data?.status;
       const last = data?.lastRun;
+      const lastPushReasons = skipReasonsOf(last?.push?.skipReasons ?? last?.skipReasons).filter((reason) => reason.code !== "same" && reason.code !== "duplicate");
+      const lastPushPushed = Number(last?.push?.pushed ?? 0) || 0;
+      const lastPushConsidered = Number(last?.push?.considered ?? 0) || 0;
+      const lastPushUnsent = Number(last?.push?.unsent ?? 0) || 0;
+      const lastPushLine = lastPushConsidered > 0 || lastPushUnsent > 0 ? `Отправлено ${lastPushPushed} из ${lastPushConsidered}` + (lastPushUnsent > 0 ? ` · пропущено ${skipReasonsText(lastPushReasons) || lastPushUnsent}` : "") : "";
       const lastError = lastErrorLine(data);
       const queued = outboxCount(data);
       const external = data?.external;
@@ -2240,6 +2441,7 @@
             { style: last.ok ? S.ok : S.error },
             `${new Date(last.at).toLocaleString("ru-RU")} — ${last.ok ? "успешно" : "ошибка"}: ${last.message}`
           ) : h("span", { style: S.hint }, "Ещё не запускалось."),
+          lastPushLine !== "" ? h("span", { className: "dshs-last-push", style: S.note }, `${lastPushLine}.`) : null,
           (last?.removed ?? 0) > 0 ? h(
             "span",
             { style: S.note },
@@ -2333,10 +2535,27 @@
                 { style: { display: "flex", flexDirection: "column", gap: 10, minWidth: 0 } },
                 h("span", { style: S.ok }, state.planNote || "Проверка выполнена: ничего не изменено."),
                 ...plan.warnings?.length > 0 ? [h("div", { key: "warnings", style: S.error }, ...plan.warnings.map((warning, index) => h("div", { key: `w${index}` }, `Внимание: ${warning}`)))] : [],
+                // Задача 45: общий итог без пугающих сумм и разбивка по
+                // проектам: «к отправке N» / «только приём — не отправляется M».
+                h(
+                  "div",
+                  { className: "dshs-plan-summary", style: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 } },
+                  h("span", { style: { ...S.meta, minWidth: 0, textAlign: "justify", hyphens: "auto" } }, planSummaryLine),
+                  ...planProjectLines.map((line, index) => h(
+                    "span",
+                    { key: `plan-project-${index}`, className: "dshs-plan-project", style: { ...S.hint, minWidth: 0, textAlign: "justify", hyphens: "auto" } },
+                    line
+                  )),
+                  h(
+                    "span",
+                    { className: "dshs-plan-reason-hint", style: { ...S.hint, minWidth: 0, textAlign: "justify", hyphens: "auto" } },
+                    SYNC_REASON_HINT
+                  )
+                ),
                 h(
                   "div",
                   { style: { display: "flex", flexDirection: "column", gap: 6, minWidth: 0 } },
-                  h(PlanBucket, { label: "Только локально", count: plan.counts?.onlyLocal ?? 0, bytes: plan.sizes?.onlyLocal ?? 0, items: plan.buckets?.onlyLocal ?? [] }),
+                  h(PlanBucket, { label: "Только локально", count: plan.counts?.onlyLocal ?? 0, bytes: plan.sizes?.onlyLocal ?? 0, items: plan.buckets?.onlyLocal ?? [], note: onlyLocalReasonNote }),
                   h(PlanBucket, { label: "Только в зеркале", count: plan.counts?.onlyCloud ?? 0, bytes: plan.sizes?.onlyCloud ?? 0, items: plan.buckets?.onlyCloud ?? [] }),
                   h(PlanBucket, { label: "Совпадают", count: plan.counts?.same ?? 0, bytes: plan.sizes?.same ?? 0, items: plan.buckets?.same ?? [] }),
                   h(PlanBucket, { label: "Локально новее", count: plan.counts?.localAhead ?? 0, bytes: plan.sizes?.localAhead ?? 0, items: plan.buckets?.localAhead ?? [] }),
@@ -2403,7 +2622,11 @@
                   ) : null,
                   h("span", { style: S.hint }, "Убрать лишние копии в карантин можно в «Опасной зоне»: каноническая копия каждой группы останется.")
                 ) : null,
-                (plan.localSkipped ?? 0) > 0 ? h("span", { style: S.note }, `Локальных сессий не участвует в обмене: ${plan.localSkipped} (режим «локальная»).`) : null
+                (plan.localSkipped ?? 0) > 0 ? h(
+                  "span",
+                  { style: S.note },
+                  `Локальных сессий не участвует в обмене: ${plan.localSkipped}` + (planLocalReasons.length > 0 ? ` (${planLocalReasons.map((reason) => `${reason.label}: ${reason.count}`).join("; ")})` : " (режим «локальная»)") + "."
+                ) : null
               )
             ),
             h("span", { style: S.hint }, "Проверка сравнивает с копией зеркала на этом компьютере: сеть не используется, журнал запусков не меняется.")
@@ -7462,9 +7685,10 @@
         )
       );
     }
-    function PlanBucket({ label, count, bytes, items }) {
+    function PlanBucket({ label, count, bytes, items, note }) {
       const size = Number(bytes ?? 0) || 0;
-      const summary = count === 0 ? "нет" : `${count}${size > 0 ? ` · ${(size / 1024).toFixed(1).replace(".", ",")} КБ` : ""}`;
+      const reason = typeof note === "string" && note.trim() !== "" ? ` — ${note.trim()}` : "";
+      const summary = count === 0 ? "нет" : `${count}${size > 0 ? ` · ${(size / 1024).toFixed(1).replace(".", ",")} КБ` : ""}${reason}`;
       return h(
         CollapsedItem,
         { title: label, summary, badge: count > 0 ? String(count) : void 0 },
@@ -7481,6 +7705,7 @@
               overscrollBehavior: "contain"
             }
           },
+          reason !== "" ? h("span", { style: { fontSize: 11.5, opacity: 0.85 } }, `причина: ${note.trim()}`) : null,
           ...items.slice(0, 50).map((item) => h(
             "span",
             {
@@ -8244,6 +8469,13 @@
       // Сводка плана «Проверить» из сырого ответа /plan: тесты проверяют, что
       // «к отправке» считается по pushCounts, а pull-only идёт в пояснение.
       summarizePlan,
+      // Задача 45: сводка push с причинами («отправлено X из N · пропущено …»),
+      // строки по проектам и текст причин — тесты U1–U4.
+      summarizeSync,
+      syncProjectLines,
+      skipReasonsOf,
+      skipReasonsText,
+      SYNC_REASON_HINT,
       readSyncResult: () => store.getSnapshot().syncResult,
       setSyncBusy: (value) => {
         store.publish({ busy: typeof value === "string" ? value : "" });

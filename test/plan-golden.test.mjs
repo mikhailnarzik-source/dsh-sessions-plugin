@@ -31,6 +31,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { PLAN_BUCKETS } from '../lib/plan.mjs'
+import { SKIP_REASON_CODES } from '../lib/skip-reasons.mjs'
 import { localSessionDir } from '../lib/store.mjs'
 import {
   CLI_SCENARIOS,
@@ -116,12 +117,13 @@ test('формат плана: поля, корзины и записи удал
     assert.equal(typeof plan.durationMs, 'number')
 
     assert.deepEqual(Object.keys(plan).sort(), [
-      'action', 'at', 'blank', 'buckets', 'counts', 'deletionCount', 'deletionIds', 'deletions',
-      'duplicateCount', 'duplicates', 'durationMs', 'groups', 'hasChanges', 'known',
-      'localSkipped', 'message', 'mode', 'ok', 'projects', 'pullOnlyCounts',
-      'pullOnlyProjects', 'pushCounts', 'pushSizes', 'readOnly',
-      'requireConfirmation', 'sizes', 'subagents', 'unknownProjects', 'warnings',
-    ].sort(), 'состав полей плана не изменился')
+      'action', 'at', 'blank', 'buckets', 'byProject', 'counts', 'deletionCount',
+      'deletionIds', 'deletions', 'duplicateCount', 'duplicates', 'durationMs',
+      'groups', 'hasChanges', 'known', 'localSkipped', 'message', 'mode', 'ok',
+      'projects', 'pullOnlyCounts', 'pullOnlyProjects', 'pushCounts', 'pushSizes',
+      'readOnly', 'requireConfirmation', 'sizes', 'skipReasons', 'skippedDetails',
+      'subagents', 'unknownProjects', 'warnings',
+    ].sort(), 'состав полей плана не изменился (задача 45 добавила byProject/skipReasons/skippedDetails)')
 
     assert.deepEqual(Object.keys(plan.buckets), PLAN_BUCKETS, 'корзины в порядке интерфейса')
     assert.deepEqual(Object.keys(plan.counts), PLAN_BUCKETS)
@@ -131,6 +133,25 @@ test('формат плана: поля, корзины и записи удал
     assert.deepEqual(Object.keys(plan.pushSizes), PLAN_BUCKETS, 'pushSizes — те же корзины')
     assert.deepEqual(Object.keys(plan.pullOnlyCounts), PLAN_BUCKETS, 'pullOnlyCounts — те же корзины')
     assert.ok(Array.isArray(plan.pullOnlyProjects), 'pullOnlyProjects — массив id')
+    // Задача 45: причины пропусков и разбивка по проектам.
+    assert.deepEqual(Object.keys(plan.skipReasons).sort(), ['actionableTotal', 'counts', 'details', 'ids', 'total'], 'форма сводки причин')
+    assert.deepEqual(Object.keys(plan.skipReasons.counts).sort(), SKIP_REASON_CODES.slice().sort(), 'счётчики причин по кодам')
+    assert.ok(Array.isArray(plan.skippedDetails), 'skippedDetails — плоский список')
+    assert.equal(plan.byProject.length, plan.projects.length, 'byProject — по проекту')
+    for (const project of plan.byProject) {
+      assert.deepEqual(Object.keys(project).sort(), ['counts', 'id', 'pullOnly', 'pullOnlyLocal', 'skipReasons', 'toPush'])
+      assert.equal(
+        project.toPush,
+        project.pullOnly ? 0 : project.counts.onlyLocal + project.counts.localAhead,
+        'к отправке проекта = writable-корзины',
+      )
+      assert.equal(project.pullOnlyLocal, project.pullOnly ? project.counts.onlyLocal + project.counts.localAhead : 0)
+    }
+    assert.equal(
+      plan.byProject.reduce((total, project) => total + project.toPush, 0),
+      plan.pushCounts.onlyLocal + plan.pushCounts.localAhead,
+      'сумма «к отправке» по проектам = pushCounts',
+    )
     for (const bucket of PLAN_BUCKETS) {
       assert.ok(Array.isArray(plan.buckets[bucket]), `корзина ${bucket} — список`)
     }
@@ -165,8 +186,10 @@ test('формат плана: поля, корзины и записи удал
     assert.equal(project.id, PROJECT)
     assert.deepEqual(Object.keys(project).sort(), [
       'blank', 'buckets', 'counts', 'deletionCount', 'deletions', 'duplicates', 'id', 'local',
-      'localSkipped', 'mirror', 'path', 'protected', 'sizes', 'warning',
+      'localModeCount', 'localSkipped', 'localSkippedIds', 'mirror', 'parentMissingCount', 'path',
+      'protected', 'sizes', 'skipReasons', 'warning',
     ].sort())
+    assert.deepEqual(Object.keys(project.skipReasons).sort(), SKIP_REASON_CODES.slice().sort(), 'причины проекта — те же коды')
     assert.deepEqual(Object.keys(project.protected).sort(), ['childrenMissing', 'localMirrorProtected', 'orphansProtected'])
 
     // План сериализуется как есть: host/child передают его JSON-строкой.

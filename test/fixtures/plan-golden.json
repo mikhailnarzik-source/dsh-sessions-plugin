@@ -50,6 +50,65 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 0,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 0,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [],
@@ -127,6 +186,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -189,6 +263,65 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 2,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 2,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 0,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 0,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [
         {
@@ -288,6 +421,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -350,6 +498,65 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 2,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 0,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 0,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [
@@ -449,6 +656,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -511,6 +733,67 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 1,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [
+          "session-golden-same"
+        ],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 1,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [],
@@ -600,6 +883,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -662,6 +960,65 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 1,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 1,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 0,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 0,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [],
@@ -751,6 +1108,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -813,6 +1185,65 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 1,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 0,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 0,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [],
@@ -902,6 +1333,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -964,6 +1410,65 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 1,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 0,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 0,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [],
@@ -1053,6 +1558,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -1115,6 +1635,67 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 2,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 1,
+          "onlyCloud": 1,
+          "same": 1,
+          "localAhead": 1,
+          "cloudAhead": 1,
+          "conflicts": 1,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 1,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [
+          "session-golden-mixed-same"
+        ],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 1,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [
         {
@@ -1264,6 +1845,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -1326,6 +1922,65 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 1,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 0,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 0,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [
@@ -1415,6 +2070,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -1479,6 +2149,67 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 1,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 1,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [
+          "session-golden-deleted-keep"
+        ],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 1,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [
@@ -1602,6 +2333,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -1676,6 +2422,67 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 1,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 1,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [
+          "session-golden-marked-keep"
+        ],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 1,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [
@@ -1799,6 +2606,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -1873,6 +2695,67 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 1,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 1,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [
+          "session-golden-parent"
+        ],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 1,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [
@@ -1974,6 +2857,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -2036,6 +2934,67 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 2,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 1,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [
+          "session-golden-group-keep"
+        ],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 1,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [
@@ -2199,6 +3158,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -2282,6 +3256,65 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 1,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 0,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 0,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [
@@ -2371,6 +3404,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -2436,6 +3484,67 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 2,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 2,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 1
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 1
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 0,
+        "duplicate": 1
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [],
+        "duplicate": [
+          "session-golden-copy-b"
+        ]
+      },
+      "details": [],
+      "total": 1,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [
         {
@@ -2600,6 +3709,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 1
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -2662,6 +3786,67 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 1,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 1,
+          "onlyCloud": 1,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 1
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 1
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 0,
+        "duplicate": 1
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [],
+        "duplicate": [
+          "session-golden-dup-local"
+        ]
+      },
+      "details": [],
+      "total": 1,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [
         {
@@ -2828,6 +4013,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 1
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -2890,6 +4090,79 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 1,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 1,
+          "onlyCloud": 0,
+          "same": 0,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 1,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 1,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 0,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [
+          "session-golden-local-only"
+        ],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [],
+        "duplicate": []
+      },
+      "details": [
+        {
+          "id": "session-golden-local-only",
+          "projectId": "alpha",
+          "reason": "local"
+        }
+      ],
+      "total": 1,
+      "actionableTotal": 1
+    },
+    "skippedDetails": [
+      {
+        "id": "session-golden-local-only",
+        "projectId": "alpha",
+        "reason": "local"
+      }
+    ],
     "buckets": {
       "onlyLocal": [
         {
@@ -2979,6 +4252,23 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 1,
+        "localSkippedIds": [
+          "session-golden-local-only"
+        ],
+        "localModeCount": 1,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 1,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 0,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -3041,6 +4331,67 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 1,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [
+          "session-golden-format"
+        ],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 1,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [],
@@ -3130,6 +4481,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -3194,6 +4560,67 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 1,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [
+          "session-golden-version"
+        ],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 1,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [],
@@ -3283,6 +4710,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -3347,6 +4789,67 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 1,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [
+          "session-golden-alpha"
+        ],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 1,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [],
@@ -3436,6 +4939,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []
@@ -3498,6 +5016,67 @@
       "duplicates": 0
     },
     "pullOnlyProjects": [],
+    "byProject": [
+      {
+        "id": "alpha",
+        "pullOnly": false,
+        "toPush": 0,
+        "pullOnlyLocal": 0,
+        "counts": {
+          "onlyLocal": 0,
+          "onlyCloud": 0,
+          "same": 1,
+          "localAhead": 0,
+          "cloudAhead": 0,
+          "conflicts": 0,
+          "duplicates": 0
+        },
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        }
+      }
+    ],
+    "skipReasons": {
+      "counts": {
+        "pullOnly": 0,
+        "local": 0,
+        "parentMissing": 0,
+        "blank": 0,
+        "ownerBlocked": 0,
+        "ruleLocal": 0,
+        "guarded": 0,
+        "failure": 0,
+        "same": 1,
+        "duplicate": 0
+      },
+      "ids": {
+        "pullOnly": [],
+        "local": [],
+        "parentMissing": [],
+        "blank": [],
+        "ownerBlocked": [],
+        "ruleLocal": [],
+        "guarded": [],
+        "failure": [],
+        "same": [
+          "session-golden-same-version"
+        ],
+        "duplicate": []
+      },
+      "details": [],
+      "total": 1,
+      "actionableTotal": 0
+    },
+    "skippedDetails": [],
     "buckets": {
       "onlyLocal": [],
       "onlyCloud": [],
@@ -3587,6 +5166,21 @@
           "localMirrorProtected": 0
         },
         "localSkipped": 0,
+        "localSkippedIds": [],
+        "localModeCount": 0,
+        "parentMissingCount": 0,
+        "skipReasons": {
+          "pullOnly": 0,
+          "local": 0,
+          "parentMissing": 0,
+          "blank": 0,
+          "ownerBlocked": 0,
+          "ruleLocal": 0,
+          "guarded": 0,
+          "failure": 0,
+          "same": 1,
+          "duplicate": 0
+        },
         "blank": {
           "count": 0,
           "ids": []

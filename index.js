@@ -2000,6 +2000,10 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
       if (Array.isArray(result.push.pullOnlySkipped) && result.push.pullOnlySkipped.length > 0) {
         messages.push(`только приём (pull-only): отправка пропущена — ${result.push.pullOnlySkipped.join(', ')}`)
       }
+      // Задача 45: причина пропусков числом — «pull-only не отправляется: 10».
+      const hostSkipCounts = result.push.skipReasons?.counts ?? {}
+      if ((hostSkipCounts.pullOnly ?? 0) > 0) messages.push(`pull-only не отправляется: ${hostSkipCounts.pullOnly}`)
+      if ((hostSkipCounts.parentMissing ?? 0) > 0) messages.push(`субагентов ждут локального родителя: ${hostSkipCounts.parentMissing}`)
       if ((result.push.localMirrorProtected ?? 0) > 0) messages.push(`в зеркале защищено локальных копий: ${result.push.localMirrorProtected}`)
       if (result.push.profile !== undefined) messages.push(`профиль: записей ${result.push.profile.patchEntries ?? 0}`)
       if (result.push.profileError !== undefined) messages.push(`профиль не отправлен: ${result.push.profileError}`)
@@ -2134,8 +2138,26 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
     // P0-4: итог сверки импортированных логов с logHash (в панели и sync_status).
     verify: result.pull?.verify ?? null,
     pullOnlySkipped: result.push?.pullOnlySkipped,
+    // Задача 45: понятные числа и причины отправки («отправлено X из N»
+    // и «пропущено N: pull-only родитель / локальная по режиму / …»).
+    skipReasons: result.push?.skipReasons,
+    skippedDetails: result.push?.skippedDetails,
+    byProject: result.push?.byProject,
+    unsent: result.push?.unsent,
+    considered: result.push?.considered,
     push: result.push
-      ? { pushed: result.push.pushed, committed: result.push.committed, attachments: result.push.attachments?.added ?? 0, skippedLocal: skipped.pushSkippedLocal, localMirrorProtected: skipped.localMirrorProtected }
+      ? {
+          pushed: result.push.pushed,
+          committed: result.push.committed,
+          attachments: result.push.attachments?.added ?? 0,
+          skippedLocal: skipped.pushSkippedLocal,
+          localMirrorProtected: skipped.localMirrorProtected,
+          skipReasons: result.push.skipReasons,
+          skippedDetails: result.push.skippedDetails,
+          byProject: result.push.byProject,
+          unsent: result.push.unsent,
+          considered: result.push.considered,
+        }
       : null,
   }
   // Строка отчёта по группам: «групп: N, субагентов: M, сирот: K».

@@ -9,7 +9,7 @@
  */
 import { shortSessionId, formatBytesShort, formatMbValue } from './format.mjs';
 import { reserveStatusOf, reserveErrorText, storageDirtyOf, clampRetentionDays, clampBlankQuarantineHours } from './sync-card.mjs';
-import { summarizePlan } from './sync-summary.mjs';
+import { summarizePlan, summarizeSync, syncProjectLines, skipReasonsOf, skipReasonsText, SYNC_REASON_HINT } from './sync-summary.mjs';
 import { NOTIFY_PUSH_ROUTE, alertPushPayload, pushSyncAlert, resetAlertPushMemory } from './notify.mjs';
 
 /** Собрать объект exports.__test из ссылок модулей и hooks-подмен. */
@@ -153,6 +153,13 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
       // Сводка плана «Проверить» из сырого ответа /plan: тесты проверяют, что
       // «к отправке» считается по pushCounts, а pull-only идёт в пояснение.
       summarizePlan,
+      // Задача 45: сводка push с причинами («отправлено X из N · пропущено …»),
+      // строки по проектам и текст причин — тесты U1–U4.
+      summarizeSync,
+      syncProjectLines,
+      skipReasonsOf,
+      skipReasonsText,
+      SYNC_REASON_HINT,
       readSyncResult: () => store.getSnapshot().syncResult,
       setSyncBusy: (value) => {
         store.publish({ busy: typeof value === 'string' ? value : '' });
