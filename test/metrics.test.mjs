@@ -38,7 +38,7 @@ import {
   readRunRows,
 } from '../lib/metrics.mjs'
 
-const NOW = Date.parse('2026-12-02T09:00:00.000Z')
+const NOW = Date.now()
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
