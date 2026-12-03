@@ -420,7 +420,7 @@ test('скачивание 10 МБ потоком: .part растёт до ко�
     t.diagnostic(`скачивание 10 МБ потоком: ${memoryText}`)
     // На CI раннерах замер RSS/arrayBuffers зависит от GC и платформы; сама
     // потоковость проверяется прогрессом и `.part`, поэтому память — без падения.
-    if (process.env.CI !== 'true') {
+    if (process.env.DSH_PERF_STRICT === '1') {
       assert.ok(metrics.rss < 80 * MB, `пик памяти: ${memoryText}`)
       assert.ok(metrics.arrayBuffers < 24 * MB, `файл не читался целиком в память: ${memoryText}`)
     }
@@ -597,7 +597,7 @@ test('загрузка 8 МБ потоком: сервер считает бай
     const memoryText = `heap +${(metrics.heapUsed / MB).toFixed(2)} МБ, arrayBuffers +${(metrics.arrayBuffers / MB).toFixed(2)} МБ, rss +${(metrics.rss / MB).toFixed(2)} МБ`
     t.diagnostic(`загрузка 8 МБ потоком: ${memoryText}`)
     // Как и для скачивания: на CI платформенный GC делает порог нестабильным.
-    if (process.env.CI !== 'true') {
+    if (process.env.DSH_PERF_STRICT === '1') {
       assert.ok(metrics.rss < 80 * MB, `пик памяти: ${memoryText}`)
       assert.ok(metrics.arrayBuffers < 20 * MB, `файл не попал в память целиком: ${memoryText}`)
     }

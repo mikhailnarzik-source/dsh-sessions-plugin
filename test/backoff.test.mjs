@@ -29,6 +29,15 @@ import {
   registerBackoffFailure,
   registerBackoffSuccess,
 } from '../lib/backoff.mjs'
+import {
+  emptyAutomationState,
+  normalizeAutomationState,
+  readAutomationState,
+  readAutomationStateSync,
+  readSyncState,
+  writeAutomationState,
+  writeSyncState,
+} from '../lib/sync-state.mjs'
 
 // `random`, при котором jitter не меняет базовую паузу.
 const mid = () => 0.5
@@ -121,7 +130,7 @@ test('снимок backoff для /state: остаток паузы и nextAt', 
 // --- /state: состояние автоматизации видно панели --------------------------
 
 /** Временный DSH_HOME с настройками; плагин загружается в текущем процессе. */
-async function bootState({ autoSync }) {
+async function bootState({ autoSync, preState }) {
   const { apply } = await import('../index.js')
   const root = await mkdtemp(join(tmpdir(), 'dsh-backoff-state-'))
   const home = join(root, 'home')
@@ -138,6 +147,11 @@ async function bootState({ autoSync }) {
   config.projects = { alpha: { path: join(root, 'alpha'), title: 'alpha' } }
   await mkdir(join(root, 'alpha'), { recursive: true })
   await saveConfig(home, config)
+  // «Предыдущий запуск DSH»: state.json с сохранённым backoff/проектами.
+  if (preState !== undefined) {
+    await writeSyncState(home, preState)
+    await writeAutomationState(home, preState.automation)
+  }
   const previous = process.env.DSH_HOME
   process.env.DSH_HOME = home
   const routes = new Map()
@@ -217,4 +231,112 @@ test('снимок /state не меняет остальные поля automati
   } finally {
     await boot.dispose()
   }
+})
+
+// --- P2-3: персистентный backoff между перезапусками ------------------------
+
+test('persist backoff: ошибка сохраняется в state.json и читается после «перезапуска»', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-backoff-persist-'))
+  try {
+    const home = join(root, 'home')
+    await mkdir(join(home, 'dsh-sync'), { recursive: true })
+    const failed = registerBackoffFailure(emptyBackoff(), { message: 'network down', now: 1_000_000, random: mid })
+    await writeAutomationState(home, { state: 'backoff', backoff: failed, lastError: 'network down' })
+
+    // «Перезапуск»: новое чтение с диска (асинхронное и синхронное для старта).
+    const restored = await readAutomationState(home)
+    assert.equal(restored.state, 'backoff')
+    assert.equal(restored.backoff.attempts, 1)
+    assert.equal(restored.backoff.nextAt, 1_060_000, 'время повтора сохранено')
+    assert.equal(restored.lastError, 'network down')
+    const syncRestored = readAutomationStateSync(home)
+    assert.deepEqual(syncRestored, restored, 'синхронное чтение для старта плагина совпадает')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('persist backoff: busy не сохраняется как ошибка, успех сбрасывает паузу', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-backoff-busy-'))
+  try {
+    const home = join(root, 'home')
+    await mkdir(join(home, 'dsh-sync'), { recursive: true })
+    const failed = registerBackoffFailure(emptyBackoff(), { message: 'net', now: 5000, random: mid })
+    await writeAutomationState(home, { state: 'backoff', backoff: failed })
+    // Busy lock: счётчик/пауза не меняются — это не ошибка.
+    const busy = registerBackoffBusy(failed, { now: 6000 })
+    await writeAutomationState(home, { state: 'backoff', backoff: busy })
+    const afterBusy = await readAutomationState(home)
+    assert.equal(afterBusy.backoff.attempts, 1, 'busy не увеличил счётчик ошибок')
+    assert.equal(afterBusy.backoff.nextAt, 65_000, 'пауза не сдвинулась')
+
+    // Успех: лестница сбрасывается и на диске (0 попыток, повтора нет).
+    const reset = registerBackoffSuccess()
+    await writeAutomationState(home, { state: 'idle', backoff: reset, lastError: '' })
+    const afterSuccess = await readAutomationState(home)
+    assert.equal(afterSuccess.state, 'idle')
+    assert.equal(afterSuccess.backoff.attempts, 0)
+    assert.equal(afterSuccess.backoff.nextAt, 0)
+    assert.equal(afterSuccess.lastError, '')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('persist backoff: запись automation не теряет projects движка', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-backoff-merge-'))
+  try {
+    const home = join(root, 'home')
+    await mkdir(join(home, 'dsh-sync'), { recursive: true })
+    await writeSyncState(home, { version: 1, projects: { alpha: ['session-1', 'session-2'] } })
+    const failed = registerBackoffFailure(emptyBackoff(), { message: 'net', now: 1000, random: mid })
+    await writeAutomationState(home, { state: 'backoff', backoff: failed })
+    const state = await readSyncState(home)
+    assert.deepEqual(state.projects.alpha, ['session-1', 'session-2'], 'отправленные сессии целы')
+    // И обратно: движок, записывающий projects без automation, не стирает backoff.
+    await writeSyncState(home, { version: 1, projects: { alpha: ['session-1', 'session-2', 'session-3'] } })
+    const restored = await readAutomationState(home)
+    assert.equal(restored.backoff.attempts, 1, 'backoff сохранён при записи projects')
+    assert.deepEqual((await readSyncState(home)).projects.alpha.length, 3)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('persist backoff: /state после старта видит сохранённую паузу (как после перезапуска)', async () => {
+  const saved = registerBackoffFailure(emptyBackoff(), { message: 'mirror down', now: 10_000, random: mid })
+  const nextAt = Date.now() + 300_000
+  const boot = await bootState({
+    autoSync: { enabled: true, version: 2 },
+    preState: {
+      version: 1,
+      projects: {},
+      automation: { state: 'backoff', backoff: { ...saved, nextAt }, lastError: 'mirror down', at: 10_000 },
+    },
+  })
+  try {
+    const state = await boot.call('/api/dsh-sync/state')
+    assert.equal(state.status, 200)
+    assert.equal(state.body.automation.state, 'backoff', 'сохранённая пауза поднята при старте')
+    assert.equal(state.body.automation.backoff.attempts, 1)
+    assert.equal(state.body.automation.backoff.nextAt, nextAt, 'nextAt из state.json не потерян')
+    assert.equal(state.body.automation.backoff.lastError, 'mirror down')
+    assert.ok(state.body.automation.backoff.retryInMs > 0)
+  } finally {
+    await boot.dispose()
+  }
+})
+
+test('persist backoff: битые поля state.json не ломают восстановление', () => {
+  const restored = normalizeAutomationState({
+    state: 'running',
+    backoff: { attempts: 'abc', delayMs: -5, nextAt: 'x', lastError: 42 },
+    at: 'nope',
+  })
+  assert.equal(restored.state, 'idle', 'running после перезапуска — idle')
+  assert.equal(restored.backoff.attempts, 0)
+  assert.equal(restored.backoff.nextAt, 0)
+  assert.equal(restored.backoff.lastError, '')
+  assert.deepEqual(normalizeAutomationState(null), undefined)
+  assert.deepEqual(emptyAutomationState().backoff, emptyBackoff())
 })

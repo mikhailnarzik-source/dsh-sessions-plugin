@@ -144,7 +144,7 @@ import { hasChanges, setAuthToken } from './lib/git.mjs'
 import { MIRROR_BUSY_CODE, mirrorLockBusy, withMirrorLock } from './lib/mirror-write.mjs'
 import { collectOnboarding } from './lib/onboarding.mjs'
 import { SNAPSHOT_TTL_MS, createStateSnapshot, fileSignature } from './lib/state-snapshot.mjs'
-import { STATE_FILE } from './lib/sync-state.mjs'
+import { STATE_FILE, readAutomationStateSync, writeAutomationState } from './lib/sync-state.mjs'
 
 export const name = 'dsh-sync'
 // sessionPersistence даёт список сессий с путями к логам: обходим каталог
@@ -285,6 +285,12 @@ const automation = {
   ownerNoticeShown: false,
   ownerSettled: new Set(),
   ownerAssignedLast: 0,
+  // P2-3: снимок последнего сохранённого backoff — чтобы не писать state.json
+  // на каждом такте, когда ничего не изменилось.
+  persistedSnapshot: '',
+  persistPending: false,
+  // Восстановлен ли сохранённый backoff из state.json (один раз за процесс).
+  stateRestored: false,
 }
 
 /** Кеш сетевого опроса зеркала (ls-remote дорогой). */
@@ -322,6 +328,73 @@ function noteAutomationRun(record) {
   if (!automation.running) automation.state = 'idle'
 }
 
+// --- P2-3: персистентный backoff между перезапусками ------------------------
+
+/** Ключ снимка: состояние «running» на диск не сохраняется (это прошлый процесс). */
+function automationPersistKey() {
+  return JSON.stringify({
+    state: automation.state === 'running' ? 'idle' : automation.state,
+    backoff: automation.backoff,
+    lastError: automation.lastError,
+  })
+}
+
+/**
+ * Восстановить backoff/состояние автоматизации после перезапуска DSH.
+ *
+ * Пауза после серии ошибок переживает рестарт: иначе DSH, перезапускаемый
+ * каждую минуту, «долбил» бы недоступное зеркало без backoff. `running`
+ * восстанавливается как `idle` — выполнявшегося процесса уже нет.
+ */
+export function restoreAutomationState(home = dshHome()) {
+  let restored
+  try {
+    restored = readAutomationStateSync(home)
+  } catch {
+    return undefined
+  }
+  if (restored === undefined) return undefined
+  automation.backoff = restored.backoff
+  automation.lastError = restored.lastError
+  automation.state = restored.state
+  automation.persistedSnapshot = JSON.stringify({
+    state: automation.state,
+    backoff: automation.backoff,
+    lastError: automation.lastError,
+  })
+  return restored
+}
+
+/**
+ * Сохранить state/backoff автоматизации в `dsh-sync/state.json`.
+ *
+ * Пишем только при изменении снимка (иначе каждый минутный такт писал бы
+ * файл), ошибка записи не влияет на саму синхронизацию.
+ */
+export async function persistAutomationState(home = dshHome()) {
+  const key = automationPersistKey()
+  if (key === automation.persistedSnapshot) return automation.persistedSnapshot
+  if (automation.persistPending) return automation.persistedSnapshot
+  automation.persistPending = true
+  try {
+    const saved = await writeAutomationState(home, {
+      state: automation.state === 'running' ? 'idle' : automation.state,
+      backoff: automation.backoff,
+      lastError: automation.lastError,
+    })
+    automation.persistedSnapshot = JSON.stringify({
+      state: saved.state,
+      backoff: saved.backoff,
+      lastError: saved.lastError,
+    })
+  } catch {
+    // state.json — вспомогательные данные, сбой записи не отменяет синхронизацию
+  } finally {
+    automation.persistPending = false
+  }
+  return automation.persistedSnapshot
+}
+
 /**
  * Итог запуска для панели: состояние машины, backoff и центр конфликтов.
  *
@@ -331,6 +404,8 @@ function noteAutomationRun(record) {
  */
 async function finalizeRunOutcome(home, config, record) {
   noteAutomationRun(record)
+  // Backoff/состояние переживают перезапуск: сохраняем после каждого прогона.
+  void persistAutomationState(home)
   try {
     const details = Array.isArray(record?.conflictDetails)
       ? record.conflictDetails
@@ -2905,6 +2980,12 @@ async function autoTick(ctx) {
   automation.lastTickAt = Date.now()
 
   const home = dshHome()
+  // Первый такт после старта: поднимаем сохранённую паузу, чтобы перезапуск
+  // DSH не обнулял backoff и не «долбил» недоступное зеркало.
+  if (automation.stateRestored !== true) {
+    restoreAutomationState(home)
+    automation.stateRestored = true
+  }
   let config
   try {
     config = await loadConfig(home)
@@ -2916,12 +2997,14 @@ async function autoTick(ctx) {
     // Автосинхронизация выключена в настройках — машина состояний «paused»,
     // фоновых попыток нет.
     automation.state = 'paused'
+    void persistAutomationState(home)
     return
   }
   // Пауза после ошибки pull/push (экспоненциальный backoff): такт пропускаем,
   // ручные действия маршрут /run не блокируются — они вызывают runSync напрямую.
   if (Number(automation.backoff.nextAt ?? 0) > Date.now()) {
     automation.state = 'backoff'
+    void persistAutomationState(home)
     return
   }
 
@@ -3012,6 +3095,8 @@ async function autoTick(ctx) {
     if (automation.state === 'running') {
       automation.state = Number(automation.backoff.nextAt ?? 0) > Date.now() ? 'backoff' : 'idle'
     }
+    // Итоговое состояние/backoff такта сохраняем для следующего запуска DSH.
+    void persistAutomationState(home)
   }
 }
 
@@ -5546,6 +5631,20 @@ export async function flushOutboxCycle(ctx, options = {}) {
 /** Включить фоновую синхронизацию: первый такт через 10 с, дальше раз в минуту. */
 function startAutomation(ctx) {
   automation.enabled = true
+  // Чистое состояние на старте плагина: дальше поднимаем сохранённый backoff.
+  automation.state = 'idle'
+  automation.running = false
+  automation.backoff = emptyBackoff()
+  automation.lastError = ''
+  automation.persistedSnapshot = ''
+  // P2-3: до первого такта поднимаем сохранённые state/backoff — перезапуск
+  // DSH не должен обнулять паузу после ошибок и «долбить» зеркало.
+  try {
+    restoreAutomationState(dshHome())
+  } catch {
+    // state.json недоступен — стартуем с чистого состояния
+  }
+  automation.stateRestored = true
   void ensureProjectDefaults(ctx).catch(() => {})
   ctx.effect(() => {
     const initial = setTimeout(() => {
