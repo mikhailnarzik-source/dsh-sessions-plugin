@@ -30,6 +30,7 @@ import {
   sameEntryNameIgnoringCase,
 } from '../lib/unicode-fs.mjs'
 import { matchProjectPath, projectNameKey } from '../lib/mirror-meta.mjs'
+import { samePath } from '../lib/format.mjs'
 
 // --- помощники --------------------------------------------------------------
 
@@ -272,4 +273,19 @@ test('S-5: пустые и нестроковые входы не ломают �
   assert.equal(matchProjectPath('', '', ['/x/y']), undefined)
   assert.equal(matchProjectPath('p', 'P', []), undefined)
   assert.equal(matchProjectPath('p', 'P', [undefined, null, '', '/']), undefined)
+})
+
+test('samePath: APFS-регистронезависимость учитывается (если ФС нечувствительна)', { skip: process.platform === 'win32' }, () => {
+  const prev = process.env[FS_CASE_ENV]
+  try {
+    process.env[FS_CASE_ENV] = '1'
+    assert.equal(isCaseInsensitiveFs(), true)
+    assert.equal(samePath('/Users/me/CaseName', '/Users/me/casename'), true)
+    process.env[FS_CASE_ENV] = '0'
+    assert.equal(isCaseInsensitiveFs(), false)
+    assert.equal(samePath('/Users/me/CaseName', '/Users/me/casename'), false)
+  } finally {
+    if (prev === undefined) delete process.env[FS_CASE_ENV]
+    else process.env[FS_CASE_ENV] = prev
+  }
 })
