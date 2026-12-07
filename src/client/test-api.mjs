@@ -8,7 +8,7 @@
  * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
  */
 import { shortSessionId, formatBytesShort, formatMbValue } from './format.mjs';
-import { automationStateLine, formatRetryDelay, reserveStatusOf, reserveErrorText, storageDirtyOf, clampRetentionDays, clampBlankQuarantineHours } from './sync-card.mjs';
+import { automationStateLine, formatRetryDelay, reserveStatusOf, reserveErrorText, storageDirtyOf, draftFromConfig, clampRetentionDays, clampBlankQuarantineHours } from './sync-card.mjs';
 import { conflictActionNeedsConfirm, conflictKeyOf, conflictKindLabel, conflictResolutionLabel } from './sections.mjs';
 import { summarizePlan, summarizeSync, syncProjectLines, skipReasonsOf, skipReasonsText, SYNC_REASON_HINT } from './sync-summary.mjs';
 import { NOTIFY_PUSH_ROUTE, alertPushPayload, pushSyncAlert, resetAlertPushMemory } from './notify.mjs';
@@ -182,6 +182,9 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
         store.publish({ busy: typeof value === 'string' ? value : '' });
       },
       storageDirtyOf,
+      // P1: чистый черновик «Хранилища» из /state — backend webdav/yandex не
+      // схлопывается в git, секретов в черновике нет (только флаги).
+      draftFromConfig,
       // «Хранить вложения в облаке (дней)»: clamp 0–3650 для headless-тестов поля.
       clampRetentionDays,
       // P1-4: «Убирать пустые сессии через (часов)» — clamp 0–8760.

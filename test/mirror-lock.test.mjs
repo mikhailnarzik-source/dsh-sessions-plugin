@@ -70,9 +70,9 @@ async function deadPid() {
   return result.pid
 }
 
-function runNode(args) {
+function runNode(args, env) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env })
     const pid = child.pid
     let stdout = ''
     let stderr = ''
@@ -466,12 +466,12 @@ test('маршруты-писатели: занятый лок — busy без �
     try {
       const busyExpected = [
         ['/api/dsh-sync/restore', { ids: ['session-lock-1'] }, 409],
-        ['/api/dsh-sync/session-mode', { id: 'session-lock-1', mode: 'cloud' }, 200],
+        ['/api/dsh-sync/session-mode', { id: 'session-lock-1', mode: 'cloud' }, 409],
         ['/api/dsh-sync/session-cloud-copy', { id: 'session-lock-1', confirm: true }, 409],
         ['/api/dsh-sync/duplicates/quarantine', { confirm: true }, 409],
         ['/api/dsh-sync/local-only-migration', { confirm: true }, 409],
         ['/api/dsh-sync/profile/apply', { action: 'apply' }, 409],
-        ['/api/dsh-sync/prune', { confirm: true }, 500],
+        ['/api/dsh-sync/prune', { confirm: true }, 409],
         ['/api/dsh-sync/plan', { action: 'plan' }, 200],
       ]
       for (const [path, payload, status] of busyExpected) {
@@ -558,4 +558,73 @@ test('lock: общий каталог лока у host и child — <DSH_HOME>/d
   const home = join(tmpdir(), 'dsh-mirror-lock-dir')
   assert.equal(mirrorStateDir(home), join(home, 'dsh-sync'))
   assert.equal(join(mirrorStateDir(home), 'sync.lock'), join(home, 'dsh-sync', 'sync.lock'))
+})
+
+// --- 5. CLI под общим локом -------------------------------------------------
+// Аудит 1.1.40 (engine P1-1): пишущие CLI-команды должны идти под тем же
+// mirror-локом, что host и child, иначе `dsh-sync push` из терминала пишет в
+// зеркало одновременно с фоновой синхронизацией.
+
+const CLI_PATH = fileURLToPath(new URL('../cli.mjs', import.meta.url))
+
+test('cli.mjs: пишущие команды обёрнуты в withMirrorLock', async () => {
+  const source = await readFile(new URL('../cli.mjs', import.meta.url), 'utf8')
+  assert.match(source, /import \{ withMirrorLock \} from '\.\/lib\/mirror-write\.mjs'/, 'тот же лок, что у host')
+  // withCliLock добавляет префикс cli: и зовёт withMirrorLock для действия.
+  assert.match(source, /withMirrorLock\(dshHome, `cli:\$\{action\}`/, 'withCliLock использует общий лок')
+  for (const action of [
+    'push', 'pull', 'prune', 'restore', 'delete',
+    'device-forget', 'secondary-prune', 'prune-attachments', 'compact', 'rules-owners',
+  ]) {
+    assert.ok(source.includes(`withCliLock(dshHome, '${action}'`), `есть обёртка ${action}`)
+  }
+  // Вложенных сырых acquireLock в CLI нет: только withMirrorLock.
+  assert.equal(source.includes('acquireLock('), false, 'CLI не берёт лок напрямую')
+})
+
+test('CLI: занятый лок — понятный отказ exit 75, действие не начинается', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-mirror-lock-cli-'))
+  const home = join(root, 'home')
+  const projectPath = join(root, 'work', 'alpha')
+  const repoDir = join(root, 'mirror')
+  await mkdir(home, { recursive: true })
+  await mkdir(projectPath, { recursive: true })
+  await mkdir(repoDir, { recursive: true })
+  const base = defaultConfig(home)
+  const config = {
+    ...base,
+    backend: 'folder',
+    repoDir,
+    deviceId: 'device-cli-lock',
+    profile: { enabled: false, autoApply: false },
+    workspace: { enabled: false },
+    autoSync: { ...base.autoSync, enabled: false },
+  }
+  config.projects = { alpha: { path: projectPath, title: 'alpha' } }
+  await saveConfig(home, config)
+  const holder = await acquireLock(mirrorStateDir(home), 'child:push')
+  try {
+    const env = { ...process.env, DSH_SYNC_CLI_LOCK_WAIT_MS: '120' }
+    const push = await runNode([CLI_PATH, 'push', '--home', home], env)
+    assert.equal(push.code, 75, `push: exit 75 (зеркало занято), stdout: ${push.stdout} stderr: ${push.stderr}`)
+    assert.match(`${push.stdout}${push.stderr}`, /занят|выполняется/i, 'понятное сообщение об отказе')
+    assert.match(push.stdout, /ничего не изменено/i, 'сказано, что ничего не изменено')
+    assert.equal(existsSync(lockDirOf(home)), true, 'чужой лок остался на месте')
+    assert.equal(existsSync(join(repoDir, 'sessions')), false, 'push не начал писать в зеркало')
+  } finally {
+    await holder.release()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('CLI: неизвестный флаг — exit 2 до любого действия', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-mirror-lock-cli-flag-'))
+  try {
+    const result = await runNode([CLI_PATH, '--confrim', 'delete', 'some-id'], { ...process.env })
+    assert.equal(result.code, 2, 'неизвестный флаг — ошибка вызова')
+    assert.match(result.stderr, /неизвестный флаг --confrim/, 'флаг назван в ошибке')
+    assert.doesNotMatch(result.stdout, /удалено|перенесено/, 'действие не выполнялось')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

@@ -389,6 +389,56 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
       );
     }
 
+    /** Известные бэкенды: всё остальное (в том числе непонятное из /state) — git. */
+    const KNOWN_BACKENDS = ['git', 'folder', 'webdav', 'yandex'];
+
+    /**
+     * Черновик настроек «Хранилища» из сохранённого /state.
+     *
+     * `backend` берётся из `data.config.backend` как есть: раньше webdav и
+     * yandex схлопывались в git, и после перезагрузки страницы «Сохранить»
+     * молча переключало бэкенд на git. Секретов в /state нет — поля ввода
+     * всегда пустые, а факт «сохранён» показывают флаги `*Stored`.
+     */
+    export function draftFromConfig(config, data) {
+      const c = config ?? {};
+      const saved = c.secondary ?? {};
+      const live = data?.secondary ?? {};
+      return {
+        // P0: не схлопывать webdav/yandex в git.
+        backend: KNOWN_BACKENDS.includes(c.backend) ? c.backend : 'git',
+        branch: c.branch ?? 'main',
+        remote: c.remote ?? '',
+        repoDir: c.repoDir ?? '',
+        projectPath: c.projectPath ?? '',
+        projectId: c.projectId ?? '',
+        pullOnly: c.pullOnly === true,
+        attachments: c.attachments === true,
+        attachmentsRetentionDays: clampRetentionDays(c.attachmentsRetentionDays),
+        blankQuarantineHours: clampBlankQuarantineHours(c.blankQuarantineHours),
+        // A4: уведомления об ошибках синхронизации (default true).
+        alertsNotify: c.alerts?.notify !== false,
+        autoUpdate: c.autoUpdate === true,
+        // Секреты не приходят из /state: поля пустые, флаг — «есть в сейфе».
+        yandexToken: '',
+        yandexTokenStored: c.yandexTokenStored === true,
+        yandexPath: c.yandexPath ?? 'dsh-sync',
+        webdavLogin: c.webdavLogin ?? '',
+        webdavPassword: '',
+        webdavPasswordStored: c.webdavPasswordStored === true,
+        webdavPath: c.webdavPath ?? 'dsh-sync',
+        secondaryBackend: saved.backend ?? live.backend ?? 'none',
+        secondaryRemote: saved.remote ?? '',
+        secondaryLogin: saved.webdavLogin ?? '',
+        secondaryPassword: '',
+        secondaryPasswordStored: saved.passwordStored === true,
+        secondaryPath: saved.webdavPath ?? live.webdavPath ?? 'dsh-sync',
+        secondaryFolder: saved.folderDir ?? live.folderDir ?? '',
+        useExternal: c.useExternal !== false,
+      };
+    }
+
+
     /**
      * «Хранить вложения в облаке (дней)»: целое 0–3650, 0 — не хранить.
      * Пустое/нечисловое значение не сбрасывает настройку: возвращается
@@ -877,34 +927,10 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
 
         React.useEffect(() => {
           if (data?.config === undefined || touched) return;
-          setDraft({
-            backend: data.config.backend === 'folder' ? 'folder' : 'git',
-            branch: data.config.branch ?? 'main',
-            remote: data.config.remote ?? '',
-            repoDir: data.config.repoDir ?? '',
-            projectPath: data.config.projectPath ?? '',
-            projectId: data.config.projectId ?? '',
-            pullOnly: data.config.pullOnly === true,
-            attachments: data.config.attachments === true,
-            attachmentsRetentionDays: clampRetentionDays(data.config.attachmentsRetentionDays),
-            blankQuarantineHours: clampBlankQuarantineHours(data.config.blankQuarantineHours),
-            // A4: уведомления об ошибках синхронизации (default true).
-            alertsNotify: data.config.alerts?.notify !== false,
-            autoUpdate: data.config.autoUpdate === true,
-            yandexToken: data.config.yandexToken ?? '',
-            yandexPath: data.config.yandexPath ?? 'dsh-sync',
-            webdavLogin: data.config.webdavLogin ?? '',
-            webdavPassword: data.config.webdavPassword ?? '',
-            webdavPath: data.config.webdavPath ?? 'dsh-sync',
-            secondaryBackend: data.config.secondary?.backend ?? data.secondary?.backend ?? 'none',
-            secondaryRemote: data.config.secondary?.remote ?? '',
-            secondaryLogin: data.config.secondary?.webdavLogin ?? '',
-            secondaryPassword: '',
-            secondaryPath: data.config.secondary?.webdavPath ?? data.secondary?.webdavPath ?? 'dsh-sync',
-            secondaryFolder: data.config.secondary?.folderDir ?? data.secondary?.folderDir ?? '',
-            useExternal: data.config.useExternal !== false,
-          });
-        }, [data?.config?.remote, data?.config?.branch, data?.config?.projectPath, data?.config?.projectId, data?.config?.pullOnly, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.blankQuarantineHours, data?.config?.alerts?.notify, data?.config?.useExternal, touched]);
+          // Единый чистый маппинг: backend webdav/yandex не схлопывается в git,
+          // секретов из /state нет — только флаги «сохранён».
+          setDraft(draftFromConfig(data.config, data));
+        }, [data?.config?.remote, data?.config?.branch, data?.config?.backend, data?.config?.projectPath, data?.config?.projectId, data?.config?.pullOnly, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.blankQuarantineHours, data?.config?.alerts?.notify, data?.config?.useExternal, data?.config?.webdavLogin, data?.config?.webdavPath, data?.config?.yandexPath, data?.config?.webdavPasswordStored, data?.config?.yandexTokenStored, touched]);
 
         if (view === 'summary') {
           const status = data?.status;
@@ -1296,7 +1322,19 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             publish({ error: 'Настройки ещё загружаются — подождите пару секунд.' });
             return;
           }
-          const ok = await save({ ...draft, attachmentsRetentionDays: clampRetentionDays(draft.attachmentsRetentionDays), blankQuarantineHours: clampBlankQuarantineHours(draft.blankQuarantineHours) });
+          const payload = {
+            ...draft,
+            attachmentsRetentionDays: clampRetentionDays(draft.attachmentsRetentionDays),
+            blankQuarantineHours: clampBlankQuarantineHours(draft.blankQuarantineHours),
+          };
+          // Бэкенд отправляем только если его меняли: иначе сохранение формы
+          // молча переключит webdav/yandex на git (host сохраняет присланное).
+          if (String(payload.backend ?? '') === String(savedConfig?.backend ?? 'git')) delete payload.backend;
+          // Флаги «секрет сохранён» — только для отрисовки, не для записи.
+          delete payload.webdavPasswordStored;
+          delete payload.yandexTokenStored;
+          delete payload.secondaryPasswordStored;
+          const ok = await save(payload);
           if (ok) setTouched(false);
         };
 
@@ -1426,6 +1464,9 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                     placeholder: 'xxxx xxxx xxxx xxxx',
                     onChange: (event) => set({ webdavPassword: event.target.value }),
                   }),
+                  draft.webdavPasswordStored
+                    ? h('span', { style: S.hint }, 'Пароль сохранён в хранилище секретов — оставьте поле пустым, чтобы не менять.')
+                    : null,
                   h('span', { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } }, "Пароль приложения: Яндекс ID → Безопасность → Пароли приложений → создать для «Файлы»."),
                   h('span', { style: S.label }, 'Папка на Диске'),
                   h('input', {
@@ -1459,6 +1500,9 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
                     placeholder: 'y0_AgAAAA…',
                     onChange: (event) => set({ yandexToken: event.target.value }),
                   }),
+                  draft.yandexTokenStored
+                    ? h('span', { style: S.hint }, 'Токен сохранён в хранилище секретов — оставьте поле пустым, чтобы не менять.')
+                    : null,
                   h('span', { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } }, "OAuth-токен выдаётся приложению с доступом к диску: oauth.yandex.ru → «Создать приложение» → права на файлы."),
                   h('span', { style: S.label }, 'Папка на Диске'),
                   h('input', {

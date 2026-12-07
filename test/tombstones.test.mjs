@@ -105,8 +105,9 @@ test('удаление сессии доезжает до другого уст�
   }
 })
 
-test('вернувшаяся сессия снимает надгробие', async () => {
+test('вернувшаяся сессия снимает надгробие (явно включённый autoRestore)', async () => {
   const env = await makeEnvironment()
+  env.configA.deletions = { ...(env.configA.deletions ?? {}), autoRestore: true }
   const homeA = join(env.root, 'home-a')
   const id = `session-${randomUUID()}`
 

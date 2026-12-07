@@ -2079,3 +2079,37 @@ test('удаление файлов: созданные удаляются в к
   assert.ok(protectedUses.length >= 8, `files.protected во всех 8 локалях (${protectedUses.length})`)
   assert.match(source, /protectedFiles/, 'хост-поле protectedFiles читается')
 })
+// ---- P1 (task-107): черновик «Хранилища» из /state --------------------------
+test('P1: draftFromConfig не схлопывает webdav/yandex в git и не тащит секреты', () => {
+  const draftFromConfig = exported.__test.draftFromConfig
+  assert.equal(typeof draftFromConfig, 'function', 'чистый маппинг доступен тестам')
+
+  const webdav = draftFromConfig({
+    backend: 'webdav',
+    webdavLogin: 'narzik',
+    webdavPath: 'dsh-sync-backup',
+    webdavPasswordStored: true,
+    branch: 'main',
+  }, {})
+  assert.equal(webdav.backend, 'webdav', 'backend webdav сохранён')
+  assert.equal(webdav.webdavLogin, 'narzik')
+  assert.equal(webdav.webdavPath, 'dsh-sync-backup')
+  assert.equal(webdav.webdavPassword, '', 'пароля в черновике нет — только флаг')
+  assert.equal(webdav.webdavPasswordStored, true, 'флаг «пароль сохранён»')
+
+  const yandex = draftFromConfig({ backend: 'yandex', yandexPath: 'dsh', yandexTokenStored: true }, {})
+  assert.equal(yandex.backend, 'yandex', 'backend yandex сохранён')
+  assert.equal(yandex.yandexToken, '', 'токена в черновике нет')
+  assert.equal(yandex.yandexTokenStored, true)
+
+  assert.equal(draftFromConfig({ backend: 'folder' }, {}).backend, 'folder')
+  assert.equal(draftFromConfig({ backend: 'git' }, {}).backend, 'git')
+  assert.equal(draftFromConfig({ backend: 'неизвестно' }, {}).backend, 'git', 'неизвестный бэкенд — git')
+
+  // Черновик совпадает с сохранённым — бейджа «есть изменения» нет; смена
+  // backend делает карточку «грязной».
+  const saved = { backend: 'webdav', branch: 'main', webdavLogin: 'narzik', webdavPath: 'dsh-sync' }
+  const clean = draftFromConfig(saved, {})
+  assert.equal(exported.__test.storageDirtyOf(clean, saved), false, 'без изменений бейджа нет')
+  assert.equal(exported.__test.storageDirtyOf({ ...clean, backend: 'git' }, saved), true, 'смена backend — изменение')
+})

@@ -32,6 +32,8 @@ import { applyWorkspaceDefaults } from './lib/session-modes.mjs'
 import { formatVerifyReport, verifyMirror } from './lib/verify.mjs'
 import { recordRun, LAST_RUN_FILE } from './lib/history.mjs'
 import { migrateOwnerRules } from './lib/owner-rules.mjs'
+import { withMirrorLock } from './lib/mirror-write.mjs'
+import { writeFileAtomic } from './lib/atomic-write.mjs'
 import {
   GIT_HISTORY_WARNING,
   applyDeleteEverywhere,
@@ -42,25 +44,109 @@ import {
 } from './lib/delete-everywhere.mjs'
 
 const VALUE_FLAGS = new Set(['home', 'remote', 'repo', 'branch', 'path', 'title', 'project', 'backend', 'months', 'yandex-token', 'yandex-path', 'id'])
+/** Флаги-переключатели без значения: всё остальное с `--` — неизвестный флаг. */
+const BOOLEAN_FLAGS = new Set([
+  'dry-run', 'prune', 'no-prune', 'attachments', 'save', 'confirm', 'pull-only',
+  'all', 'json', 'apply', 'help', 'version',
+])
+/** Сколько ждём чужой лок в CLI, прежде чем честно отказать (мс). */
+const CLI_LOCK_WAIT_MS = (() => {
+  const raw = Number(process.env.DSH_SYNC_CLI_LOCK_WAIT_MS)
+  return Number.isFinite(raw) && raw >= 0 ? raw : 30_000
+})()
+/** Код выхода «зеркало занято другой операцией» (sysexits EX_TEMPFAIL). */
+const CLI_EXIT_BUSY = 75
+/** Код выхода «неизвестный флаг/команда» — ошибка вызова. */
+const CLI_EXIT_USAGE = 2
 
+/** Все известные команды CLI (для проверки и справки). */
+const KNOWN_COMMANDS = new Set([
+  'init', 'project', 'deleted', 'restore', 'plan', 'duplicates', 'prune', 'delete',
+  'delete-everywhere', 'secondary', 'rules', 'gc', 'push', 'pull', 'status', 'compact',
+  'repair', 'prune-attachments', 'device', 'diagnostics', 'verify', 'help', 'version',
+])
+
+/** Подписи-синонимы: `--dryrun` — то же, что `--dry-run`. */
+const FLAG_ALIASES = { dryrun: 'dry-run' }
+
+/**
+ * Разобрать argv с белым списком флагов.
+ *
+ * Раньше любой `--что-угодно` молча становился `opts['что-угодно']`: опечатка
+ * (`--dryrun`, `--conrim`) уходила в «ничего не изменено» или, хуже, в прогон
+ * без подтверждения. Теперь неизвестный флаг — ошибка вызова (exit 2), а
+ * значение берётся только у флагов с аргументом; пропущенное значение — тоже
+ * ошибка, а не `true`.
+ *
+ * @param {string[]} argv
+ * @returns {{ command: string, sub: string, rest: string[], opts: Record<string, any>, error: string }}
+ */
 function parseArgs(argv) {
   const opts = {}
   const positional = []
+  let error = ''
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === '--dry-run' || arg === '--prune' || arg === '--no-prune' || arg === '--attachments' || arg === '--save' || arg === '--confirm' || arg === '--pull-only') {
-      opts[arg.slice(2)] = true
-      continue
+    if (arg === '--') {
+      for (const rest of argv.slice(i + 1)) positional.push(rest)
+      break
     }
     if (arg.startsWith('--')) {
-      const key = arg.slice(2)
-      opts[key] = VALUE_FLAGS.has(key) ? argv[++i] : true
+      const raw = arg.slice(2)
+      const key = FLAG_ALIASES[raw] ?? raw
+      if (VALUE_FLAGS.has(key)) {
+        const value = argv[i + 1]
+        if (value === undefined || value.startsWith('--')) {
+          error = error || `флаг --${key} требует значения`
+          continue
+        }
+        opts[key] = value
+        i += 1
+        continue
+      }
+      if (!BOOLEAN_FLAGS.has(key)) {
+        error = error || `неизвестный флаг --${raw}`
+        continue
+      }
+      opts[key] = true
+      continue
+    }
+    if (arg.startsWith('-') && arg !== '-') {
+      error = error || `неизвестный флаг ${arg}`
       continue
     }
     positional.push(arg)
   }
-  return { command: positional[0], sub: positional[1], rest: positional.slice(2), opts }
+  const command = positional[0]
+  if (command !== undefined && !KNOWN_COMMANDS.has(command)) {
+    error = error || `неизвестная команда ${command}`
+  }
+  return { command, sub: positional[1], rest: positional.slice(2), opts, error }
 }
+
+/**
+ * Выполнить пишущее CLI-действие под межпроцессным локом зеркала.
+ *
+ * Тот же лок, что у host-маршрутов и child-синхронизации: CLI и панель не
+ * должны писать в зеркало одновременно. Занятый лок — понятный отказ с кодом
+ * EX_TEMPFAIL (75), действие не начинается. Вложенный вызов (команда сама
+ * внутри берёт лок) лок второй раз не берёт.
+ *
+ * @param {string} dshHome
+ * @param {string} action
+ * @param {() => Promise<any>} fn
+ */
+async function withCliLock(dshHome, action, fn) {
+  const result = await withMirrorLock(dshHome, `cli:${action}`, fn, { waitMs: CLI_LOCK_WAIT_MS })
+  if (result !== undefined && result !== null && result.busy === true) {
+    console.log(result.message ?? 'зеркало занято другой операцией — повторите через минуту')
+    console.log('ничего не изменено: дождитесь окончания синхронизации и повторите команду')
+    process.exitCode = CLI_EXIT_BUSY
+    return undefined
+  }
+  return result
+}
+
 
 function home(opts) {
   return resolveDshHome(opts.home)
@@ -80,7 +166,8 @@ async function cmdInit(opts) {
   if (opts['yandex-path']) config.yandexPath = String(opts['yandex-path']).trim()
   if (config.backend === 'yandex' && !config.repoDir) config.repoDir = join(dshHome, 'dsh-sync', 'yandex-cache')
   if (opts.attachments) config.attachments = true
-  if (config.backend !== 'folder') {
+  if (config.backend === 'git') {
+    // Только git-зеркало: облачные бэкенды держат в repoDir кеш без git.
     await ensureRepo({ repoDir: config.repoDir, branch: config.branch })
     if (config.remote) await setRemote(config.repoDir, config.remote)
   }
@@ -166,22 +253,26 @@ async function cmdDevice(sub, rest, opts) {
   const config = await loadConfig(dshHome)
   if (!config.repoDir || !existsSync(config.repoDir)) throw new Error('зеркало ещё не создано')
 
-  const remote = await createRemote(config)
-  await remote.sync()
-  const meta = await readMeta(config.repoDir)
-
   if (sub === 'forget') {
     const id = rest[0]
     if (!id) throw new Error('укажите id устройства: dsh-sync device forget <id>')
+    // Забывание устройства меняет метаданные зеркала и делает коммит — под локом.
+    return withCliLock(dshHome, 'device-forget', async () => {
+    const remote = await createRemote(config)
+    await remote.sync()
+    const meta = await readMeta(config.repoDir)
     for (const project of Object.values(meta.projects ?? {})) {
       if (project?.devices !== undefined) delete project.devices[id]
     }
     await writeMeta(config.repoDir, meta)
     const result = await remote.commit(`dsh-sync: forget device ${id}`)
     console.log(`устройство ${id} убрано из метаданных; коммит: ${result.committed ? 'создан' : 'нет изменений'}`)
-    return
+    })
   }
 
+  const remote = await createRemote(config)
+  await remote.sync()
+  const meta = await readMeta(config.repoDir)
   const devices = new Set()
   for (const project of Object.values(meta.projects ?? {})) {
     for (const id of Object.keys(project?.devices ?? {})) devices.add(id)
@@ -230,6 +321,8 @@ async function cmdCompact(opts) {
     return
   }
 
+  // Перезапись истории зеркала — только под общим локом.
+  return withCliLock(dshHome, 'compact', async () => {
   const rebased = await git(config.repoDir, ['rebase', '--onto', root, base, 'HEAD'], { allowFailure: true })
   if (rebased.code !== 0) {
     await git(config.repoDir, ['rebase', '--abort'], { allowFailure: true })
@@ -239,6 +332,7 @@ async function cmdCompact(opts) {
   await git(config.repoDir, ['gc', '--prune=now', '--quiet'], { allowFailure: true })
   console.log('история свёрнута. Чтобы обновить удалённый репозиторий, нужен force-push:')
   console.log(`  git -C "${config.repoDir}" push --force origin HEAD:${config.branch}`)
+  })
 }
 
 /**
@@ -276,6 +370,7 @@ async function cmdPruneAttachments(opts) {
   const references = await collectAttachmentReferences(sessions)
   console.log(`ссылок в сессиях: ${references.size}, сессий просмотрено: ${sessions.length}`)
 
+  const prune = async () => {
   const result = await pruneAttachments({
     home: dshHome,
     repoDir: config.repoDir,
@@ -290,6 +385,9 @@ async function cmdPruneAttachments(opts) {
     const commit = await remote.commit('dsh-sync: убраны неиспользуемые вложения')
     console.log(`зеркало: ${commit.committed ? 'коммит создан' : 'без изменений'}`)
   }
+  }
+  // Сухой прогон ничего не пишет — лок не нужен.
+  return opts['dry-run'] ? prune() : withCliLock(dshHome, 'prune-attachments', prune)
 }
 
 async function cmdRepair(opts) {
@@ -305,12 +403,18 @@ async function cmdRepair(opts) {
       const bytes = await readFile(session.path)
       const result = repairLog(bytes)
       if (result.changed > 0) {
-        if (!opts['dry-run']) await writeFile(session.path, result.bytes)
+        if (!opts['dry-run']) {
+          // Не writeFile поверх лога: обрыв посреди записи испортил бы сессию.
+          // Атомарная запись + бэкап прежней версии `<лог>.bak-last`.
+          const written = await writeFileAtomic(session.path, result.bytes, { backup: true })
+          if (written?.backupPath) console.log(`  ${session.id}: бэкап ${written.backupPath}`)
+        }
         fixed += 1
         console.log(`  ${session.id}: исправлено событий ${result.changed}${opts['dry-run'] ? ' (сухой прогон)' : ''}`)
       }
     } catch (error) {
       console.log(`  ${session.id}: не удалось проверить (${error instanceof Error ? error.message : String(error)})`)
+      if (!opts['dry-run']) process.exitCode = 1
     }
   }
 
@@ -405,6 +509,8 @@ async function cmdRestore(sub, rest, opts) {
   const config = await loadConfig(dshHome)
   const ids = opts.all === true ? undefined : [sub, ...rest].filter(value => typeof value === 'string' && value !== '')
   if (opts.all !== true && ids.length === 0) throw new Error('укажите id сессии или --all')
+  // Восстановление пишет локальные логи, надгробия и зеркало — под общим локом.
+  return withCliLock(dshHome, 'restore', async () => {
   const remote = await createRemote(config)
   if (config.backend === 'git' && existsSync(config.repoDir)) {
     const clean = !(await hasChanges(config.repoDir))
@@ -436,6 +542,7 @@ async function cmdRestore(sub, rest, opts) {
     }
     console.log('перезапустите DSH, чтобы сессии появились в списке')
   }
+  })
 }
 
 /** Подписи семи корзин плана — те же, что в интерфейсе. */
@@ -508,6 +615,7 @@ async function cmdPrune(sub, rest, opts) {
   const config = await loadConfig(dshHome)
   if (Object.keys(config.projects).length === 0) throw new Error('проекты не настроены: dsh-sync project add <id> --path <путь>')
   const ids = rest.filter(id => typeof id === 'string' && id.trim() !== '')
+  return withCliLock(dshHome, 'prune', async () => {
   const result = await applyDeletions({
     home: dshHome,
     config,
@@ -541,6 +649,7 @@ async function cmdPrune(sub, rest, opts) {
   } else if (result.message !== undefined) {
     console.log(result.message)
   }
+  })
 }
 
 /**
@@ -606,7 +715,10 @@ async function cmdRules(sub, rest, opts) {
     throw new Error('проекты не настроены: dsh-sync project add <id> --path <путь>')
   }
   const apply = opts.apply === true || opts.confirm === true
-  const result = await migrateOwnerRules({ home: dshHome, config, apply })
+  // `--apply` пишет правила и копию в зеркало — под общим локом; план только читает.
+  const migrate = () => migrateOwnerRules({ home: dshHome, config, apply })
+  const result = apply ? await withCliLock(dshHome, 'rules-owners', migrate) : await migrate()
+  if (result === undefined) return
   if (opts.json === true) {
     console.log(JSON.stringify(result))
     return
@@ -833,6 +945,9 @@ async function cmdDelete(sub, rest, opts) {
     if (plan.ok === true && plan.ids.length > 0) console.log('\nприменить: dsh-sync delete <id...> --confirm')
     return
   }
+  // «Удалить навсегда» меняет локальные копии, метки и зеркало — под общим
+  // локом, чтобы не пересечься с синхронизацией.
+  return withCliLock(dshHome, 'delete', async () => {
   const report = await applyDeleteEverywhere({
     home: dshHome,
     config,
@@ -849,6 +964,7 @@ async function cmdDelete(sub, rest, opts) {
     printDeleteReport(report, {})
   }
   if (report.ok !== true && report.busy !== true && report.code !== 'confirm-required') process.exitCode = 1
+  })
 }
 
 /**
@@ -898,6 +1014,8 @@ async function cmdSecondary(sub, rest, opts) {
     console.log('\nприменить: dsh-sync secondary prune --confirm')
     return
   }
+  // Чистка резерва меняет каталоги и метаданные зеркала — под общим локом.
+  return withCliLock(dshHome, 'secondary-prune', async () => {
   const report = await applySecondaryPrune({
     home: dshHome,
     config,
@@ -922,78 +1040,13 @@ async function cmdSecondary(sub, rest, opts) {
     for (const warning of report.warnings ?? []) console.log(`внимание: ${warning}`)
   }
   if (report.ok !== true && report.busy !== true) process.exitCode = 1
+  })
 }
 
-async function main() {
-  const { command, sub, rest, opts } = parseArgs(process.argv.slice(2))
-  const dshHome = home(opts)
-
-  if (command === 'init') return cmdInit(opts)
-  if (command === 'project') return cmdProject(sub, rest, opts)
-  if (command === 'deleted') return cmdDeleted(opts)
-  if (command === 'restore') return cmdRestore(sub, rest, opts)
-  if (command === 'plan') return cmdPlan(opts)
-  if (command === 'duplicates') return cmdDuplicates(opts)
-  if (command === 'prune') return cmdPrune(sub, rest, opts)
-  if (command === 'delete' || command === 'delete-everywhere') return cmdDelete(sub, rest, opts)
-  if (command === 'secondary') return cmdSecondary(sub, rest, opts)
-  if (command === 'rules') return cmdRules(sub, rest, opts)
-  if (command === 'gc') return cmdGc(opts)
-
-  if (command === 'push' || command === 'pull') {
-    const config = await loadConfig(dshHome)
-    if (Object.keys(config.projects).length === 0) throw new Error('проекты не настроены: dsh-sync project add <id> --path <путь>')
-    if (command === 'push') {
-      // `--dry-run` показывает тот же план, что и `dsh-sync plan` (общий модуль
-      // планирования, ничего не меняется и не удаляется), плюс строку «к
-      // отправке»: push шлёт только writable-проекты, pull-only пропускается.
-      if (opts['dry-run']) return cmdPlan(opts, { pushDryRun: true })
-      // push ничего не удаляет из зеркала: только добавляет и обновляет.
-      const result = await push({ home: dshHome, config, project: opts.project, prune: opts['no-prune'] ? false : true })
-      console.log(`отправлено сессий: ${result.pushed}`)
-      console.log(`удалено в зеркале: ${result.removed}`)
-      if (Array.isArray(result.pullOnlySkipped) && result.pullOnlySkipped.length > 0) {
-        console.log(`только приём (pull-only), не отправлено: ${result.pullOnlySkipped.join(', ')}`)
-      }
-      const skippedDeletions = result.skippedDeletions?.removed ?? 0
-      if (skippedDeletions > 0) {
-        console.log(`удалений ждёт подтверждения: ${skippedDeletions} (ничего не удалено)`)
-        console.log('посмотреть план: dsh-sync plan; применить: dsh-sync prune --confirm')
-      }
-      if (result.attachments) {
-        console.log(`вложений добавлено: ${result.attachments.added} (${(result.attachments.bytes / 1048576).toFixed(1)} MB)`)
-      }
-      console.log(`коммит: ${result.committed ? 'да' : 'нет изменений'}, push: ${result.pushedToRemote ? 'да' : 'нет'}`)
-      return
-    }
-    const result = await pull({ home: dshHome, config, project: opts.project, dryRun: opts['dry-run'] === true })
-    console.log(`импортировано: ${result.imported}`)
-    console.log(`обновлено:     ${result.updated}`)
-    console.log(`конфликтов:    ${result.conflicts}`)
-    console.log(`без изменений: ${result.unchanged}, локально новее: ${result.ahead}, открыто: ${result.locked}`)
-  if ((result.deleted ?? 0) > 0) console.log(`удалено по отметкам других устройств: ${result.deleted}`)
-    if (result.attachments) console.log(`вложений восстановлено: ${result.attachments.restored}`)
-    for (const fork of result.forkIds ?? []) console.log(`  fork: ${fork.from} → ${fork.to}`)
-    if (result.unknownProjects.length > 0) {
-      console.log(`\nв зеркале есть проекты, не настроенные здесь: ${result.unknownProjects.join(', ')}`)
-      console.log('добавьте их: dsh-sync project add <id> --path <локальный путь>')
-    }
-    if (result.imported + result.updated + result.conflicts > 0 && !opts['dry-run']) {
-      console.log('\nперезапустите DSH, чтобы новые сессии появились в списке')
-    }
-    return
-  }
-
-  if (command === 'status') return cmdStatus(opts)
-  if (command === 'compact') return cmdCompact(opts)
-  if (command === 'repair') return cmdRepair(opts)
-  if (command === 'prune-attachments') return cmdPruneAttachments(opts)
-  if (command === 'device') return cmdDevice(sub, rest, opts)
-  if (command === 'diagnostics') return cmdDiagnostics(opts)
-  if (command === 'verify') return cmdVerify(opts)
-
+/** Справка CLI: список команд и общих флагов. */
+function printUsage() {
   console.log('использование:')
-  console.log('  dsh-sync init --backend git|folder --repo <каталог> [--remote <git-url>] [--branch main]')
+  console.log('  dsh-sync init --backend git|folder|yandex|webdav --repo <каталог> [--remote <git-url>] [--branch main]')
   console.log('  dsh-sync project add <id> --path <локальный путь> [--title <название>] [--pull-only]')
   console.log('  dsh-sync project list | remove <id> — --pull-only: проект только принимается')
   console.log('  dsh-sync status')
@@ -1018,13 +1071,110 @@ async function main() {
   console.log('  dsh-sync gc [--apply] [--json] — старые бэкапы и карантин по сроку (без --apply — план)')
   console.log('')
   console.log('общие ключи: --home <каталог DSH> (по умолчанию $DSH_HOME или ~/.dsh)')
+  console.log('пишущие команды берут общий лок зеркала: если синхронизация идёт,')
+  console.log('команда ждёт и при занятости выходит с кодом 75 (EX_TEMPFAIL), ничего не меняя')
   console.log('')
   console.log('примеры:')
   console.log('  dsh-sync init --backend git --remote git@github.com:me/dsh-sessions.git')
   console.log('  dsh-sync init --backend folder --repo "C:\\Users\\me\\YandexDisk\\dsh-sync"')
   console.log('  dsh-sync project add myproject --path "C:\\work\\my-project"')
   console.log('  dsh-sync project add harness --path "J:\\Harness" --pull-only')
-  process.exitCode = 2
+}
+
+async function main() {
+  const { command, sub, rest, opts, error } = parseArgs(process.argv.slice(2))
+  const dshHome = home(opts)
+
+  // Ошибка вызова (неизвестный флаг/команда): ничего не запускаем, exit 2.
+  if (error !== '') {
+    console.error(`ошибка: ${error}`)
+    if (command === undefined || command === 'help') printUsage()
+    else console.error('подсказка: dsh-sync help')
+    process.exitCode = CLI_EXIT_USAGE
+    return
+  }
+  if (opts.help === true || command === 'help') {
+    printUsage()
+    return
+  }
+  if (opts.version === true || command === 'version') {
+    const packageJson = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'))
+    console.log(packageJson.version ?? 'неизвестно')
+    return
+  }
+
+  if (command === 'init') return cmdInit(opts)
+  if (command === 'project') return cmdProject(sub, rest, opts)
+  if (command === 'deleted') return cmdDeleted(opts)
+  if (command === 'restore') return cmdRestore(sub, rest, opts)
+  if (command === 'plan') return cmdPlan(opts)
+  if (command === 'duplicates') return cmdDuplicates(opts)
+  if (command === 'prune') return cmdPrune(sub, rest, opts)
+  if (command === 'delete' || command === 'delete-everywhere') return cmdDelete(sub, rest, opts)
+  if (command === 'secondary') return cmdSecondary(sub, rest, opts)
+  if (command === 'rules') return cmdRules(sub, rest, opts)
+  if (command === 'gc') return cmdGc(opts)
+
+  if (command === 'push' || command === 'pull') {
+    const config = await loadConfig(dshHome)
+    if (Object.keys(config.projects).length === 0) throw new Error('проекты не настроены: dsh-sync project add <id> --path <путь>')
+    if (command === 'push') {
+      // `--dry-run` показывает тот же план, что и `dsh-sync plan` (общий модуль
+      // планирования, ничего не меняется и не удаляется), плюс строку «к
+      // отправке»: push шлёт только writable-проекты, pull-only пропускается.
+      if (opts['dry-run']) return cmdPlan(opts, { pushDryRun: true })
+      // push ничего не удаляет из зеркала: только добавляет и обновляет.
+      // Под общим локом зеркала: CLI, панель и child-синхронизация не пишут вместе.
+      return withCliLock(dshHome, 'push', async () => {
+        const result = await push({ home: dshHome, config, project: opts.project, prune: opts['no-prune'] ? false : true })
+        console.log(`отправлено сессий: ${result.pushed}`)
+        console.log(`удалено в зеркале: ${result.removed}`)
+        if (Array.isArray(result.pullOnlySkipped) && result.pullOnlySkipped.length > 0) {
+          console.log(`только приём (pull-only), не отправлено: ${result.pullOnlySkipped.join(', ')}`)
+        }
+        const skippedDeletions = result.skippedDeletions?.removed ?? 0
+        if (skippedDeletions > 0) {
+          console.log(`удалений ждёт подтверждения: ${skippedDeletions} (ничего не удалено)`)
+          console.log('посмотреть план: dsh-sync plan; применить: dsh-sync prune --confirm')
+        }
+        if (result.attachments) {
+          console.log(`вложений добавлено: ${result.attachments.added} (${(result.attachments.bytes / 1048576).toFixed(1)} MB)`)
+        }
+        console.log(`коммит: ${result.committed ? 'да' : 'нет изменений'}, push: ${result.pushedToRemote ? 'да' : 'нет'}`)
+      })
+    }
+    const runPull = async () => {
+      const result = await pull({ home: dshHome, config, project: opts.project, dryRun: opts['dry-run'] === true })
+      console.log(`импортировано: ${result.imported}`)
+      console.log(`обновлено:     ${result.updated}`)
+      console.log(`конфликтов:    ${result.conflicts}`)
+      console.log(`без изменений: ${result.unchanged}, локально новее: ${result.ahead}, открыто: ${result.locked}`)
+      if ((result.deleted ?? 0) > 0) console.log(`удалено по отметкам других устройств: ${result.deleted}`)
+      if (result.attachments) console.log(`вложений восстановлено: ${result.attachments.restored}`)
+      for (const fork of result.forkIds ?? []) console.log(`  fork: ${fork.from} → ${fork.to}`)
+      if (result.unknownProjects.length > 0) {
+        console.log(`\nв зеркале есть проекты, не настроенные здесь: ${result.unknownProjects.join(', ')}`)
+        console.log('добавьте их: dsh-sync project add <id> --path <локальный путь>')
+      }
+      if (result.imported + result.updated + result.conflicts > 0 && !opts['dry-run']) {
+        console.log('\nперезапустите DSH, чтобы новые сессии появились в списке')
+      }
+    }
+    // `pull --dry-run` только читает — лок не нужен и не мешает идущей синхронизации.
+    if (opts['dry-run']) return runPull()
+    return withCliLock(dshHome, 'pull', runPull)
+  }
+
+  if (command === 'status') return cmdStatus(opts)
+  if (command === 'compact') return cmdCompact(opts)
+  if (command === 'repair') return cmdRepair(opts)
+  if (command === 'prune-attachments') return cmdPruneAttachments(opts)
+  if (command === 'device') return cmdDevice(sub, rest, opts)
+  if (command === 'diagnostics') return cmdDiagnostics(opts)
+  if (command === 'verify') return cmdVerify(opts)
+
+  printUsage()
+  process.exitCode = CLI_EXIT_USAGE
 }
 
 main().catch((error) => {

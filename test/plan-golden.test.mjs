@@ -118,12 +118,12 @@ test('формат плана: поля, корзины и записи удал
 
     assert.deepEqual(Object.keys(plan).sort(), [
       'action', 'at', 'blank', 'buckets', 'byProject', 'counts', 'deletionCount',
-      'deletionIds', 'deletions', 'duplicateCount', 'duplicates', 'durationMs',
+      'deletionIds', 'deletions', 'duplicateCount', 'duplicates', 'durationMs', 'fastPath',
       'groups', 'hasChanges', 'known', 'localSkipped', 'message', 'mode', 'ok',
       'projects', 'pullOnlyCounts', 'pullOnlyProjects', 'pushCounts', 'pushSizes',
       'readOnly', 'requireConfirmation', 'sizes', 'skipReasons', 'skippedDetails',
       'subagents', 'unknownProjects', 'warnings',
-    ].sort(), 'состав полей плана не изменился (задача 45 добавила byProject/skipReasons/skippedDetails)')
+    ].sort(), 'состав полей плана не изменился (задача 45 добавила byProject/skipReasons/skippedDetails; P1 — fastPath)')
 
     assert.deepEqual(Object.keys(plan.buckets), PLAN_BUCKETS, 'корзины в порядке интерфейса')
     assert.deepEqual(Object.keys(plan.counts), PLAN_BUCKETS)

@@ -344,7 +344,11 @@ test('restore одной сессии: карантин зеркала и лок
     assert.equal(afterRestore.removed, 0, 'повторный prune ничего не удалил')
     assert.equal(existsSync(join(mirrorDir(env.configA, id), 'session.v4.jsonl.zstd')), true, 'сессия осталась в зеркале')
     const cleaned = await readTombstones(env.configA.repoDir)
-    assert.equal(cleaned.sessions[id], undefined, 'историческая метка вычищена отправкой')
+    // P1-4: снятая метка хранится как история (≥30 дней) и не вычищается
+    // ближайшей отправкой — иначе stale-push другого устройства вернул бы
+    // удаление и сессия исчезла бы снова.
+    assert.equal(cleaned.sessions[id]?.reason, 'restored', 'история восстановления сохранена отправкой')
+    assert.equal(isActiveTombstone(cleaned.sessions[id]), false, 'историческая метка не действует')
 
     // Другое устройство принимает восстановленную сессию.
     const pulledB = await pull({ home: env.homeB, config: env.configB })
@@ -433,12 +437,15 @@ test('restore возвращает локальную копию из архив
     const localLog = await readFile(join(localSessionDir(env.homeB, env.projectPathB, id), 'session.v4.jsonl.zstd'))
     assert.equal(splitLog(localLog).header.cwd, env.projectPathB)
 
-    // Отправка с B возвращает сессию в зеркало и снимает историческую метку.
+    // Отправка с B возвращает сессию в зеркало.
     const pushed = await push({ home: env.homeB, config: env.configB })
     assert.equal(pushed.pushed, 1)
     assert.equal(existsSync(join(mirrorDir(env.configA, id), 'session.v4.jsonl.zstd')), true, 'сессия снова в зеркале')
+    // P1-4: отправка возвращает сессию в зеркало, но историю restored хранит
+    // (не вычищает сразу) — она не активна и не мешает.
     const data = await readTombstones(env.configB.repoDir)
-    assert.equal(data.sessions[id], undefined)
+    assert.equal(data.sessions[id]?.reason, 'restored', 'история восстановления сохранена')
+    assert.equal(isActiveTombstone(data.sessions[id]), false, 'историческая метка не действует')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }

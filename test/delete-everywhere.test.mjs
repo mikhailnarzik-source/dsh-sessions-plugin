@@ -485,7 +485,8 @@ test('резерв не настроен: чистка — пустой план
 })
 
 test('expenses: feature-detect — недоступен не ошибка, доступен — помечает', async () => {
-  const ids = ['session-a']
+  // Destructive-путь принимает только UUID (намеренно, чтобы не удалить чужое).
+  const ids = [`session-${randomUUID()}`]
   // Нет connection/createSharedFetchHandler — просто skipped.
   assert.deepEqual(await notifyExpensesSessionDeleted(null, { ids }), { ok: false, skipped: 'connection-missing' })
   assert.deepEqual(

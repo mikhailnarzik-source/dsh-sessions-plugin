@@ -612,7 +612,10 @@ const STATE_CONFIG_KEYS = [
   // A4: alerts {enabled, notify} — уведомления об ошибках через dsh-notify.
   'alerts', 'attachments', 'attachmentsRetentionDays', 'backend', 'blankQuarantineHours', 'branch', 'gc', 'profile', 'projectId', 'projectPath',
   'projects', 'pullOnly', 'remote',
-  'repoDir', 'sync', 'useExternal', 'workspace',
+  'repoDir', 'sync', 'useExternal',
+  // P1: несекретные поля облачных бэкендов + флаги «секрет сохранён в сейфе».
+  // Значений пароля/токена в /state нет — только «есть/нет».
+  'webdavLogin', 'webdavPasswordStored', 'webdavPath', 'workspace', 'yandexPath', 'yandexTokenStored',
 ]
 const SESSIONS_KEYS = [
   'attachAvailable', 'blank', 'cloud', 'groups', 'localOnly', 'modes', 'ok', 'outbox', 'sessions',

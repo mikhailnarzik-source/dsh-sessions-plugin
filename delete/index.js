@@ -356,6 +356,13 @@ async function deleteEverywhere(ctx, requested, options) {
     deletedAt,
     deletedBy: deviceId === '' ? 'unknown' : deviceId,
   })
+  // P1-8: «ok» только если запись расходов реально помечена (marked > 0).
+  // Иначе это явный код и предупреждение, а не тихий ok с нулём.
+  const expensesWarning = expenses.ok === false && expenses.skipped === undefined
+    ? (expenses.code === 'expenses/nothing-marked'
+      ? 'расходы: маршрут ответил, но ни одна запись не помечена (marked=0) — проверьте dsh-expenses'
+      : 'расходы: запись об удалении не помечена')
+    : ''
   // 4) Локальное удаление + метки удаления (родитель manual, дети children).
   const results = []
   let marked = 0
@@ -457,9 +464,13 @@ async function deleteEverywhere(ctx, requested, options) {
     purgedBytes: Number(purge?.removedBytes) || 0,
     journal: purge?.journal,
     expenses,
+    ...(expensesWarning === '' ? {} : { expensesWarning, expensesCode: expenses.code ?? 'expenses/not-marked' }),
     git: { rewritten: false, warning: GIT_HISTORY_WARNING },
     gitWarning: GIT_HISTORY_WARNING,
-    warnings: purge?.warnings ?? [GIT_HISTORY_WARNING],
+    warnings: [
+      ...(purge?.warnings ?? [GIT_HISTORY_WARNING]),
+      ...(expensesWarning === '' ? [] : [expensesWarning]),
+    ],
     ...(failures.length > 0 ? { code: 'delete/partial' } : {}),
   }
 }

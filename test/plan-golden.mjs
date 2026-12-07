@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Golden-сценарии плана «Проверить».
  *
  * Один набор детерминированных сценариев (локально/зеркало/новее/конфликт/
@@ -439,6 +439,8 @@ export function normalizePlan(plan, env) {
         // совпадать с фактическим планом без сюрпризов в глубоком сравнении.
         if (raw === undefined) continue
         if (key === 'at' || key === 'durationMs') continue
+        // fastPath — счётчики чтений текущего процесса: в эталон не входит.
+        if (key === 'fastPath') continue
         if (key === 'size' || key === 'sizeBytes' || key === 'bytes') {
           result[key] = sizeMark(raw)
           continue

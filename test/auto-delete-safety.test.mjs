@@ -133,6 +133,7 @@ test('M7: свежая метка и лог без изменений — лок
 
 test('M7: лог новее метки — сессию не удаляют, метка становится restored, revivedIds в сводке', async () => {
   const env = await makeEnvironment()
+  env.configB.deletions = { ...(env.configB.deletions ?? {}), autoRestore: true }
   try {
     const id = `session-${randomUUID()}`
     await writeSession(env.homeB, env.pathB, id, makeLog(headerFor(env.pathB, id), [{ seq: 0 }]))
@@ -160,6 +161,7 @@ test('M7: лог новее метки — сессию не удаляют, м�
 
 test('M7: воскрешение защищает всю группу «родитель + субагенты»', async () => {
   const env = await makeEnvironment()
+  env.configB.deletions = { ...(env.configB.deletions ?? {}), autoRestore: true }
   try {
     const parent = `session-${randomUUID()}`
     const child = `session-${randomUUID()}`
@@ -297,6 +299,7 @@ test('M7: autoApply=false — автоудаление выключено, delet
 
 test('M7: reconcile тоже уважает предохранители (revivedIds и deletionsBlocked)', async () => {
   const env = await makeEnvironment()
+  env.configB.deletions = { ...(env.configB.deletions ?? {}), autoRestore: true }
   try {
     const freshId = `session-${randomUUID()}`
     const revivedId = `session-${randomUUID()}`

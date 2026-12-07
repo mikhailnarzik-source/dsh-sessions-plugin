@@ -16,7 +16,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PLACEHOLDER, WEBDAV_SECRET, hasSecret, readSecret, writeSecret } from './lib/secrets.mjs'
+import { PLACEHOLDER, WEBDAV_SECRET, YANDEX_TOKEN_SECRET, hasSecret, readSecret, writeSecret } from './lib/secrets.mjs'
 import { mkdtemp, open, rm } from 'node:fs/promises'
 import { readFile as readFileText } from 'node:fs/promises'
 
@@ -809,7 +809,9 @@ async function localCopyFacts(home, config) {
  */
 async function onboardingFactsOf(ctx, options = {}) {
   const home = options.home ?? dshHome()
-  const config = options.config ?? await loadConfig(home)
+  // Секреты — из хранилища: иначе шаги «WebDAV/Яндекс.Диск» и проверка
+  // доступности врут на устройстве, где пароль уже сохранён в сейфе.
+  const config = options.config ?? await applySecret(ctx, await loadConfig(home))
   const checks = Array.isArray(options.checks) ? options.checks : await checkEnvironment(config)
   const node = checks.find(check => check.id === 'node')
   const git = checks.find(check => check.id === 'git')
@@ -838,6 +840,8 @@ async function onboardingFactsOf(ctx, options = {}) {
   const repoDirValue = typeof config?.repoDir === 'string' ? config.repoDir.trim() : ''
   const webdavLogin = typeof config?.webdavLogin === 'string' ? config.webdavLogin.trim() : ''
   const yandexToken = typeof config?.yandexToken === 'string' ? config.yandexToken.trim() : ''
+  // Токен может лежать в сейфе — тогда в файле его нет; считаем «задан» по флагу.
+  const yandexTokenReady = yandexToken !== '' || config?.yandexTokenStored === true
   const configured = backend === 'git'
     ? remoteAddress !== ''
     : backend === 'folder'
@@ -845,7 +849,7 @@ async function onboardingFactsOf(ctx, options = {}) {
       : backend === 'webdav'
         ? webdavLogin !== ''
         : backend === 'yandex'
-          ? yandexToken !== ''
+          ? yandexTokenReady
           : remoteAddress !== '' || repoDirValue !== ''
   return {
     tools: {
@@ -1095,7 +1099,9 @@ async function readState(ctx) {
   const home = dshHome()
   let config
   try {
-    config = await loadConfig(home)
+    // Секреты подставляем до проверки окружения: иначе статус WebDAV/Яндекс.Диска
+    // врал бы «не задан пароль», хотя он лежит в хранилище секретов.
+    config = await applySecret(ctx, await loadConfig(home))
   } catch (error) {
     return {
       ok: false,
@@ -1361,7 +1367,16 @@ async function readState(ctx) {
             webdavLogin: config.secondary.webdavLogin ?? '',
             webdavPath: config.secondary.webdavPath ?? '',
             remote: config.secondary.remote ?? '',
+            passwordStored: config.secondary.passwordStored === true || config.secondary.webdavPassword !== undefined,
           },
+      // Несекретные поля облачных бэкендов: по ним карточка восстанавливает
+      // форму после перезагрузки. Секреты — только флагами «есть/нет»:
+      // в браузер не отдаются ни пароль WebDAV, ни OAuth-токен.
+      webdavLogin: config.webdavLogin ?? '',
+      webdavPath: config.webdavPath ?? 'dsh-sync',
+      webdavPasswordStored: config.webdavPassword !== undefined || config.webdavPasswordStored === true || await hasSecret(ctx),
+      yandexPath: config.yandexPath ?? 'dsh-sync',
+      yandexTokenStored: config.yandexTokenStored === true || (typeof config.yandexToken === 'string' && config.yandexToken !== ''),
     },
     checks,
     ready: checks.every(check => check.ok),
@@ -1566,7 +1581,14 @@ async function saveSettings(ctx, payload) {
   // хранится в записи config.projects[<id>].pullOnly.
   const pullOnly = payload.pullOnly === true
 
-  config.backend = ['folder', 'yandex', 'webdav'].includes(payload.backend) ? payload.backend : 'git'
+  // Бэкенд меняется только явно присланным значением: клиент не отправляет
+  // `backend`, если пользователь его не трогал (иначе сохранение формы
+  // молча переключало webdav/yandex на git).
+  if (['git', 'folder', 'yandex', 'webdav'].includes(payload.backend)) {
+    config.backend = payload.backend
+  } else if (config.backend === undefined) {
+    config.backend = 'git'
+  }
   if (config.backend === 'folder') {
     if (folder !== '') config.repoDir = folder
   } else if (config.backend === 'yandex') {
@@ -1574,7 +1596,21 @@ async function saveSettings(ctx, payload) {
     const cacheDefault = join(home, 'dsh-sync', 'yandex-cache')
     config.repoDir = folder !== '' && folder !== join(home, 'dsh-sync', 'repo') ? folder : cacheDefault
     const token = typeof payload.yandexToken === 'string' ? payload.yandexToken.trim() : ''
-    if (token !== '') config.yandexToken = token
+    if (token !== '') {
+      // OAuth-токен — секрет: сначала в хранилище секретов, в файл не пишем.
+      const stored = await writeSecret(ctx, token, YANDEX_TOKEN_SECRET)
+      if (stored) {
+        delete config.yandexToken
+      } else {
+        // Хранилища секретов нет (старый профиль) — прежнее поведение. Токен
+        // всё равно не отдаётся в /state, только флаг «сохранён».
+        config.yandexToken = token
+      }
+      config.yandexTokenStored = true
+    } else {
+      config.yandexTokenStored = config.yandexTokenStored === true
+        || (typeof config.yandexToken === 'string' && config.yandexToken !== '')
+    }
     const yandexPath = typeof payload.yandexPath === 'string' ? payload.yandexPath.trim() : ''
     if (yandexPath !== '') config.yandexPath = yandexPath
   } else if (config.backend === 'webdav') {
@@ -1907,19 +1943,31 @@ function backendLabel(backend, config) {
 }
 
 /**
- * Подставить пароль WebDAV из хранилища секретов в память настроек.
+ * Подставить пароль WebDAV и OAuth-токен Яндекс.Диска из хранилища секретов в
+ * память настроек.
  *
- * В файле настроек пароля нет — он приходит из хранилища. Значение попадает
- * только в объект config этого вызова (для host-пути) и в env конкретного
- * дочернего процесса (см. syncChildEnv); process.env host-процесса не меняем.
+ * В файле настроек секретов нет — они приходят из хранилища (старый профиль
+ * мог оставить токен в файле: тогда он используется как есть). Значение
+ * попадает только в объект config этого вызова (для host-пути) и в env
+ * конкретного дочернего процесса (см. syncChildEnv); process.env host-процесса
+ * не меняем. В `/state` секреты не отдаются — только флаги «есть/нет».
  */
 async function applySecret(ctx, config) {
   const stored = await readSecret(ctx)
-  if (stored === undefined) return config
-  if (config.secondary !== undefined) {
-    config.secondary = { ...config.secondary, webdavPassword: stored }
+  if (stored !== undefined) {
+    if (config.secondary !== undefined) {
+      config.secondary = { ...config.secondary, webdavPassword: stored }
+    }
+    if (config.backend === 'webdav') config.webdavPassword = stored
   }
-  if (config.backend === 'webdav') config.webdavPassword = stored
+  // OAuth-токен Яндекс.Диска: сейф профиля важнее файла настроек.
+  const token = await readSecret(ctx, YANDEX_TOKEN_SECRET)
+  if (token !== undefined) {
+    config.yandexToken = token
+    config.yandexTokenStored = true
+  } else if (typeof config.yandexToken === 'string' && config.yandexToken.trim() !== '') {
+    config.yandexTokenStored = true
+  }
   return config
 }
 
@@ -1939,6 +1987,9 @@ export function syncChildEnv(config, githubToken) {
     ? config.webdavPassword
     : typeof config?.secondary?.webdavPassword === 'string' ? config.secondary.webdavPassword : ''
   if (webdavPassword !== '') env.DSH_SYNC_WEBDAV_PASSWORD = webdavPassword
+  // OAuth-токен Яндекс.Диска тоже живёт в сейфе: child читает настройки из
+  // файла, а секрета там нет — передаём точечно через env своего процесса.
+  if (typeof config?.yandexToken === 'string' && config.yandexToken !== '') env.YANDEX_DISK_TOKEN = config.yandexToken
   return env
 }
 
@@ -1963,10 +2014,10 @@ async function withHostGitToken(token, run) {
 }
 
 /**
- * Один раз перенести пароль из файла настроек в хранилище секретов.
+ * Один раз перенести секреты из файла настроек в хранилище секретов.
  *
- * Нужно для профилей, где пароль ещё лежит открытым текстом: после переноса
- * файл перезаписывается без него.
+ * Нужно для профилей, где пароль/токен ещё лежат открытым текстом: после
+ * переноса файл перезаписывается без них.
  */
 async function migrateSecret(ctx) {
   try {
@@ -1974,11 +2025,17 @@ async function migrateSecret(ctx) {
     const configPath = join(home, 'dsh-sync.json')
     if (!existsSync(configPath)) return
     const config = await loadConfig(home)
-    const values = [config.webdavPassword, config.secondary?.webdavPassword]
+    const changed = { webdav: false, yandex: false }
+    const webdavValues = [config.webdavPassword, config.secondary?.webdavPassword]
       .filter((value) => typeof value === 'string' && value !== '')
-    if (values.length === 0) return
-    for (const value of values) {
+    for (const value of webdavValues) {
       if ((await writeSecret(ctx, value)) === false) return
+      changed.webdav = true
+    }
+    // OAuth-токен Яндекс.Диска — тоже секрет: переносим в сейф, если он есть.
+    if (typeof config.yandexToken === 'string' && config.yandexToken.trim() !== '') {
+      if ((await writeSecret(ctx, config.yandexToken.trim(), YANDEX_TOKEN_SECRET)) === false) return
+      changed.yandex = true
     }
     if (config.webdavPassword !== undefined) {
       delete config.webdavPassword
@@ -1988,20 +2045,37 @@ async function migrateSecret(ctx) {
       const { webdavPassword, ...rest } = config.secondary
       config.secondary = { ...rest, passwordStored: true }
     }
+    if (changed.yandex) {
+      delete config.yandexToken
+      config.yandexTokenStored = true
+    }
+    if (!changed.webdav && !changed.yandex) return
     await saveConfig(home, config)
-    console.log('[dsh-sync] пароль перенесён в хранилище секретов')
+    console.log('[dsh-sync] секреты перенесены в хранилище секретов')
   } catch (error) {
     console.warn('[dsh-sync] не удалось перенести пароль:', error)
   }
 }
 
 
-/** Записать событие в общий журнал плагина. */
-async function appendLog(kind, ok, text) {
+/** Предел общего журнала плагина: дальше одна ротация в `.1` (P2-наблюдаемость). */
+export const LOG_ROTATE_BYTES = 2 * 1024 * 1024
+
+/** Записать событие в общий журнал плагина (с ротацией при росте). */
+export async function appendLog(kind, ok, text) {
   try {
     const dir = join(dshHome(), 'dsh-sessions')
     await mkdir(dir, { recursive: true })
-    await appendFile(join(dir, 'log.jsonl'), JSON.stringify({ at: new Date().toISOString(), plugin: 'dsh-sessions', kind, ok, text }) + '\n', 'utf8')
+    const file = join(dir, 'log.jsonl')
+    // Журнал пишется на каждый прогон и не должен расти без предела: 2 МиБ —
+    // одна ротация в log.jsonl.1, дальше перезапись старого файла.
+    try {
+      const info = await stat(file)
+      if (info.size > LOG_ROTATE_BYTES) await rename(file, join(dir, 'log.jsonl.1'))
+    } catch {
+      // файла ещё нет — ротировать нечего
+    }
+    await appendFile(file, JSON.stringify({ at: new Date().toISOString(), plugin: 'dsh-sessions', kind, ok, text }) + '\n', 'utf8')
   } catch {
     // журнал необязателен
   }
@@ -2857,21 +2931,54 @@ function requestBodyTooLarge(bytes) {
   return error
 }
 
-async function body(request) {
+/** Ошибка «битый JSON в теле запроса»: route() отдаёт её как 400. */
+function requestBodyInvalid(message) {
+  const error = new Error(message)
+  error.code = 'request/invalid-json'
+  error.status = 400
+  return error
+}
+
+/** Разобранное тело запроса: маршрут читает поток один раз, handler — из кэша. */
+const parsedBodies = new WeakMap()
+
+async function readBody(request) {
+  if (request !== null && typeof request === 'object' && parsedBodies.has(request)) {
+    const cached = parsedBodies.get(request)
+    if (cached instanceof Error) throw cached
+    return cached
+  }
+  let value
   try {
     const declared = Number(request?.headers?.get?.('content-length'))
     if (Number.isFinite(declared) && declared > MAX_REQUEST_BODY_BYTES) throw requestBodyTooLarge(declared)
     const raw = typeof request?.text === 'function' ? await request.text() : JSON.stringify(await request.json())
     const text = typeof raw === 'string' ? raw : ''
-    if (Buffer.byteLength(text, 'utf8') > MAX_REQUEST_BODY_BYTES) {
-      throw requestBodyTooLarge(Buffer.byteLength(text, 'utf8'))
+    const bytes = Buffer.byteLength(text, 'utf8')
+    if (bytes > MAX_REQUEST_BODY_BYTES) throw requestBodyTooLarge(bytes)
+    if (text.trim() === '') {
+      value = {}
+    } else {
+      try {
+        const parsed = JSON.parse(text)
+        value = parsed !== null && typeof parsed === 'object' ? parsed : {}
+      } catch {
+        // Битый JSON — ошибка вызова (400), а не «пустой запрос»: иначе действие
+        // молча выполнялось бы с настройками по умолчанию.
+        throw requestBodyInvalid('тело запроса — не JSON: запрос отклонён, действие не выполнялось')
+      }
     }
-    return text.trim() === '' ? {} : (JSON.parse(text) ?? {})
   } catch (error) {
-    // Тело больше лимита — не «пустой запрос»: отдаём 413, а не выполняем действие.
-    if (error?.code === 'request/body-too-large') throw error
-    return {}
+    if (request !== null && typeof request === 'object') parsedBodies.set(request, error)
+    throw error
   }
+  if (request !== null && typeof request === 'object') parsedBodies.set(request, value)
+  return value
+}
+
+/** Тело запроса как объект: пустое тело — `{}`, битый JSON — ошибка 400. */
+async function body(request) {
+  return readBody(request)
 }
 
 /**
@@ -5510,6 +5617,7 @@ async function switchSessionMode(ctx, payload = {}) {
     let undeclared = 0
     let quarantined = 0
     const removedIds = []
+    const failures = []
     for (const id of affected) {
       if (mode === MODE_LOCAL) {
         const local = await makeSessionLocal({ home, config, sessionId: id, options: { declaredBy: config.deviceId } })
@@ -5517,6 +5625,12 @@ async function switchSessionMode(ctx, payload = {}) {
         if (local.quarantined === true) {
           quarantined += 1
           removedIds.push(normalizeSessionId(id))
+        }
+        // «Локальная навсегда» не выполнена (raw/prefixed, нет копии, отказ):
+        // нельзя отвечать ok:true, иначе пользователь думает, что данных в
+        // облаке нет. Операция остаётся в очереди повторов.
+        if (local.ok !== true && local.declared !== true) {
+          failures.push({ id, code: local.code ?? 'mode/local-failed', message: local.message ?? '' })
         }
       } else {
         const cloud = await makeSessionCloud({ home, config, sessionId: id })
@@ -5537,14 +5651,18 @@ async function switchSessionMode(ctx, payload = {}) {
         })
       }
     }
-    return { result, affected, declared, undeclared, quarantined, removedIds, committed, warning }
+    return { result, affected, declared, undeclared, quarantined, removedIds, committed, warning, failures }
   })
   if (outcome?.busy === true) {
     return mirrorBusyBody(outcome, { action: 'session-mode' })
   }
-  const { result, affected, declared, undeclared, quarantined, removedIds } = outcome
+  const { result, affected, declared, undeclared, quarantined, removedIds, failures = [] } = outcome
   const committed = outcome.committed === true
   let warning = typeof outcome.warning === 'string' ? outcome.warning : ''
+  if (failures.length > 0) {
+    const text = `не удалось сделать локальными: ${failures.length} (${failures[0].code})`
+    warning = warning === '' ? text : `${warning}; ${text}`
+  }
   // «Сделать облачной» отправляет сессию сразу, не дожидаясь автопушка.
   // Уже вне лока: child-синхронизация берёт лок сама, а нам ждать её не нужно.
   if (mode !== MODE_LOCAL && payload.push === true && affected.length > 0) {
@@ -5558,7 +5676,7 @@ async function switchSessionMode(ctx, payload = {}) {
   }
   invalidateSessionStates()
   const body = {
-    ok: true,
+    ok: failures.length === 0,
     ...result,
     localOnly: {
       mode,
@@ -5569,6 +5687,7 @@ async function switchSessionMode(ctx, payload = {}) {
       declarations: (await localOnlyState({ home, config })).ids.length,
     },
     committed,
+    ...(failures.length > 0 ? { failed: failures.slice(0, 20), code: 'mode/partial' } : {}),
     ...(warning !== '' ? { warning } : {}),
   }
   if (mode === MODE_LOCAL) {
@@ -5995,14 +6114,25 @@ export function apply(ctx) {
   }
 
   const route = (label, path, handler, methods = ['POST']) => {
-    // Обёртка переводит ошибку лимита тела в 413: body() бросает её до того,
-    // как действие начнёт выполняться.
+    // Обёртка читает тело один раз и переводит ошибки вызова в коды 400/413:
+    // битый JSON или слишком большое тело — до старта действия, а не 500 после.
     const guarded = async (request) => {
       try {
-        return await handler(request)
+        await readBody(request)
       } catch (error) {
         if (error?.code === 'request/body-too-large') {
           return json({ ok: false, code: error.code, message: error.message }, 413)
+        }
+        if (error?.code === 'request/invalid-json') {
+          return json({ ok: false, code: error.code, message: error.message, busy: false }, 400)
+        }
+        throw error
+      }
+      try {
+        return await handler(request)
+      } catch (error) {
+        if (error?.status === 400 || error?.status === 409 || error?.status === 413) {
+          return json({ ok: false, code: error.code ?? 'request/invalid', message: error.message }, error.status)
         }
         throw error
       }
@@ -6261,9 +6391,12 @@ export function apply(ctx) {
       ok: result.started,
       code: result.started ? 'scheduled' : 'no-op',
       message: result.reason,
+      // Установка идёт по проверенному коммиту (закреплённая спека), не по ветке.
+      spec: result.spec ?? '',
       status: fresh.status,
       installed: fresh.installed,
       latest: fresh.latest,
+      lastApply: updateState().lastApply,
     })
   })
 
@@ -6439,7 +6572,19 @@ export function apply(ctx) {
 
   route('run', RUN_PATH, async (request) => {
     const payload = await body(request)
-    const action = ['sync', 'pull', 'push'].includes(payload.action) ? payload.action : 'sync'
+    // Неизвестный action — ошибка вызова (400): раньше он молча превращался в
+    // `sync`, и опечатка в панели/скрипте запускала полный обмен.
+    const allowed = ['sync', 'pull', 'push']
+    if (payload.action !== undefined && !allowed.includes(payload.action)) {
+      return json({
+        ok: false,
+        busy: false,
+        code: 'request/invalid',
+        action: typeof payload.action === 'string' ? payload.action : '',
+        message: `неизвестное действие синхронизации: ${String(payload.action)} (допустимо: sync, pull, push); ничего не запущено`,
+      }, 400)
+    }
+    const action = allowed.includes(payload.action) ? payload.action : 'sync'
     try {
       return json(await runSync(ctx, action, { confirmPrune: payload.confirmPrune === true }))
     } catch (error) {
@@ -6463,7 +6608,9 @@ export function apply(ctx) {
     try {
       const payload = await body(request)
       const result = await runPrune(ctx, payload)
-      const status = result?.code === 'confirm-required' ? 409 : result?.ok === false ? 500 : 200
+      const status = result?.busy === true
+        ? 409
+        : result?.code === 'confirm-required' ? 409 : result?.ok === false ? 500 : 200
       return json(result, status)
     } catch (error) {
       return json({ ok: false, message: error instanceof Error ? error.message : String(error) }, 500)
@@ -6662,7 +6809,9 @@ export function apply(ctx) {
     try {
       const payload = await body(request)
       requestPayload = payload
-      return json(await switchSessionMode(ctx, payload))
+      const answer = await switchSessionMode(ctx, payload)
+      // Занятое зеркало — единый код 409 busy (как у остальных писателей).
+      return json(answer, answer?.busy === true ? 409 : 200)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       // H6: смена режима не теряется — повторим из очереди.
@@ -6871,7 +7020,9 @@ export function apply(ctx) {
   route('yandex-check', YANDEX_CHECK_PATH, async (request) => {
     try {
       const payload = await body(request)
-      const config = await loadConfig(dshHome())
+      // Секреты из хранилища: проверка доступа должна работать и тогда, когда
+      // пароль/токен сохранены в сейфе, а в форме пустые поля.
+      const config = await applySecret(ctx, await loadConfig(dshHome()))
       const token = typeof payload.yandexToken === 'string' && payload.yandexToken.trim() !== ''
         ? payload.yandexToken.trim()
         : config.yandexToken
