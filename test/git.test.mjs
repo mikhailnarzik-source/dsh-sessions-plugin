@@ -101,19 +101,20 @@ test('git: без изменений коммит не создаётся', asyn
   }
 })
 
-test('git: отклонённый push сообщает о необходимости pull и не повторяется', async () => {
+test('git: отклонённый push после неудачной интеграции сообщает о необходимости pull', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-sync-git-test-'))
   try {
     await withoutGithubToken(async () => {
       const { calls, runner } = recorder({
         'diff --cached --name-only': { code: 0, stdout: 'x\n', stderr: '' },
         'push --quiet': { code: 1, stdout: '', stderr: 'rejected: non-fast-forward' },
+        'rebase --quiet': { code: 1, stdout: '', stderr: 'conflict' },
       })
       __setRunnerForTest(runner)
       const repoDir = join(root, 'repo')
       await ensureRepo({ repoDir, branch: 'main' })
       await assert.rejects(() => commitAndPush({ repoDir, branch: 'main', message: 'x' }), /сначала выполните pull/)
-      // Отклонение — не сетевой сбой: повторных попыток быть не должно.
+      // После неудачного rebase повторного push нет.
       assert.equal(calls.filter(call => call.includes('push --quiet')).length, 1)
     })
   } finally {
@@ -261,6 +262,35 @@ test('git: без GITHUB_TOKEN заголовок авторизации не д
       await commitAndPush({ repoDir, branch: 'main', message: 'x' })
       assert.equal(calls.some(call => call.includes('extraHeader')), false)
       assert.equal(envs.some(env => env?.GIT_CONFIG_COUNT !== undefined), false)
+    })
+  } finally {
+    __setRunnerForTest(null)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('git: push отклонён (remote ушёл вперёд) → fetch+rebase+повтор', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-sync-git-race-'))
+  try {
+    await withoutGithubToken(async () => {
+      let pushes = 0
+      const calls = []
+      const runner = async (args) => {
+        calls.push(args.join(' '))
+        if (args.includes('diff') && args.includes('--cached')) return { code: 0, stdout: 'sessions/alpha/x\n', stderr: '' }
+        if (args.includes('push')) {
+          pushes += 1
+          if (pushes === 1) return { code: 1, stdout: '', stderr: "! [rejected] HEAD -> main (fetch first)\nerror: failed to push some refs" }
+          return { code: 0, stdout: '', stderr: '' }
+        }
+        return { code: 0, stdout: '', stderr: '' }
+      }
+      __setRunnerForTest(runner)
+      const result = await commitAndPush({ repoDir: join(root, 'repo'), branch: 'main', message: 'race' })
+      assert.equal(result.pushed, true)
+      assert.equal(pushes, 2, 'push повторён после интеграции')
+      assert.ok(calls.some(call => call.includes('fetch --quiet origin main')), 'сделан fetch')
+      assert.ok(calls.some(call => call.includes('rebase --quiet FETCH_HEAD')), 'сделан rebase')
     })
   } finally {
     __setRunnerForTest(null)
