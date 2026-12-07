@@ -10,7 +10,7 @@ import { zstdCompressSync } from 'node:zlib'
 
 import { applyDeletions, pull, push } from '../lib/sync.mjs'
 import { LOG_NAME, localSessionDir } from '../lib/store.mjs'
-import { addTombstone, readTombstones, restoreTombstones, writeTombstones } from '../lib/tombstones.mjs'
+import { addTombstone, mergeMissingTombstones, readTombstones, restoreTombstones, snapshotActiveTombstones, writeTombstones } from '../lib/tombstones.mjs'
 
 function sessionBytes(projectPath, id) {
   const header = {
@@ -352,4 +352,19 @@ test('restoreTombstones: ошибка записи метки возвращае
     else process.env.DSH_HOME = previousHome
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('старое зеркало без метки не стирает закоммиченное удаление', () => {
+  const manual = { at: new Date(Date.now() - 60 * 60_000).toISOString(), device: 'd', reason: 'manual', by: 'owner' }
+  const restored = { at: new Date().toISOString(), device: 'd', reason: 'restored', by: 'owner' }
+  const data = { sessions: { 'session-old': manual, 'session-returned': restored, 'session-fresh': manual } }
+  const snapshot = snapshotActiveTombstones(data)
+  assert.deepEqual(Object.keys(snapshot).sort(), ['session-fresh', 'session-old'], 'restored не входит в снимок')
+  // Чужое/старое зеркало: метки old нет, fresh есть другая, returned восстановлена.
+  const remote = { sessions: { 'session-fresh': { ...manual, device: 'other' }, 'session-returned': restored } }
+  const merged = mergeMissingTombstones(remote, snapshot)
+  assert.equal(merged, 1, 'вернулась только отсутствующая активная метка')
+  assert.equal(remote.sessions['session-old']?.reason, 'manual', 'старое удаление сохранено')
+  assert.equal(remote.sessions['session-fresh']?.device, 'other', 'существующая метка не перезаписана')
+  assert.equal(remote.sessions['session-returned']?.reason, 'restored', 'явное восстановление побеждает')
 })
