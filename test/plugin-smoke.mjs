@@ -27,7 +27,7 @@ assert.equal(name, 'dsh-sync')
 assert.deepEqual(inject, ['connection', 'tools', 'sessionPersistence', 'workspaceRegistry'])
 apply(ctx)
 
-assert.deepEqual([...routes.keys()].sort(), ['/api/dsh-sync/ack-update', '/api/dsh-sync/blank-quarantine', '/api/dsh-sync/browser-settings', '/api/dsh-sync/config', '/api/dsh-sync/conflicts', '/api/dsh-sync/conflicts/resolve', '/api/dsh-sync/create-repo', '/api/dsh-sync/diagnostics', '/api/dsh-sync/duplicates', '/api/dsh-sync/duplicates/quarantine', '/api/dsh-sync/gc', '/api/dsh-sync/local-only-migration', '/api/dsh-sync/metrics', '/api/dsh-sync/notifications', '/api/dsh-sync/onboarding', '/api/dsh-sync/plan', '/api/dsh-sync/profile', '/api/dsh-sync/profile/apply', '/api/dsh-sync/prune', '/api/dsh-sync/restore', '/api/dsh-sync/rules/owners', '/api/dsh-sync/run', '/api/dsh-sync/secondary-init', '/api/dsh-sync/secondary-init/cancel', '/api/dsh-sync/secondary-init/status', '/api/dsh-sync/secondary-probe', '/api/dsh-sync/session-cloud-copy', '/api/dsh-sync/session-mode', '/api/dsh-sync/session-rules', '/api/dsh-sync/session-rules/verify', '/api/dsh-sync/sessions', '/api/dsh-sync/state', '/api/dsh-sync/tombstones', '/api/dsh-sync/update', '/api/dsh-sync/update/apply', '/api/dsh-sync/yandex-check', '/api/session-delete/delete', '/api/session-delete/inspect'])
+assert.deepEqual([...routes.keys()].sort(), ['/api/dsh-sync/ack-update', '/api/dsh-sync/blank-quarantine', '/api/dsh-sync/browser-settings', '/api/dsh-sync/config', '/api/dsh-sync/conflicts', '/api/dsh-sync/conflicts/resolve', '/api/dsh-sync/create-repo', '/api/dsh-sync/delete-everywhere', '/api/dsh-sync/diagnostics', '/api/dsh-sync/duplicates', '/api/dsh-sync/duplicates/quarantine', '/api/dsh-sync/gc', '/api/dsh-sync/local-only-migration', '/api/dsh-sync/metrics', '/api/dsh-sync/notifications', '/api/dsh-sync/onboarding', '/api/dsh-sync/plan', '/api/dsh-sync/profile', '/api/dsh-sync/profile/apply', '/api/dsh-sync/prune', '/api/dsh-sync/restore', '/api/dsh-sync/rules/owners', '/api/dsh-sync/run', '/api/dsh-sync/secondary-init', '/api/dsh-sync/secondary-init/cancel', '/api/dsh-sync/secondary-init/status', '/api/dsh-sync/secondary-probe', '/api/dsh-sync/secondary-prune', '/api/dsh-sync/session-cloud-copy', '/api/dsh-sync/session-mode', '/api/dsh-sync/session-rules', '/api/dsh-sync/session-rules/verify', '/api/dsh-sync/sessions', '/api/dsh-sync/state', '/api/dsh-sync/tombstones', '/api/dsh-sync/update', '/api/dsh-sync/update/apply', '/api/dsh-sync/yandex-check', '/api/session-delete/delete', '/api/session-delete/inspect'])
 assert.deepEqual([...tools.keys()].sort(), ['sync_run', 'sync_status'])
 
 const call = async (path, payload) => {
@@ -399,6 +399,26 @@ assert.match(pendingStatus, /удалений: 2 \(ждёт подтвержде
 assert.match(pendingStatus, /план: только локально 1, только в зеркале 2/, 'sync_status печатает сводку плана')
 assert.match(pendingStatus, /в зеркале новее 0, конфликтов 0/, 'сводка плана: расхождения')
 assert.match(pendingStatus, /удалений 2/, 'сводка плана: удаления')
+
+// 19. задача 48: «удалить навсегда» (API) и чистка резерва — контракт маршрутов.
+const deleteNoIds = await call('/api/dsh-sync/delete-everywhere', {})
+assert.equal(deleteNoIds.status, 400)
+assert.equal(deleteNoIds.body.code, 'request/invalid')
+const deletePlan = await call('/api/dsh-sync/delete-everywhere', { ids: ['session-00000000-0000-4000-8000-000000000000'] })
+assert.equal(deletePlan.status, 200)
+assert.equal(deletePlan.body.ok, true)
+assert.equal(deletePlan.body.dryRun, true, 'без confirm:true — только план')
+assert.equal(deletePlan.body.readOnly, true)
+assert.equal(deletePlan.body.plan.ok, true)
+assert.ok(Array.isArray(deletePlan.body.plan.locations))
+assert.ok(Array.isArray(deletePlan.body.plan.sessions))
+assert.ok(deletePlan.body.plan.warnings.some(text => /история коммитов/.test(text)), 'предупреждение про историю git')
+const prunePlan = await call('/api/dsh-sync/secondary-prune', {})
+assert.equal(prunePlan.status, 200)
+assert.equal(prunePlan.body.action, 'secondary-prune')
+assert.equal(prunePlan.body.dryRun, true)
+assert.equal(typeof prunePlan.body.count, 'number')
+assert.ok(Array.isArray(prunePlan.body.items))
 
 console.log('plugin smoke: OK')
 console.log('  маршруты:', [...routes.keys()].join(', '))

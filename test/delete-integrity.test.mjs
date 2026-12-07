@@ -201,7 +201,7 @@ test('delete: конкурентный pull с fetch+reset не теряет м�
   }
 })
 
-test('delete: занятый лок — метка не пишется, ответ говорит busy', async () => {
+test('delete: занятый лок — 409 и ничего не удалено (задача 48: атомарное «навсегда»)', async () => {
   const env = await makeEnvironment()
   try {
     await withLockWait(120, async () => {
@@ -209,10 +209,14 @@ test('delete: занятый лок — метка не пишется, отве
       await sleep(30)
       await withRoutes(env, async ({ call }) => {
         const deleted = await call('/api/session-delete/delete', { sessionId: env.sessionId, confirm: 'delete' })
-        assert.equal(deleted.status, 200)
-        assert.equal(deleted.body.markedInMirror, false)
-        assert.equal(deleted.body.mirrorBusy, true, 'честно сообщает, что зеркало занято')
-        assert.match(String(deleted.body.mirrorMessage), /занято/)
+        // Спецификация «удалить навсегда»: при busy — 409 и НИЧЕГО не удалено;
+        // иначе локальная копия исчезла бы без метки и вернулась при приёме.
+        assert.equal(deleted.status, 409)
+        assert.equal(deleted.body.ok, false)
+        assert.equal(deleted.body.busy, true)
+        assert.equal(deleted.body.code, 'mirror/busy')
+        assert.match(String(deleted.body.message), /занято/)
+        assert.equal(existsSync(env.logDir), true, 'локальная сессия не удалена')
       })
       await holder
       const tombstones = await readTombstones(env.mirror)

@@ -34,6 +34,13 @@ import { apply as applyDeletePlugin } from './delete/index.js'
 import { matchProjectPath } from './lib/mirror-meta.mjs'
 import { listLocalSessions, listMirrorSessionsCached, localSessionDir, remapTo, sessionsOfProject, splitLog } from './lib/store.mjs'
 import { canonicalRestoreId, chooseCanonical, findQuarantineProject, quarantineSupersededCopy, rankCandidates, resolveTombstoneIds, restoredFromOf } from './lib/deletions.mjs'
+import {
+  GIT_HISTORY_WARNING,
+  applyDeleteEverywhere,
+  applySecondaryPrune,
+  collectDeleteEverywherePlan,
+  collectSecondaryPrunePlan,
+} from './lib/delete-everywhere.mjs'
 import { deriveSubagentTitles, resolveSessionTitle, resolveTombstoneTitle } from './lib/titles.mjs'
 import { acceptRemoteVersion, collectDuplicateGroups, createForkFromRemote, quarantineDuplicates, quarantineSessionCopies } from './lib/sync.mjs'
 import {
@@ -126,7 +133,7 @@ import {
 } from './lib/session-rules.mjs'
 import { autoAssignOwners, firstSeenProjects, migrateOwnerRules, planOwnerRules } from './lib/owner-rules.mjs'
 import { WORKSPACE_STORE, clearWorkspacePending, planWorkspace, readLocalWorkspaces, readWorkspacePending, restoreWorkspaceSessionIds, snapshotWorkspaceStore, workspaceAttachedSessionIds } from './lib/workspace.mjs'
-import { applyPendingProfile, clearPendingBrowserSettings, discardProfilePlan, formatScheduleProtection, readJournal, readPendingBrowserSettings, readProfileStatus, refreshProfilePlan, writeBrowserSettings } from './lib/profile.mjs'
+import { PANEL_LOCAL_ONLY_NOTICE, applyPendingProfile, clearPendingBrowserSettings, discardProfilePlan, formatScheduleProtection, readJournal, readPendingBrowserSettings, readProfileStatus, refreshProfilePlan, writeBrowserSettings } from './lib/profile.mjs'
 import { QUARANTINE_DAYS, TOMBSTONES_FILE, isActiveTombstone, listTombstones, readTombstones, restoreTombstones, writeTombstones } from './lib/tombstones.mjs'
 import { applyGc, gcSettings, planGc, readGcStatus } from './lib/gc.mjs'
 import {
@@ -187,6 +194,10 @@ const PROFILE_APPLY_PATH = '/api/dsh-sync/profile/apply'
 const BROWSER_SETTINGS_PATH = '/api/dsh-sync/browser-settings'
 const TOMBSTONES_PATH = '/api/dsh-sync/tombstones'
 const RESTORE_PATH = '/api/dsh-sync/restore'
+/** Задача 48: «удалить навсегда» на уровне хранилищ (зеркало/резерв/вложения). */
+const DELETE_EVERYWHERE_PATH = '/api/dsh-sync/delete-everywhere'
+/** Задача 48 (D6): чистка лишних каталогов резервного канала. */
+const SECONDARY_PRUNE_PATH = '/api/dsh-sync/secondary-prune'
 // «Найти дубли»: только чтение — группы копий одной сессии и канонические id.
 const DUPLICATES_PATH = '/api/dsh-sync/duplicates'
 // «Убрать дубли в карантин»: подтверждённое действие, канонические не трогаются.
@@ -4851,6 +4862,90 @@ async function runDuplicatesQuarantineUnlocked(ctx, payload = {}, home = dshHome
 }
 
 /**
+ * Задача 48 (D1): «удалить навсегда» на уровне хранилищ.
+ *
+ * Без `confirm:true` — только план: где лежат копии, сколько байт, какие
+ * вложения освободятся; ничего не меняется. С подтверждением удаляет копии из
+ * зеркала (рабочую и все `_deleted`), резервного канала, локального архива,
+ * бэкапов и конфликтных копий, затем вложения без оставшихся ссылок.
+ *
+ * Локальную durable-сессию DSH удаляет кнопка (`/api/session-delete/delete`);
+ * здесь `includeLocal:true` разрешает убрать и её каталог в сторе — для CLI и
+ * обслуживания, когда сессия не открыта.
+ *
+ * @returns {{ status: number, body: object }} готовый ответ маршрута
+ */
+async function runDeleteEverywhereAction(ctx, payload = {}) {
+  const home = dshHome()
+  const config = await applySecret(ctx, await loadConfig(home))
+  const ids = normalizeIdList(payload.ids !== undefined ? payload.ids : payload.sessionId)
+  if (ids.length === 0) {
+    return {
+      status: 400,
+      body: { ok: false, action: 'delete-everywhere', code: 'request/invalid', message: 'не задан ни один корректный id сессии' },
+    }
+  }
+  if (payload.confirm !== true) {
+    const plan = await collectDeleteEverywherePlan({ home, config, ids })
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: 'delete-everywhere',
+        dryRun: true,
+        readOnly: true,
+        message: 'проверка: ничего не изменено — это план, а не действие',
+        plan,
+      },
+    }
+  }
+  const report = await applyDeleteEverywhere({
+    home,
+    config,
+    ids,
+    confirm: true,
+    // По умолчанию чистим только копии хранилищ: durable-сессию удаляет панель.
+    skipLocal: payload.includeLocal !== true,
+    writeTombstones: payload.writeTombstones === true,
+    syncMirror: payload.syncMirror === true,
+    attachmentCandidates: Array.isArray(payload.attachmentCandidates) ? payload.attachmentCandidates : [],
+    deviceId: config.deviceId,
+    by: 'owner',
+    ...(typeof payload.project === 'string' && payload.project.trim() !== '' ? { project: payload.project.trim() } : {}),
+  })
+  if (report.busy === true) return { status: 409, body: mirrorBusyBody(report, { action: 'delete-everywhere' }) }
+  if (report.code === 'confirm-required') return { status: 409, body: report }
+  return { status: 200, body: report }
+}
+
+/**
+ * Задача 48 (D6): чистка лишних каталогов резервного канала — id, которых нет
+ * в зеркале или которые в зеркале уже помечены удалёнными.
+ *
+ * @returns {{ status: number, body: object }} готовый ответ маршрута
+ */
+async function runSecondaryPruneAction(ctx, payload = {}) {
+  const home = dshHome()
+  const config = await applySecret(ctx, await loadConfig(home))
+  if (payload.confirm !== true) {
+    const plan = await collectSecondaryPrunePlan({ home, config })
+    return {
+      status: 200,
+      body: {
+        ...plan,
+        dryRun: true,
+        readOnly: true,
+        message: 'проверка: ничего не изменено — это план, а не действие',
+      },
+    }
+  }
+  const report = await applySecondaryPrune({ home, config, confirm: true, deviceId: config.deviceId })
+  if (report.busy === true) return { status: 409, body: mirrorBusyBody(report, { action: 'secondary-prune' }) }
+  if (report.code === 'confirm-required') return { status: 409, body: report }
+  return { status: report.ok === true ? 200 : 200, body: report }
+}
+
+/**
  * H4: восстановление возвращает тот же id.
  *
  * - запрошенный id приводится к каноническому (`session-…`), иначе копия
@@ -6535,6 +6630,29 @@ export function apply(ctx) {
     }
   })
 
+  // Задача 48: «удалить навсегда». Без confirm:true — только план; с ним —
+  // удаление из зеркала (рабочая копия и все `_deleted`), резерва, карантинов,
+  // бэкапов и вложений. При занятом зеркале — 409 busy, ничего не удалено.
+  route('delete-everywhere', DELETE_EVERYWHERE_PATH, async (request) => {
+    try {
+      const result = await runDeleteEverywhereAction(ctx, await body(request))
+      return json(result.body, result.status)
+    } catch (error) {
+      return json({ ok: false, action: 'delete-everywhere', message: error instanceof Error ? error.message : String(error) }, 500)
+    }
+  })
+
+  // Задача 48 (D6): чистка резерва — каталоги, которых нет в зеркале или
+  // которые в зеркале уже удалены. Без confirm:true — план с байтами.
+  route('secondary-prune', SECONDARY_PRUNE_PATH, async (request) => {
+    try {
+      const result = await runSecondaryPruneAction(ctx, await body(request))
+      return json(result.body, result.status)
+    } catch (error) {
+      return json({ ok: false, action: 'secondary-prune', message: error instanceof Error ? error.message : String(error) }, 500)
+    }
+  })
+
   // Режим «локальная / облачная»: одна сессия или группа (массово).
   // payload.workspaceId — умолчание рабочего пространства для новых сессий.
   // «Локальная» = локальная навсегда: объявление в зеркале, карантин копии,
@@ -6721,8 +6839,10 @@ export function apply(ctx) {
     }
   })
 
-  // Браузерные настройки (dsh-polish, dsh-cards): localStorage не виден host-части,
+  // Браузерные настройки (dsh-polish.enabled): localStorage не виден host-части,
   // поэтому клиент приносит значения сам и забирает очередь после приёма.
+  // Состав панели (panelVisibility) — свойство устройства: host его не хранит
+  // и в журнал синхронизации пишет, что состав панели не синхронизируется.
   route('browser-settings', BROWSER_SETTINGS_PATH, async (request) => {
     try {
       const payload = await body(request)
@@ -6732,10 +6852,17 @@ export function apply(ctx) {
         return json({ ok: true, applied: true })
       }
       if (payload.current !== undefined) {
-        await writeBrowserSettings(home, payload.current)
+        const written = await writeBrowserSettings(home, payload.current)
+        if (written.removed.length > 0) void appendLog('browser-settings', true, PANEL_LOCAL_ONLY_NOTICE)
       }
       const pending = await readPendingBrowserSettings(home)
-      return json({ ok: true, stored: payload.current !== undefined, pending })
+      if (pending.ignored.length > 0) void appendLog('browser-settings', true, PANEL_LOCAL_ONLY_NOTICE)
+      return json({
+        ok: true,
+        stored: payload.current !== undefined,
+        pending: { at: pending.at, settings: pending.settings },
+        ...(pending.ignored.length > 0 ? { warning: PANEL_LOCAL_ONLY_NOTICE } : {}),
+      })
     } catch (error) {
       return json({ ok: false, message: error instanceof Error ? error.message : String(error) }, 500)
     }

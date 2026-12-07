@@ -4237,6 +4237,8 @@
   }
 
   // src/client/profile.mjs
+  var LOCAL_ONLY_BROWSER_KEYS = Object.freeze(["panelVisibility"]);
+  var PANEL_LOCAL_ONLY_NOTICE = "состав панели не синхронизируется (свойство устройства)";
   function formatScheduleProtectionLine(protection) {
     if (protection === null || typeof protection !== "object" || protection.unknown === true) return "";
     const before = protection.before ?? {};
@@ -4383,6 +4385,11 @@
           ) : null,
           profile.available ? h(
             "span",
+            { style: S.meta, "data-dsh-panel-visibility-note": "device-local" },
+            `Состав панели: ${profile.panelVisibility?.note || PANEL_LOCAL_ONLY_NOTICE} — у каждого устройства свой.`
+          ) : null,
+          profile.available ? h(
+            "span",
             { style: S.meta },
             `История расходов: ${profile.extras?.expenses ?? 0} записей · задачи автоматизации: ${profile.extras?.schedule ?? 0} · «Входящие»: настроек ${profile.extras?.inbox ?? 0}`
           ) : null,
@@ -4398,7 +4405,7 @@
           ) : null,
           (profile.patch?.warnings ?? []).length > 0 ? h("span", { style: S.note }, `Предупреждения: ${profile.patch.warnings.join("; ")}`) : null,
           (profile.conflictCount ?? 0) > 0 ? h("span", { style: S.note }, `Конфликтов в журнале: ${profile.conflictCount}. Локальные настройки при конфликте не затираются.`) : null,
-          h("span", { style: S.hint }, "Переносятся только тема/язык/шрифт/MCP, настройки плагинов по белому списку, история расходов, задачи автоматизации и настройки «Входящих». Секреты, deviceId/offset/queue и машинные пути не уезжают."),
+          h("span", { style: S.hint }, "Переносятся только тема/язык/шрифт/MCP, настройки плагинов по белому списку, история расходов, задачи автоматизации и настройки «Входящих». Состав левой панели (скрытые и закреплённые плагины) остаётся на устройстве. Секреты, deviceId/offset/queue и машинные пути не уезжают."),
           // --- план приёма: сначала показываем, потом применяем ------------
           h(
             "div",
@@ -4530,11 +4537,7 @@
     }
     const BROWSER_SETTING_KEYS = {
       "dsh-polish": {
-        enabled: ["dsh-polish:enabled", (value) => value === true ? "1" : "0"],
-        panelVisibility: ["dsh-polish:panel-visibility", (value) => JSON.stringify(value)]
-      },
-      "dsh-cards": {
-        panelVisibility: ["dsh-polish:panel-visibility", (value) => JSON.stringify(value)]
+        enabled: ["dsh-polish:enabled", (value) => value === true ? "1" : "0"]
       }
     };
     function readBrowserSettingsSnapshot() {
@@ -4545,12 +4548,7 @@
           try {
             const raw = localStorage.getItem(storageKey);
             if (raw === null || raw === void 0) continue;
-            if (field === "panelVisibility") {
-              const parsed = JSON.parse(raw);
-              if (parsed !== null && typeof parsed === "object") values[field] = parsed;
-            } else {
-              values[field] = encode === void 0 ? raw : raw === "1" || raw === "true";
-            }
+            values[field] = encode === void 0 ? raw : raw === "1" || raw === "true";
           } catch {
           }
         }
@@ -4559,18 +4557,22 @@
       return result;
     }
     function applyBrowserSettings(settings) {
+      let ignoredLocalOnly = false;
       for (const [plugin, fields] of Object.entries(settings ?? {})) {
         const keys = BROWSER_SETTING_KEYS[plugin];
-        if (keys === void 0) continue;
         for (const [field, value] of Object.entries(fields ?? {})) {
-          const entry = keys[field];
-          if (entry === void 0) continue;
+          const entry = keys?.[field];
+          if (entry === void 0) {
+            if (LOCAL_ONLY_BROWSER_KEYS.includes(field)) ignoredLocalOnly = true;
+            continue;
+          }
           try {
             localStorage.setItem(entry[0], entry[1](value));
           } catch {
           }
         }
       }
+      if (ignoredLocalOnly) console.warn(`[dsh-sync] ${PANEL_LOCAL_ONLY_NOTICE}`);
       try {
         window.dispatchEvent(new CustomEvent("dsh-polish:panels-changed"));
       } catch {
@@ -4583,6 +4585,9 @@
           try {
             const current = readBrowserSettingsSnapshot();
             const result = await post(BROWSER_SETTINGS_PATH, { current });
+            if (typeof result?.warning === "string" && result.warning !== "") {
+              console.warn(`[dsh-sync] ${result.warning}`);
+            }
             const pending = result?.pending?.settings ?? {};
             if (alive && pending !== null && typeof pending === "object" && Object.keys(pending).length > 0) {
               applyBrowserSettings(pending);
@@ -6414,7 +6419,7 @@
       "related.title": "Сессия связана с другими",
       "related.desc": "Связанных сессий: {count}. Дочерние сессии будут удалены вместе с этой.",
       "related.note": "Проверьте список связанных сессий, прежде чем продолжать.",
-      "related.children": "Вместе с этой сессией будут удалены субагенты: {count}. Вернуть их можно в карточке «Удалённые».",
+      "related.children": "Вместе с этой сессией будут удалены субагенты: {count}. Это удаление навсегда — вернуть их из «Удалённых» уже нельзя.",
       "related.show": "Показать список ({count})",
       "related.parent": "родительская сессия",
       "related.child": "дочерняя сессия",
@@ -8231,8 +8236,9 @@
           h(SyncCard, { view: null }),
           // Центр конфликтов: блок появляется только при открытых конфликтах.
           h(ConflictsSection, { conflicts: pageState?.data?.conflicts ?? null }),
-          // Браузерные настройки (dsh-polish, dsh-cards) не видны host-части:
-          // панель отдаёт их наверх и забирает очередь после приёма профиля.
+          // Браузерная настройка dsh-polish.enabled не видна host-части:
+          // панель отдаёт её наверх и забирает очередь после приёма профиля.
+          // Состав левой панели (panelVisibility) не синхронизируется.
           h(BrowserSettingsBridge, null)
         )
       );

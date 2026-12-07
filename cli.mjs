@@ -32,8 +32,16 @@ import { applyWorkspaceDefaults } from './lib/session-modes.mjs'
 import { formatVerifyReport, verifyMirror } from './lib/verify.mjs'
 import { recordRun, LAST_RUN_FILE } from './lib/history.mjs'
 import { migrateOwnerRules } from './lib/owner-rules.mjs'
+import {
+  GIT_HISTORY_WARNING,
+  applyDeleteEverywhere,
+  applySecondaryPrune,
+  collectDeleteEverywherePlan,
+  collectSecondaryPrunePlan,
+  normalizeDeleteIds,
+} from './lib/delete-everywhere.mjs'
 
-const VALUE_FLAGS = new Set(['home', 'remote', 'repo', 'branch', 'path', 'title', 'project', 'backend', 'months', 'yandex-token', 'yandex-path'])
+const VALUE_FLAGS = new Set(['home', 'remote', 'repo', 'branch', 'path', 'title', 'project', 'backend', 'months', 'yandex-token', 'yandex-path', 'id'])
 
 function parseArgs(argv) {
   const opts = {}
@@ -705,6 +713,217 @@ async function cmdGc(opts) {
   if (result.backupManifest) console.log(`манифест: ${result.backupManifest}`)
 }
 
+/** Человеческий размер для отчёта об удалении. */
+function bytesText(bytes) {
+  const value = Number(bytes) || 0
+  if (value < 1024) return `${value} Б`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} КБ`
+  return `${(value / 1024 / 1024).toFixed(1)} МБ`
+}
+
+/** Детали по видам копий: «где хранилось». */
+const DELETE_KIND_LABELS = {
+  'local-session': 'локальная сессия',
+  'local-quarantine': 'локальный архив удалённых',
+  'mirror-session': 'рабочая копия зеркала',
+  'mirror-session-conflict': 'конфликтная копия зеркала',
+  'mirror-quarantine': 'карантин зеркала (_deleted)',
+  'replica-session': 'резервная копия',
+  'replica-quarantine': 'карантин резерва',
+  'backup': 'бэкап',
+  'backup-dir': 'каталог бэкапа',
+  attachment: 'вложение',
+}
+
+/** Сколько копий какого вида удалено — одной строкой. */
+function kindSummary(counts = {}) {
+  return Object.entries(counts)
+    .filter(([, count]) => Number(count) > 0)
+    .map(([kind, count]) => `${DELETE_KIND_LABELS[kind] ?? kind}: ${count}`)
+    .join(', ')
+}
+
+/** Отчёт по плану удаления «навсегда» (общий для dry-run и действия). */
+function printDeletePlan(plan, opts) {
+  if (opts.json === true) return
+  if (plan.ok !== true) {
+    console.log(plan.message ?? 'нечего удалять')
+    return
+  }
+  console.log(`к удалению навсегда: сессий ${plan.ids.length}${plan.children.length > 0 ? ` (из них субагентов: ${plan.children.length})` : ''}`)
+  for (const group of plan.groups ?? []) {
+    console.log(`  группа ${group.parent}: детей ${group.children.length}, всего ${group.size}`)
+  }
+  for (const row of plan.sessions ?? []) {
+    const title = row.title !== '' ? ` — ${row.title}` : ''
+    const bytes = row.locations.reduce((sum, item) => sum + (Number(item.bytes) || 0), 0)
+    console.log(`  ${row.id}${title}: копий ${row.locations.length} (${bytesText(bytes)})`)
+    for (const location of row.locations) {
+      console.log(`    ${DELETE_KIND_LABELS[location.kind] ?? location.kind}: ${location.path}`)
+    }
+  }
+  console.log(`итого: объектов ${plan.locations.length} (${bytesText(plan.totalBytes)}), вложений к удалению: ${plan.attachments.delete.length} (${bytesText(plan.attachments.delete.reduce((sum, item) => sum + item.bytes, 0))})`)
+  if (plan.attachments.keep.length > 0) {
+    const shared = plan.attachments.keep.filter(item => item.refs > 0).length
+    console.log(`вложений оставлено: ${plan.attachments.keep.length}${shared > 0 ? ` (из них общих со ссылками: ${shared})` : ''} — пересчёт ссылок, объекты не тронуты`)
+  }
+  for (const warning of plan.warnings ?? []) console.log(`внимание: ${warning}`)
+}
+
+/** Отчёт о выполненном удалении «навсегда». */
+function printDeleteReport(report, opts) {
+  if (opts.json === true) return
+  if (report.ok !== true && report.code === 'confirm-required') {
+    printDeletePlan(report.plan, opts)
+    return
+  }
+  if (report.busy === true) {
+    console.log(report.message ?? 'зеркало занято — повторите через минуту')
+    return
+  }
+  console.log(`удалено навсегда: объектов ${report.removed} (${bytesText(report.removedBytes)})`)
+  if (report.removedIds?.length > 0) console.log(`сессии: ${report.removedIds.join(', ')}`)
+  const summary = kindSummary(report.removedByKind)
+  if (summary !== '') console.log(`где: ${summary}`)
+  const attachments = report.attachments ?? {}
+  if ((attachments.removed ?? 0) > 0) console.log(`вложений удалено: ${attachments.removed} (${bytesText(attachments.bytes)})`)
+  if ((attachments.keptShared ?? 0) > 0) console.log(`общих вложений оставлено: ${attachments.keptShared} (есть ссылки у других сессий)`)
+  if (report.mirrorCommit !== undefined) {
+    console.log(`зеркало: коммит ${report.mirrorCommit.committed ? 'создан' : 'нет изменений'}${report.mirrorCommit.pushed ? ', отправлен' : ''}`)
+  }
+  for (const failure of report.failed ?? []) console.log(`ошибка: ${failure.path ?? ''} — ${failure.message}`)
+  if ((report.failedCount ?? 0) > 0) console.log(`ошибок: ${report.failedCount} — повторное действие доведёт удаление до конца`)
+  for (const warning of report.warnings ?? []) console.log(`внимание: ${warning}`)
+  if (report.journal !== undefined) console.log(`журнал: ${report.journal}`)
+  console.log('')
+  console.log(`история Git не переписывается: ${GIT_HISTORY_WARNING}`)
+  console.log('восстановить эти сессии нельзя; у других устройств локальные копии снимет метка удаления')
+}
+
+/**
+ * `dsh-sync delete <id...> [--confirm] [--json]` — «удалить навсегда».
+ *
+ * Без `--confirm` показывает план (где лежат копии и сколько байт) и ничего не
+ * трогает. С `--confirm` удаляет локально, ставит метки удаления, чистит зеркало
+ * (рабочую копию и все `_deleted`), резерв, локальный архив, бэкапы, вложения.
+ * Родитель тянет за собой субагентов.
+ */
+async function cmdDelete(sub, rest, opts) {
+  const dshHome = home(opts)
+  const config = await loadConfig(dshHome)
+  const requested = normalizeDeleteIds([
+    ...(typeof sub === 'string' && sub !== '' ? [sub] : []),
+    ...(Array.isArray(rest) ? rest : []),
+    ...(typeof opts.id === 'string' ? [opts.id] : []),
+  ])
+  if (requested.length === 0) {
+    console.log('использование: dsh-sync delete <session-id...> [--confirm] [--json]')
+    console.log('  без --confirm — только план (где лежат копии, сколько байт), ничего не изменено')
+    process.exitCode = 2
+    return
+  }
+  if (opts.confirm !== true) {
+    const plan = await collectDeleteEverywherePlan({ home: dshHome, config, ids: requested })
+    if (opts.json === true) {
+      console.log(JSON.stringify({ ok: true, dryRun: true, plan }))
+      return
+    }
+    console.log('проверка «удалить навсегда»: ничего не изменено — это план, а не действие')
+    printDeletePlan(plan, {})
+    if (plan.ok === true && plan.ids.length > 0) console.log('\nприменить: dsh-sync delete <id...> --confirm')
+    return
+  }
+  const report = await applyDeleteEverywhere({
+    home: dshHome,
+    config,
+    ids: requested,
+    confirm: true,
+    writeTombstones: true,
+    syncMirror: true,
+    deviceId: config.deviceId,
+    by: 'owner',
+  })
+  if (opts.json === true) {
+    console.log(JSON.stringify(report))
+  } else {
+    printDeleteReport(report, {})
+  }
+  if (report.ok !== true && report.busy !== true && report.code !== 'confirm-required') process.exitCode = 1
+}
+
+/**
+ * `dsh-sync secondary prune [--confirm] [--json]` — чистка резервного канала:
+ * каталоги сессий, которых нет в зеркале или которые в зеркале уже удалены.
+ * Без `--confirm` — только список и байты.
+ */
+async function cmdSecondary(sub, rest, opts) {
+  if (sub !== 'prune') {
+    console.log('использование: dsh-sync secondary prune [--confirm] [--json]')
+    console.log('  без --confirm — только список лишних каталогов резерва, ничего не изменено')
+    process.exitCode = 2
+    return
+  }
+  const dshHome = home(opts)
+  const config = await loadConfig(dshHome)
+  if (opts.confirm !== true) {
+    const plan = await collectSecondaryPrunePlan({ home: dshHome, config })
+    if (opts.json === true) {
+      console.log(JSON.stringify(plan))
+      return
+    }
+    console.log('проверка резерва: ничего не изменено — это план, а не действие')
+    if (plan.message !== undefined) {
+      console.log(plan.message)
+      return
+    }
+    if (plan.count === 0) {
+      console.log('лишних каталогов в резерве нет')
+      for (const warning of plan.warnings ?? []) console.log(`внимание: ${warning}`)
+      return
+    }
+    console.log(`лишних каталогов: ${plan.count} (${bytesText(plan.totalBytes)})`)
+    for (const item of plan.items.slice(0, 50)) {
+      const reason = item.reason === 'tombstoned'
+        ? 'в зеркале помечен удалённым'
+        : item.reason === 'only-replica'
+          ? 'ЕДИНСТВЕННАЯ КОПИЯ — нет ни в зеркале, ни локально'
+          : 'нет в зеркале (локально есть)'
+      console.log(`  ${item.id} — ${reason}, ${bytesText(item.bytes)}: ${item.path}`)
+    }
+    if (plan.items.length > 50) console.log(`  … ещё ${plan.items.length - 50}`)
+    if ((plan.onlyReplica ?? 0) > 0) {
+      console.log(`внимание: единственных копий ${plan.onlyReplica} — после --confirm восстановить их будет неоткуда`)
+    }
+    for (const warning of plan.warnings ?? []) console.log(`внимание: ${warning}`)
+    console.log('\nприменить: dsh-sync secondary prune --confirm')
+    return
+  }
+  const report = await applySecondaryPrune({
+    home: dshHome,
+    config,
+    confirm: true,
+    deviceId: config.deviceId,
+  })
+  if (opts.json === true) {
+    console.log(JSON.stringify(report))
+  } else {
+    if (report.busy === true) {
+      console.log(report.message ?? 'зеркало занято — повторите через минуту')
+      return
+    }
+    if (report.code === 'confirm-required') {
+      console.log(report.message ?? 'нужно подтверждение')
+      return
+    }
+    console.log(`резерв: удалено каталогов ${report.removed} (${bytesText(report.removedBytes)})`)
+    for (const item of (report.removedDetails ?? []).slice(0, 30)) console.log(`  ${item.path}`)
+    for (const failure of report.failed ?? []) console.log(`ошибка: ${failure.path ?? ''} — ${failure.message}`)
+    if (report.commit !== undefined) console.log(`резерв: коммит ${report.commit.committed ? 'создан' : 'нет изменений'}`)
+    for (const warning of report.warnings ?? []) console.log(`внимание: ${warning}`)
+  }
+  if (report.ok !== true && report.busy !== true) process.exitCode = 1
+}
+
 async function main() {
   const { command, sub, rest, opts } = parseArgs(process.argv.slice(2))
   const dshHome = home(opts)
@@ -716,6 +935,8 @@ async function main() {
   if (command === 'plan') return cmdPlan(opts)
   if (command === 'duplicates') return cmdDuplicates(opts)
   if (command === 'prune') return cmdPrune(sub, rest, opts)
+  if (command === 'delete' || command === 'delete-everywhere') return cmdDelete(sub, rest, opts)
+  if (command === 'secondary') return cmdSecondary(sub, rest, opts)
   if (command === 'rules') return cmdRules(sub, rest, opts)
   if (command === 'gc') return cmdGc(opts)
 
@@ -787,6 +1008,9 @@ async function main() {
   console.log('  dsh-sync plan [--project <id>] — проверить без изменений (семь корзин и удаления)')
   console.log('  dsh-sync duplicates [--project <id>] — найти дубли без изменений (канонический id и лишние копии)')
   console.log('  dsh-sync prune --confirm [--project <id>] — применить удаления из плана в карантин')
+  console.log('  dsh-sync delete <id...> [--confirm] — удалить навсегда: локально, зеркало, _deleted, резерв,')
+  console.log('                             вложения, карантины, бэкапы; без --confirm — только план')
+  console.log('  dsh-sync secondary prune [--confirm] — лишние каталоги резерва (нет в зеркале/удалены)')
   console.log('  dsh-sync deleted — список удалённых сессий в карантине')
   console.log('  dsh-sync restore <id> | --all — вернуть сессию из карантина')
   console.log('  dsh-sync rules owners [--apply] [--json] — назначить владельца локальным сессиям')

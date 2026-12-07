@@ -189,20 +189,23 @@ test('настройки плагинов: белый список, машинн
   }
 })
 
-test('браузерные настройки dsh-polish приезжают очередью для клиента', async () => {
+test('браузерные настройки dsh-polish приезжают очередью, но состав панели — нет', async () => {
   const env = await makeEnv('browser')
   try {
     await mkdir(join(env.home, 'dsh-sync'), { recursive: true })
     await writeFile(join(env.home, 'dsh-sync', 'browser-settings.json'), JSON.stringify({ settings: { 'dsh-polish': { enabled: true, panelVisibility: { a: 'pinned' } } } }))
     await pushProfile({ home: env.home, config: env.config, repoDir: env.mirror, neutralizer: createNeutralizer({ home: homedir(), dshHome: env.home }) })
     const mirrorPolish = JSON.parse(await readFile(join(env.mirror, 'profile', 'settings', 'dsh-polish.json'), 'utf8'))
-    assert.deepEqual(mirrorPolish.panelVisibility, { a: 'pinned' })
+    assert.equal(mirrorPolish.panelVisibility, undefined, 'состав панели не уезжает в зеркало')
+    assert.equal(mirrorPolish.enabled, true, 'enabled синхронизируется как раньше')
+    assert.equal(existsSync(join(env.mirror, 'profile', 'settings', 'dsh-cards.json')), false, 'отдельной единицы панели нет')
 
     const deviceB = await makeEnv('browser-b')
     try {
       await pullProfile({ home: deviceB.home, config: deviceB.config, repoDir: env.mirror, neutralizer: createNeutralizer({ home: homedir(), dshHome: deviceB.home }) })
       const pending = JSON.parse(await readFile(join(deviceB.home, 'dsh-sync', 'browser-settings.pending.json'), 'utf8'))
       assert.equal(pending.settings['dsh-polish'].enabled, true)
+      assert.equal(pending.settings['dsh-polish'].panelVisibility, undefined, 'панель не приезжает очередью')
     } finally {
       await rm(deviceB.root, { recursive: true, force: true })
     }

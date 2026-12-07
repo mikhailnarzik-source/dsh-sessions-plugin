@@ -23,6 +23,13 @@ import path from 'node:path'
 import { addTombstone, readTombstones, writeTombstones } from '../lib/tombstones.mjs'
 import { loadConfig, resolveDshHome } from '../lib/config.mjs'
 import { withMirrorLock } from '../lib/mirror-write.mjs'
+import {
+  GIT_HISTORY_WARNING,
+  applyDeleteEverywhere,
+  attachmentHashesOfEvents,
+  normalizeDeleteIds,
+  notifyExpensesSessionDeleted,
+} from '../lib/delete-everywhere.mjs'
 
 export const name = 'session-delete'
 
@@ -34,9 +41,6 @@ const DELETE_PATH = '/api/session-delete/delete'
 
 /** Word the user must type in the last confirmation step. */
 const CONFIRM_WORD = 'delete'
-
-/** Durable Session ids are `session-<uuid>`; stay strict about what reaches the filesystem. */
-const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/
 
 /** Tool names whose calls name a file they create or modify. */
 const FILE_WRITING_TOOLS = new Set([
@@ -215,40 +219,40 @@ async function handleDelete(ctx, request) {
   // localOnly = true — сессия исчезает только здесь; из зеркала она вернётся
   // при следующем приёме, поэтому это осознанный выбор пользователя.
   const localOnly = decoded.payload.localOnly === true
+  // D8: кнопка может прислать группу (`ids`), а не одну сессию. Одиночный
+  // запрос `sessionId` остаётся совместимым: старый клиент работает как раньше.
+  const requested = normalizeDeleteIds(decoded.ids.length > 0 ? decoded.ids : decoded.sessionId)
+  if (requested.length === 0) {
+    return json({ ok: false, code: 'request/invalid', message: 'A valid sessionId is required.' }, 400)
+  }
   try {
-    // Название нужно пометке удаления: панель «Удалённые» показывает его, а не
-    // только идентификатор. Читаем до удаления: вместе с сессией оно исчезнет.
-    // Сбой чтения названия не должен отменять само удаление.
-    let title = ''
-    try {
-      title = await sessionTitle(ctx, decoded.sessionId)
-    } catch {
-      title = ''
+    if (localOnly) {
+      const result = await deleteLocally(ctx, requested[0], { deleteFiles })
+      return json({ ...result, localOnly: true }, result.ok ? 200 : 409)
     }
-    // Субагенты исчезнут вместе с родителем: их названия и идентификаторы нужны
-    // пометкам удаления, пока логи ещё на месте.
-    const descendantCandidates = await descendantIds(ctx, decoded.sessionId).catch(() => [])
-    const descendantTitles = await sessionTitles(ctx, descendantCandidates).catch(() => new Map())
-    const result = await deleteSession(ctx, decoded.sessionId, { deleteFiles })
-    const mirrorMark = localOnly || result.ok !== true
-      ? { marked: false, descendants: 0 }
-      : await markDeletedInMirror(decoded.sessionId, title, {
-          descendants: result.descendantIds ?? [],
-          titles: descendantTitles,
-        })
-    return json({
-      ...result,
-      markedInMirror: mirrorMark.marked,
-      markedDescendants: mirrorMark.descendants,
-      // Честно говорим, почему метка не записана (битый tombstones.json, занятое
-      // зеркало или ошибка записи): молчаливое «удалено» без метки вернулось бы
-      // при следующем приёме.
-      ...(mirrorMark.message !== undefined ? { mirrorMessage: mirrorMark.message } : {}),
-      ...(mirrorMark.busy === true ? { mirrorBusy: true } : {}),
-      localOnly,
-    }, result.ok ? 200 : 409)
+    // Всё destructive-действие — под единым локом зеркала: метка удаления и
+    // очистка копий должны быть одной операцией, а занятый лок — честным 409,
+    // а не «локально удалили, а метку записать не смогли».
+    const outcome = await withMirrorLock(
+      resolveDshHome(),
+      'session-delete',
+      () => deleteEverywhere(ctx, requested, { deleteFiles }),
+    )
+    if (outcome !== null && typeof outcome === 'object' && outcome.busy === true) {
+      return json({
+        ok: false,
+        code: 'mirror/busy',
+        busy: true,
+        action: 'delete',
+        message: 'зеркало занято другой операцией (идёт синхронизация) — повторите через минуту; ничего не удалено',
+      }, 409)
+    }
+    if (outcome === null || typeof outcome !== 'object') {
+      return json({ ok: false, code: 'delete/failed', message: 'удаление не выполнено' }, 500)
+    }
+    return json(outcome, outcome.ok === true ? 200 : (outcome.status ?? 409))
   } catch (error) {
-    console.error(`[session-delete] deleting ${decoded.sessionId} failed:`, error)
+    console.error(`[session-delete] deleting ${requested.join(', ')} failed:`, error)
     return json({
       ok: false,
       code: 'delete/failed',
@@ -258,9 +262,214 @@ async function handleDelete(ctx, request) {
 }
 
 /**
- * Decode the shared `{ sessionId }` envelope.
+ * Токен GitHub из хранилища DSH (или окружения) — для отправки коммита удаления.
+ * Нет токена — не ошибка: коммит создастся локально, push сделает синхронизация.
+ * @param ctx - owning plugin context.
+ * @returns токен или пустая строка.
+ */
+async function resolveDeleteGitToken(ctx) {
+  const fromEnv = (process.env.GITHUB_TOKEN ?? '').trim()
+  if (fromEnv !== '') return fromEnv
+  try {
+    const credentials = ctx?.get?.('credentials')
+    const hit = await credentials?.resolve?.('GITHUB_TOKEN')
+    return typeof hit?.value === 'string' && hit.value.length > 0 ? hit.value : ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Удаление одной сессии без обращения к зеркалу (режим «только здесь»).
+ * @param ctx - owning plugin context.
+ * @param sessionId - exact Session identity.
+ * @param options - whether the caller also wants this Session's project files removed.
+ * @returns the public result of the operation.
+ */
+async function deleteLocally(ctx, sessionId, options) {
+  let title = ''
+  try {
+    title = await sessionTitle(ctx, sessionId)
+  } catch {
+    title = ''
+  }
+  const result = await deleteSession(ctx, sessionId, { deleteFiles: options.deleteFiles === true })
+  return { ...result, ...(title === '' ? {} : { title }), markedInMirror: false, markedDescendants: 0, localOnly: true }
+}
+
+/**
+ * «Удалить навсегда» (задача 48): локально, метка в зеркале, затем очистка всех
+ * оставшихся копий и вложений через lib/delete-everywhere.mjs.
+ *
+ * Порядок важен: хеши вложений и названия читаются ДО удаления лога, история
+ * расходов помечается до destructive-шага (маршрут dsh-expenses опционален),
+ * после локального удаления и метки очищаются зеркало (рабочая копия и все
+ * `_deleted`), резерв, карантины, бэкапы и конфликтные копии.
+ *
+ * @param ctx - owning plugin context.
+ * @param requested - id сессий из запроса (родитель удаляет и субагентов).
+ * @param options.deleteFiles - удалить созданные сессией файлы проекта.
+ * @returns the public result of the operation.
+ */
+async function deleteEverywhere(ctx, requested, options) {
+  const home = resolveDshHome()
+  let config
+  try {
+    config = await loadConfig(home)
+  } catch {
+    config = undefined
+  }
+  const deviceId = typeof config?.deviceId === 'string' ? config.deviceId : ''
+  const deletedAt = new Date().toISOString()
+  const failures = []
+  const roots = []
+  const deleted = new Set()
+  // 1) Проверить сессии и собрать группы: родитель тянет субагентов.
+  for (const sessionId of requested) {
+    if (deleted.has(sessionId)) continue
+    const snapshot = await ctx.sessionPersistence.stat(sessionId).catch(() => undefined)
+    if (snapshot === undefined) {
+      failures.push({ sessionId, code: 'session/not-found', message: 'The session does not exist.' })
+      continue
+    }
+    const descendants = await descendantIds(ctx, sessionId).catch(() => [])
+    roots.push({ sessionId, descendants })
+  }
+  // 2) Вложения: ссылки ищутся в логе, пока он ещё на месте.
+  const attachmentCandidates = new Set()
+  const candidateIds = new Set()
+  for (const root of roots) {
+    candidateIds.add(root.sessionId)
+    for (const childId of root.descendants) candidateIds.add(childId)
+  }
+  for (const sessionId of candidateIds) {
+    try {
+      for (const hash of attachmentHashesOfEvents(await readLogEvents(ctx, sessionId))) attachmentCandidates.add(hash)
+    } catch {
+      // лог мог быть уже закрыт/удалён — не мешает удалению
+    }
+  }
+  // 3) История расходов: необязательный маршрут dsh-expenses. Недоступен —
+  //    не ошибка; запись расходов сохраняется с пометкой удаления.
+  const expenses = await notifyExpensesSessionDeleted(ctx.connection, {
+    ids: [...candidateIds],
+    deletedAt,
+    deletedBy: deviceId === '' ? 'unknown' : deviceId,
+  })
+  // 4) Локальное удаление + метки удаления (родитель manual, дети children).
+  const results = []
+  let marked = 0
+  let markedDescendants = 0
+  let tombstoneMessage = ''
+  for (const root of roots) {
+    const title = await sessionTitle(ctx, root.sessionId).catch(() => '')
+    const descendantTitles = await sessionTitles(ctx, root.descendants).catch(() => new Map())
+    const result = await deleteSession(ctx, root.sessionId, { deleteFiles: options.deleteFiles === true })
+    if (result.ok !== true) {
+      failures.push({ sessionId: root.sessionId, code: result.code ?? 'delete/failed', message: result.message ?? '' })
+      continue
+    }
+    for (const id of [root.sessionId, ...(result.descendantIds ?? [])]) {
+      deleted.add(id)
+      for (const childId of root.descendants) deleted.add(childId)
+    }
+    const mark = await markDeletedInMirror(root.sessionId, title, {
+      descendants: result.descendantIds ?? root.descendants,
+      titles: descendantTitles,
+    })
+    if (mark.marked === true) marked += 1
+    markedDescendants += Number(mark.descendants) || 0
+    if (typeof mark.message === 'string' && mark.message !== '') tombstoneMessage = mark.message
+    results.push({ ...result, mark, title })
+  }
+  // 5) Очистка оставшихся копий: зеркало (рабочая и все `_deleted`), резерв,
+  //    карантины, бэкапы, конфликтные копии, вложения без оставшихся ссылок.
+  //    Если метку удаления записать не удалось (битый tombstones.json, ошибка
+  //    записи), очистку не начинаем: без метки сессия вернулась бы с другого
+  //    устройства, а копий для восстановления уже не было бы.
+  let purge
+  if (deleted.size > 0 && requested.length > 0 && marked > 0) {
+    // Токен GitHub: без него коммит зеркала создастся, но push не пройдёт.
+    const authToken = await resolveDeleteGitToken(ctx)
+    purge = await applyDeleteEverywhere({
+      home,
+      config,
+      ids: [...deleted],
+      confirm: true,
+      skipLocal: true,
+      lock: false,
+      attachmentCandidates: [...attachmentCandidates],
+      deviceId,
+      authToken,
+      by: 'owner',
+    })
+  } else if (deleted.size > 0) {
+    purge = {
+      ok: false,
+      skipped: 'tombstone-not-written',
+      message: tombstoneMessage === ''
+        ? 'метка удаления не записана — копии оставлены, чтобы удаление можно было повторить'
+        : tombstoneMessage,
+    }
+  }
+  // 6) Ответ: совместимые поля одиночного удаления + отчёт об очистке.
+  const first = results[0] ?? {}
+  const purgeFailed = Array.isArray(purge?.failed) ? purge.failed : []
+  const ok = deleted.size > 0 && failures.length === 0
+  return {
+    ok,
+    partial: failures.length > 0 || purgeFailed.length > 0,
+    sessionId: requested.length === 1 ? requested[0] : undefined,
+    ids: [...deleted],
+    deletedIds: [...deleted],
+    workspaceId: first.workspaceId ?? null,
+    workspaceTitle: first.workspaceTitle ?? null,
+    workspaceRemoved: first.workspaceRemoved === true,
+    removedFiles: first.removedFiles ?? 0,
+    descendantsRemoved: markedDescendants,
+    descendantIds: [...deleted].filter(id => !requested.includes(id)),
+    descendantsSkipped: Number(first.descendantsSkipped) || 0,
+    title: first.title ?? '',
+    projectFilesDeleted: first.projectFilesDeleted ?? 0,
+    projectFilesProtected: first.projectFilesProtected ?? 0,
+    ...(first.projectFilesBackup !== undefined ? { projectFilesBackup: first.projectFilesBackup } : {}),
+    projectFilesFailed: first.projectFilesFailed ?? 0,
+    markedInMirror: marked > 0,
+    markedDescendants,
+    ...(tombstoneMessage === '' ? {} : { mirrorMessage: tombstoneMessage }),
+    failures,
+    localOnly: false,
+    // Задача 48: где удалено и сколько байт; журнал — dsh-sync/delete-everywhere.jsonl.
+    purge: purge === undefined ? { ok: false, skipped: 'nothing-to-purge' } : {
+      ok: purge.ok === true,
+      busy: purge.busy === true,
+      removed: Number(purge.removed) || 0,
+      removedBytes: Number(purge.removedBytes) || 0,
+      removedByKind: purge.removedByKind ?? {},
+      attachments: purge.attachments ?? {},
+      mirrorQuarantineRemoved: purge.locality?.mirrorQuarantineRemoved ?? 0,
+      replicaRemoved: purge.locality?.replicaRemoved ?? 0,
+      // Частичная ошибка очистки: сессия уже удалена локально, копии видно в отчёте.
+      failed: purgeFailed.slice(0, 20),
+      ...(purge.code !== undefined ? { code: purge.code } : {}),
+      ...(purge.message !== undefined ? { message: purge.message } : {}),
+    },
+    purgedBytes: Number(purge?.removedBytes) || 0,
+    journal: purge?.journal,
+    expenses,
+    git: { rewritten: false, warning: GIT_HISTORY_WARNING },
+    gitWarning: GIT_HISTORY_WARNING,
+    warnings: purge?.warnings ?? [GIT_HISTORY_WARNING],
+    ...(failures.length > 0 ? { code: 'delete/partial' } : {}),
+  }
+}
+
+
+/**
+ * Decode the shared envelope: `{ sessionId }` для одной сессии или `{ ids }`
+ * для группы «родитель + субагенты».
  * @param request - buffered Fetch request.
- * @returns the payload and id, or a ready error response.
+ * @returns the payload and ids, or a ready error response.
  */
 async function decodeRequest(request) {
   let payload
@@ -272,10 +481,14 @@ async function decodeRequest(request) {
   const sessionId = payload !== null && typeof payload === 'object' && typeof payload.sessionId === 'string'
     ? payload.sessionId.trim()
     : ''
-  if (!SESSION_ID_PATTERN.test(sessionId)) {
+  const rawIds = payload !== null && typeof payload === 'object' && Array.isArray(payload.ids)
+    ? payload.ids.filter(item => typeof item === 'string')
+    : []
+  const ids = normalizeDeleteIds(rawIds.length > 0 ? rawIds : sessionId)
+  if (ids.length === 0) {
     return { error: json({ ok: false, code: 'request/invalid', message: 'A valid sessionId is required.' }, 400) }
   }
-  return { payload, sessionId }
+  return { payload, sessionId: ids[0], ids }
 }
 
 /**

@@ -329,8 +329,9 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
             h(SyncCard, { view: null }),
             // Центр конфликтов: блок появляется только при открытых конфликтах.
             h(ConflictsSection, { conflicts: pageState?.data?.conflicts ?? null }),
-            // Браузерные настройки (dsh-polish, dsh-cards) не видны host-части:
-            // панель отдаёт их наверх и забирает очередь после приёма профиля.
+            // Браузерная настройка dsh-polish.enabled не видна host-части:
+            // панель отдаёт её наверх и забирает очередь после приёма профиля.
+            // Состав левой панели (panelVisibility) не синхронизируется.
             h(BrowserSettingsBridge, null),
           ),
         );

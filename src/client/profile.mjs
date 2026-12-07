@@ -13,6 +13,17 @@ import { PROFILE_PATH, PROFILE_APPLY_PATH, BROWSER_SETTINGS_PATH } from './const
 import { formatMoment } from './format.mjs';
 
 /**
+ * Ключ browser-настроек, который принадлежит устройству: состав и закрепление
+ * панелей левого меню. Профиль его не возит (задача 50): чужой pending раньше
+ * затирал локально снятые/закреплённые плагины. Здесь ключ явно отбрасывается,
+ * даже если старая host-часть пришлёт его в очереди.
+ */
+export const LOCAL_ONLY_BROWSER_KEYS = Object.freeze(['panelVisibility']);
+
+/** Пояснение для консоли/статуса: панель живёт на устройстве. */
+export const PANEL_LOCAL_ONLY_NOTICE = 'состав панели не синхронизируется (свойство устройства)';
+
+/**
  * Строка защиты задач планировщика для карточки профиля:
  * «задачи: до N (активных A) → после M (активных B)». Пустая строка — защиты
  * в итоге применения не было.
@@ -190,6 +201,13 @@ export function makeProfile({ h, React, S, refreshSessionStates }) {
               profile.available
                 ? h(
                     'span',
+                    { style: S.meta, 'data-dsh-panel-visibility-note': 'device-local' },
+                    `Состав панели: ${profile.panelVisibility?.note || PANEL_LOCAL_ONLY_NOTICE} — у каждого устройства свой.`,
+                  )
+                : null,
+              profile.available
+                ? h(
+                    'span',
                     { style: S.meta },
                     `История расходов: ${profile.extras?.expenses ?? 0} записей · задачи автоматизации: ${profile.extras?.schedule ?? 0} · «Входящие»: настроек ${profile.extras?.inbox ?? 0}`,
                   )
@@ -214,7 +232,7 @@ export function makeProfile({ h, React, S, refreshSessionStates }) {
               (profile.conflictCount ?? 0) > 0
                 ? h('span', { style: S.note }, `Конфликтов в журнале: ${profile.conflictCount}. Локальные настройки при конфликте не затираются.`)
                 : null,
-              h('span', { style: S.hint }, 'Переносятся только тема/язык/шрифт/MCP, настройки плагинов по белому списку, история расходов, задачи автоматизации и настройки «Входящих». Секреты, deviceId/offset/queue и машинные пути не уезжают.'),
+              h('span', { style: S.hint }, 'Переносятся только тема/язык/шрифт/MCP, настройки плагинов по белому списку, история расходов, задачи автоматизации и настройки «Входящих». Состав левой панели (скрытые и закреплённые плагины) остаётся на устройстве. Секреты, deviceId/offset/queue и машинные пути не уезжают.'),
               // --- план приёма: сначала показываем, потом применяем ------------
               h(
                 'div',
@@ -367,16 +385,16 @@ export function makeProfile({ h, React, S, refreshSessionStates }) {
 
     /**
      * Мост браузерных настроек: localStorage не виден host-части, поэтому
-     * панель отдаёт значения dsh-polish/dsh-cards наверх и забирает очередь
-     * после приёма профильного слоя с другого устройства.
+     * панель отдаёт значения dsh-polish наверх и забирает очередь после приёма
+     * профильного слоя с другого устройства.
+     *
+     * `panelVisibility` сюда не входит: состав левой панели — свойство
+     * устройства. Он не отправляется наверх, не приезжает из очереди и не
+     * добавляет локально отсутствующие панели (задача 50).
      */
     const BROWSER_SETTING_KEYS = {
       'dsh-polish': {
         enabled: ['dsh-polish:enabled', (value) => (value === true ? '1' : '0')],
-        panelVisibility: ['dsh-polish:panel-visibility', (value) => JSON.stringify(value)],
-      },
-      'dsh-cards': {
-        panelVisibility: ['dsh-polish:panel-visibility', (value) => JSON.stringify(value)],
       },
     };
 
@@ -388,12 +406,7 @@ export function makeProfile({ h, React, S, refreshSessionStates }) {
           try {
             const raw = localStorage.getItem(storageKey);
             if (raw === null || raw === undefined) continue;
-            if (field === 'panelVisibility') {
-              const parsed = JSON.parse(raw);
-              if (parsed !== null && typeof parsed === 'object') values[field] = parsed;
-            } else {
-              values[field] = encode === undefined ? raw : raw === '1' || raw === 'true';
-            }
+            values[field] = encode === undefined ? raw : raw === '1' || raw === 'true';
           } catch {
             // значение не читается — пропускаем
           }
@@ -404,12 +417,15 @@ export function makeProfile({ h, React, S, refreshSessionStates }) {
     }
 
     function applyBrowserSettings(settings) {
+      let ignoredLocalOnly = false;
       for (const [plugin, fields] of Object.entries(settings ?? {})) {
         const keys = BROWSER_SETTING_KEYS[plugin];
-        if (keys === undefined) continue;
         for (const [field, value] of Object.entries(fields ?? {})) {
-          const entry = keys[field];
-          if (entry === undefined) continue;
+          const entry = keys?.[field];
+          if (entry === undefined) {
+            if (LOCAL_ONLY_BROWSER_KEYS.includes(field)) ignoredLocalOnly = true;
+            continue;
+          }
           try {
             localStorage.setItem(entry[0], entry[1](value));
           } catch {
@@ -417,6 +433,7 @@ export function makeProfile({ h, React, S, refreshSessionStates }) {
           }
         }
       }
+      if (ignoredLocalOnly) console.warn(`[dsh-sync] ${PANEL_LOCAL_ONLY_NOTICE}`);
       try {
         window.dispatchEvent(new CustomEvent('dsh-polish:panels-changed'));
       } catch {
@@ -431,6 +448,9 @@ export function makeProfile({ h, React, S, refreshSessionStates }) {
           try {
             const current = readBrowserSettingsSnapshot();
             const result = await post(BROWSER_SETTINGS_PATH, { current });
+            if (typeof result?.warning === 'string' && result.warning !== '') {
+              console.warn(`[dsh-sync] ${result.warning}`);
+            }
             const pending = result?.pending?.settings ?? {};
             if (alive && pending !== null && typeof pending === 'object' && Object.keys(pending).length > 0) {
               applyBrowserSettings(pending);
