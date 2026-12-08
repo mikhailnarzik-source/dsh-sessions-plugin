@@ -337,7 +337,7 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
         return 'Резерв не включён: выберите режим в карточке «Резервный канал» и нажмите «Сохранить».';
       }
       if (/reserve\/unsupported/.test(code) || result?.skipped === true) {
-        return 'Этот канал не умеет лёгкую сверку (только PROPFIND и манифест). Нажмите «Синхронизировать резерв» — она выполнит полную сверку с загрузкой.';
+        return 'Этот канал не умеет быструю сверку состава. Нажмите «Синхронизировать резерв» — она выполнит полную сверку с загрузкой.';
       }
       if (/reserve\/unauthorized|\b401\b|\b403\b|не принял логин|пароль приложения/i.test(both)) {
         return withFile('Логин или пароль приложения не принят (401/403). Проверьте логин Яндекс.Диска и пароль приложения «Файлы», затем сохраните настройки и повторите сверку.');
@@ -1738,7 +1738,9 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
               'div',
               { style: S.row },
               h('span', { style: { ...S.dot, background: 'var(--dsw-alias-state-success-primary, #2f9e44)' } }),
-              h('span', null, 'Автообновление плагина включено: проверка раз в 6 часов, установка — автоматически.'),
+              h('span', null, data?.config?.autoUpdate === true
+                ? 'Автообновление включено: проверка раз в 6 часов, установка — автоматически.'
+                : 'Автообновление выключено: новые версии ставит пользователь вручную.'),
             ),
             h(SaveRow, {
               dirty: storageDirty,
