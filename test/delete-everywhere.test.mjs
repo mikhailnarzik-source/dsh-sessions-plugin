@@ -329,8 +329,10 @@ test('T8: отчёт содержит «что/где/сколько», исто
     await arrangeEverywhereCopies(env, [id])
     const expensesFile = join(env.home, 'dsh-expenses', 'sessions.json')
     await mkdir(join(env.home, 'dsh-expenses'), { recursive: true })
-    const expensesBefore = JSON.stringify([{ id, createdAt: '2026-12-01T00:00:00.000Z', cost: 1.25 }])
-    await writeFile(expensesFile, expensesBefore)
+    await writeFile(expensesFile, JSON.stringify({
+      version: 1,
+      sessions: { [id]: { id, createdAt: 1_800_000_000_000, costUsd: 1.25, title: 'История' } },
+    }, null, 2))
 
     const report = await applyDeleteEverywhere({ home: env.home, config: env.config, ids: [id], confirm: true, deviceId: 'device-report' })
     assert.equal(report.ok, true)
@@ -345,8 +347,12 @@ test('T8: отчёт содержит «что/где/сколько», исто
     assert.ok(report.removedBytes > 0, 'сколько байт')
     assert.equal(report.git.rewritten, false)
     assert.ok(report.warnings.includes(GIT_HISTORY_WARNING))
-    // История затрат — зона dsh-expenses: файл не удаляется и не переписывается.
-    assert.equal(await readFile(expensesFile, 'utf8'), expensesBefore)
+    // История затрат сохранена: сумма не изменилась, добавлена пометка удаления.
+    const expensesAfter = JSON.parse(await readFile(expensesFile, 'utf8'))
+    const key = Object.keys(expensesAfter.sessions).find(item => item === id || item === id.replace(/^session-/, ''))
+    assert.ok(key, 'запись в расходах осталась')
+    assert.equal(expensesAfter.sessions[key].deleted, true)
+    assert.equal(expensesAfter.sessions[key].costUsd, 1.25, 'сумма истории сохранена')
     assert.ok(report.expenses !== undefined)
   } finally {
     await dropEnvironment(env)

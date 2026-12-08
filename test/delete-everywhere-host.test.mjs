@@ -222,8 +222,13 @@ test('кнопка «удалить»: dsh-expenses получает ids до de
     assert.deepEqual(env.expensesCalls[0].body.ids, [env.parentId])
     assert.equal(env.expensesCalls[0].body.deletedBy, 'device-host')
     assert.equal(deleted.body.expenses.ok, true)
-    // sessions.json расходов модуль не создаёт и не удаляет.
-    assert.equal(existsSync(join(env.home, 'dsh-expenses', 'sessions.json')), false)
+    // История фиксируется до удаления: запись создаётся/помечается в архиве.
+    const expensesFile = join(env.home, 'dsh-expenses', 'sessions.json')
+    assert.equal(existsSync(expensesFile), true, 'история удаления записана')
+    const archived = JSON.parse(await readFile(expensesFile, 'utf8'))
+    const key = Object.keys(archived.sessions).find(id => id === env.parentId || id === env.parentId.replace(/^session-/, ''))
+    assert.ok(key, 'запись сессии в архиве расходов')
+    assert.equal(archived.sessions[key].deleted, true, 'пометка удаления в расходах')
   } finally {
     await env.cleanup()
   }
