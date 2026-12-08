@@ -444,10 +444,33 @@ function automationStateOf(config) {
 }
 
 /** Снимок центра конфликтов для /state; битый inbox не ломает состояние. */
+/** Добавить к конфликтам человеческие названия сессий (как в левой панели). */
+async function withConflictTitles(view, home, config) {
+  if (view === null || typeof view !== 'object' || !Array.isArray(view.items)) return view
+  await Promise.all(view.items.map(async item => {
+    try {
+      const project = config?.projects?.[item.projectId]
+      const resolved = await resolveSessionTitle({
+        id: item.id,
+        home,
+        repoDir: config?.repoDir,
+        projectId: item.projectId,
+        projectPath: typeof project?.path === 'string' ? project.path : '',
+      })
+      if (resolved?.titleSource !== 'fallback' && typeof resolved?.title === 'string' && resolved.title !== '') {
+        item.title = resolved.title
+      }
+    } catch {
+      // Название — украшение: ошибка чтения не должна ломать центр конфликтов.
+    }
+  }))
+  return view
+}
+
 async function readConflictsSnapshot(home, config) {
   const empty = { open: 0, resolved: 0, total: 0, badgeIds: [], items: [] }
   try {
-    return conflictsSnapshot(await readConflicts(home), config)
+    return await withConflictTitles(conflictsSnapshot(await readConflicts(home), config), home, config)
   } catch {
     return empty
   }
@@ -6166,7 +6189,7 @@ export function apply(ctx) {
       config = { projects: {} }
     }
     const inbox = await readConflicts(home)
-    return { home, config, inbox, view: conflictsSnapshot(inbox, config) }
+    return { home, config, inbox, view: await withConflictTitles(conflictsSnapshot(inbox, config), home, config) }
   }
 
   // Центр конфликтов: постоянный inbox `dsh-sync/conflicts.json`. GET — только

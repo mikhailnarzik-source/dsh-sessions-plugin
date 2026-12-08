@@ -160,6 +160,7 @@ const conflictView = (items, extra = {}) => ({
 
 const openConflict = {
   id: 'session-abcdef123456',
+  title: 'Плагин Задача',
   projectId: 'alpha',
   kind: 'divergence',
   message: 'хвосты разошлись: обе стороны дописали разное',
@@ -198,6 +199,8 @@ test('центр конфликтов: число, проект, причина,
   assert.equal(block.type, 'section', 'блок — отдельная секция карточки')
   const blockText = textOf(block)
   assert.match(blockText, /Конфликты/)
+  assert.match(blockText, /Плагин Задача/, 'человеческое название вместо голого id')
+  assert.doesNotMatch(blockText, /abcdef123456/, 'технический id не показывается в заголовке')
   assert.match(blockText, /1/, 'число открытых конфликтов')
   assert.match(blockText, /alpha/, 'проект конфликта')
   assert.match(blockText, /расхождение версий/, 'человеческая причина')

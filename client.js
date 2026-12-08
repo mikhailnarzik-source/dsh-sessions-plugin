@@ -8117,24 +8117,29 @@
           const busy = busyKey === key;
           const project = typeof item?.projectId === "string" && item.projectId !== "" ? item.projectId : "проект не указан";
           const date = item?.at ? new Date(item.at).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+          const title = typeof item?.title === "string" ? item.title.trim() : "";
+          const heading = title !== "" ? `Сессия «${title}»` : `Сессия ${shortSessionId(item.id)}`;
+          const rawMessage = typeof item?.message === "string" ? item.message : "";
+          const message = item?.kind === "rule-owner" ? "Локальная версия и версия в зеркале разошлись. Выберите, что оставить; технический id скрыт в подсказке." : title !== "" && rawMessage !== "" ? rawMessage.split(item.id).join(`«${title}»`) : rawMessage;
           return h(
             "div",
             {
               key,
               className: "dshs-conflict-row",
+              title: `id: ${item.id}`,
               style: { display: "flex", flexDirection: "column", gap: 6, padding: "8px 10px", borderRadius: 10, border: "1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,0.28))", minWidth: 0 }
             },
             h(
               "div",
               { style: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", minWidth: 0 } },
-              h("span", { style: { ...S.label, margin: 0 } }, `Сессия ${shortSessionId(item.id)}`),
+              h("span", { style: { ...S.label, margin: 0 } }, heading),
               h("span", { style: S.meta }, `${project} · ${conflictKindLabel(item.kind)}${date === "" ? "" : ` · ${date}`}`),
               item.pullOnly === true ? h("span", { className: "dshs-conflict-pullonly", style: { ...S.badge, background: "rgba(128,128,128,0.16)" }, title: "Проект только на приём: локальные данные не отправляются, строка не подсвечивается" }, "только приём") : null
             ),
             h(
               "span",
               { style: { ...S.hint, minWidth: 0, textAlign: "justify", hyphens: "auto" } },
-              item.message !== "" && item.message !== void 0 ? item.message : `локальный хвост ${Number(item.localTail ?? 0)} Б, в зеркале ${Number(item.remoteTail ?? 0)} Б`
+              message !== "" ? message : `локальный хвост ${Number(item.localTail ?? 0)} Б, в зеркале ${Number(item.remoteTail ?? 0)} Б`
             ),
             h(
               "div",

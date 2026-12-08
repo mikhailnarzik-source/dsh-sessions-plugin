@@ -301,6 +301,22 @@ test('inbox: pullOnly-проект помечен, но не попадает в
   }
 })
 
+test('conflictsSnapshot: человеческое название сессии попадает в снимок', () => {
+  const inbox = {
+    version: 1,
+    items: [{
+      id: 'session-abcdef12-3456-7890-abcd-ef1234567890',
+      title: 'Плагин Задача',
+      projectId: PROJECT,
+      kind: 'rule-owner',
+      status: 'open',
+      at: '2026-12-08T22:52:00.000Z',
+    }],
+  }
+  const view = conflictsSnapshot(inbox, { projects: { [PROJECT]: { path: '/tmp/project' } } })
+  assert.equal(view.items[0].title, 'Плагин Задача', 'title не теряется в снимке')
+})
+
 test('inbox: старые resolved вытесняются, лимит и сеть', async () => {
   const now = Date.now()
   const items = []
