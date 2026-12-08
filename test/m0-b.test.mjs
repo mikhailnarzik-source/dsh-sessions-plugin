@@ -92,16 +92,19 @@ async function addManualTombstone(shared, id, options = {}) {
 
 // --- H3: метка удаления сильнее присутствия копии --------------------------
 
-test('H3: метку можно снять только у сессии новее метки, а made-local — никогда', () => {
+test('H3: ручную метку владельца не снимает новая копия, автоматическую — можно', () => {
   const markAt = Date.now()
-  const mark = { at: new Date(markAt).toISOString(), reason: 'manual', by: 'owner', device: 'd' }
+  const manual = { at: new Date(markAt).toISOString(), reason: 'manual', by: 'owner', device: 'd' }
+  const auto = { at: new Date(markAt).toISOString(), reason: 'prune', by: 'sync', device: 'd' }
 
-  assert.equal(tombstoneBlocksSession(mark, markAt - 1000), true, 'старая копия не снимает метку')
-  assert.equal(canDropTombstone(mark, markAt - 1000), false)
-  assert.equal(tombstoneBlocksSession(mark, markAt + 1000), false, 'сессия новее метки')
-  assert.equal(canDropTombstone(mark, markAt + 1000), true)
-  assert.equal(canDropTombstone(mark, undefined), false, 'без времени метка сильнее')
-  assert.equal(tombstoneBlocksSession(mark, undefined), true)
+  assert.equal(tombstoneBlocksSession(manual, markAt + 1000), true, 'manual/owner не снимается новой копией')
+  assert.equal(canDropTombstone(manual, markAt + 1000), false)
+  assert.equal(tombstoneBlocksSession(auto, markAt - 1000), true, 'старая копия не снимает автоматическую метку')
+  assert.equal(canDropTombstone(auto, markAt - 1000), false)
+  assert.equal(tombstoneBlocksSession(auto, markAt + 1000), false, 'сессия новее автоматической метки')
+  assert.equal(canDropTombstone(auto, markAt + 1000), true)
+  assert.equal(canDropTombstone(manual, undefined), false, 'без времени метка сильнее')
+  assert.equal(tombstoneBlocksSession(manual, undefined), true)
 
   // «Локальная» сессия не воскресает: метку не снимаем даже у новой сессии.
   const madeLocal = { at: new Date(markAt).toISOString(), reason: 'made-local', by: 'owner', device: 'd' }
@@ -109,7 +112,7 @@ test('H3: метку можно снять только у сессии нове
   assert.equal(canDropTombstone(madeLocal, markAt + 86_400_000), false)
 
   // Снятая метка (restored) историю не отменяет, но и не действует.
-  assert.equal(canDropTombstone({ ...mark, reason: 'restored' }, markAt + 1000), false)
+  assert.equal(canDropTombstone({ ...manual, reason: 'restored' }, markAt + 1000), false)
 
   // Время сессии: учитываются createdAt/updatedAt/mtime.
   assert.equal(sessionTimestamp({ createdAt: markAt, updatedAt: markAt + 50, mtimeMs: markAt + 20 }), markAt + 50)
@@ -127,7 +130,7 @@ test('H3 push: старая копия не снимает метку, нова�
     assert.equal(existsSync(mirrorLogPath(env.shared, 'alpha', id)), true, 'копия в зеркале')
 
     // Другое устройство удалило сессию: метка + карантин вместо живой копии.
-    await addManualTombstone(env.shared, id)
+    await addManualTombstone(env.shared, id, { reason: 'prune', by: 'sync' })
     await rm(mirrorSessionDir(env.shared, id), { recursive: true, force: true })
 
     const old = await push({ home: env.home, config: env.config })
@@ -179,14 +182,14 @@ test('H3 pull: копия с активной меткой не импортир
       join(mirrorSessionDir(env.shared, staleId), LOG_NAME),
       canonicalize(makeLog(env.projectPath, staleId, { createdAt: Date.now() - 3_600_000 }), 'alpha'),
     )
-    await addManualTombstone(env.shared, staleId)
+    await addManualTombstone(env.shared, staleId, { reason: 'prune', by: 'sync' })
     // Вторая копия появилась позже метки — её приём законен, метка снимается.
     await mkdir(mirrorSessionDir(env.shared, freshId), { recursive: true })
     await writeFile(
       join(mirrorSessionDir(env.shared, freshId), LOG_NAME),
       canonicalize(makeLog(env.projectPath, freshId, { createdAt: Date.now() + 60_000 }), 'alpha'),
     )
-    await addManualTombstone(env.shared, freshId)
+    await addManualTombstone(env.shared, freshId, { reason: 'prune', by: 'sync' })
 
     const summary = await pull({ home: env.home, config: env.config })
     assert.equal(summary.imported, 1, 'импортируется только сессия новее метки')

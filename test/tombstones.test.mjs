@@ -105,7 +105,7 @@ test('удаление сессии доезжает до другого уст�
   }
 })
 
-test('вернувшаяся сессия снимает надгробие (явно включённый autoRestore)', async () => {
+test('manual/owner не снимается даже при autoRestore', async () => {
   const env = await makeEnvironment()
   env.configA.deletions = { ...(env.configA.deletions ?? {}), autoRestore: true }
   const homeA = join(env.root, 'home-a')
@@ -122,7 +122,34 @@ test('вернувшаяся сессия снимает надгробие (я�
     await push({ home: homeA, config: env.configA })
 
     const tomb = JSON.parse(await readFile(join(env.configA.repoDir, 'tombstones.json'), 'utf8'))
-    assert.equal(tomb.sessions[id], undefined, 'надгробие снято')
+    assert.ok(tomb.sessions[id], 'явное удаление владельца не снимается')
+    assert.equal(tomb.sessions[id].reason, 'manual')
+  } finally {
+    await rm(env.root, { recursive: true, force: true })
+  }
+})
+
+test('автоматическая метка (prune) снимается при autoRestore', async () => {
+  const env = await makeEnvironment()
+  env.configA.deletions = { ...(env.configA.deletions ?? {}), autoRestore: true }
+  const homeA = join(env.root, 'home-a')
+  const id = `session-${randomUUID()}`
+
+  try {
+    const dir = await writeSession(homeA, env.project, id)
+    await push({ home: homeA, config: env.configA })
+    await rm(dir, { recursive: true, force: true })
+
+    // Автоматическая чистка (prune/sync), а не решение владельца.
+    const data = await readTombstones(env.configA.repoDir)
+    addTombstone(data, id, 'device-a', { reason: 'prune', by: 'sync' })
+    await writeTombstones(env.configA.repoDir, data)
+
+    await writeSession(homeA, env.project, id)
+    await push({ home: homeA, config: env.configA })
+
+    const tomb = JSON.parse(await readFile(join(env.configA.repoDir, 'tombstones.json'), 'utf8'))
+    assert.equal(tomb.sessions[id], undefined, 'автоматическая метка снята')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }
