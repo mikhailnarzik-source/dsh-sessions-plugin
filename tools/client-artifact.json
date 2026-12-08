@@ -1,8 +1,8 @@
 {
   "version": 1,
   "phase": 1,
-  "sha256": "443197eb369b1883168a9176ca75a5863c85318eed3de0a500dd0b2e0d68d836",
-  "chars": 450857,
-  "bytes": 491504,
+  "sha256": "7d4cbc240bcc0aa3bfa4d977b9e693d04b398f18e019e7621168b3b6f51a57f6",
+  "chars": 451011,
+  "bytes": 491658,
   "note": "client.js собран из src/client/*.mjs. Не править вручную: node tools/build-client.mjs"
 }
