@@ -25,9 +25,9 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
     function forkTitle(session) {
       const raw = String(session?.forkOf ?? '').trim();
       if (raw === '') return 'Форк: копия истории другой сессии; id родителя в логе не записан';
-      const short = raw.replace(/^session-/, '');
-      const display = short.length > 16 ? `${short.slice(0, 8)}…${short.slice(-4)}` : short;
-      return `Форк сессии ${display}`;
+      // Технический id родителя в имени не показываем: пользователь знает
+      // сессии по названиям из левой панели, а не по session-…
+      return 'Форк: копия истории другой сессии';
     }
 
     /** Пункт меню сессии: переключить «локальная / облачная». */

@@ -5041,7 +5041,7 @@
       const rule = rulesRowOf(report, sessionId);
       const ownerRule = ruleOwnerOf(rule, deviceId);
       const liveTitle = titles.get(String(sessionId ?? "").replace(/^session-/, ""));
-      const dialogTitle = liveTitle !== void 0 && liveTitle !== "" ? liveTitle : rule !== void 0 && (rule.title !== void 0 && rule.title !== "") ? rulesRowTitle(rule, titles) : shortSessionId(sessionId);
+      const dialogTitle = liveTitle !== void 0 && liveTitle !== "" ? liveTitle : rule !== void 0 && (rule.title !== void 0 && rule.title !== "") ? rulesRowTitle(rule, titles) : "Без названия";
       const [draft, setDraft] = React.useState(() => draftFromRule(rule, deviceId));
       const [touched, setTouched] = React.useState(false);
       const [busy, setBusy] = React.useState("");
@@ -5499,9 +5499,7 @@
     function forkTitle(session) {
       const raw = String(session?.forkOf ?? "").trim();
       if (raw === "") return "Форк: копия истории другой сессии; id родителя в логе не записан";
-      const short = raw.replace(/^session-/, "");
-      const display = short.length > 16 ? `${short.slice(0, 8)}…${short.slice(-4)}` : short;
-      return `Форк сессии ${display}`;
+      return "Форк: копия истории другой сессии";
     }
     function SessionSyncMenuItem(props) {
       const sessionId = props.sessionId;
@@ -8118,7 +8116,7 @@
           const project = typeof item?.projectId === "string" && item.projectId !== "" ? item.projectId : "проект не указан";
           const date = item?.at ? new Date(item.at).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
           const title = typeof item?.title === "string" ? item.title.trim() : "";
-          const heading = title !== "" ? `Сессия «${title}»` : `Сессия ${shortSessionId(item.id)}`;
+          const heading = title !== "" ? `Сессия «${title}»` : "Сессия без названия";
           const rawMessage = typeof item?.message === "string" ? item.message : "";
           const message = item?.kind === "rule-owner" ? "Локальная версия и версия в зеркале разошлись. Выберите, что оставить; технический id скрыт в подсказке." : title !== "" && rawMessage !== "" ? rawMessage.split(item.id).join(`«${title}»`) : rawMessage;
           return h(

@@ -548,13 +548,13 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
       const rule = rulesRowOf(report, sessionId);
       const ownerRule = ruleOwnerOf(rule, deviceId);
       // Заголовок модалки — актуальное название сессии: из снимка /sessions, если
-      // сессия в нём есть, иначе из сводки правил; id — последний запасной вариант.
+      // сессия в нём есть, иначе из сводки правил; технический id не показываем.
       const liveTitle = titles.get(String(sessionId ?? '').replace(/^session-/, ''));
       const dialogTitle = liveTitle !== undefined && liveTitle !== ''
         ? liveTitle
         : rule !== undefined && (rule.title !== undefined && rule.title !== '')
           ? rulesRowTitle(rule, titles)
-          : shortSessionId(sessionId);
+          : 'Без названия';
       const [draft, setDraft] = React.useState(() => draftFromRule(rule, deviceId));
       // Пока пользователь не менял поля, черновик догоняет загрузку сводки:
       // модалка может открыться раньше, чем пришёл GET /session-rules.

@@ -145,7 +145,7 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
             const project = typeof item?.projectId === 'string' && item.projectId !== '' ? item.projectId : 'проект не указан';
             const date = item?.at ? new Date(item.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
             const title = typeof item?.title === 'string' ? item.title.trim() : '';
-            const heading = title !== '' ? `Сессия «${title}»` : `Сессия ${shortSessionId(item.id)}`;
+            const heading = title !== '' ? `Сессия «${title}»` : 'Сессия без названия';
             const rawMessage = typeof item?.message === 'string' ? item.message : '';
             const message = item?.kind === 'rule-owner'
               ? 'Локальная версия и версия в зеркале разошлись. Выберите, что оставить; технический id скрыт в подсказке.'
