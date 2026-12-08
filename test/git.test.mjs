@@ -299,6 +299,34 @@ test('git: push отклонён (remote ушёл вперёд) → fetch+rebase
   }
 })
 
+test('git: две подряд гонки push — интеграция повторяется, а не сдаётся', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-sync-git-race2-'))
+  try {
+    await withoutGithubToken(async () => {
+      let pushes = 0
+      let rebases = 0
+      const runner = async (args) => {
+        if (args.includes('diff') && args.includes('--cached')) return { code: 0, stdout: 'sessions/alpha/x\n', stderr: '' }
+        if (args.includes('rebase')) { rebases += 1; return { code: 0, stdout: '', stderr: '' } }
+        if (args.includes('push')) {
+          pushes += 1
+          if (pushes <= 2) return { code: 1, stdout: '', stderr: "! [rejected] HEAD -> main (fetch first)" }
+          return { code: 0, stdout: '', stderr: '' }
+        }
+        return { code: 0, stdout: '', stderr: '' }
+      }
+      __setRunnerForTest(runner)
+      const result = await commitAndPush({ repoDir: join(root, 'repo'), branch: 'main', message: 'race' })
+      assert.equal(result.pushed, true)
+      assert.equal(pushes, 3, 'push повторён дважды после двух гонок')
+      assert.equal(rebases, 2, 'remote интегрирован перед каждым повтором')
+    })
+  } finally {
+    __setRunnerForTest(null)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('git: cannot lock ref — тоже отклонённый push, а не сетевой сбой', () => {
   assert.equal(isPushRejected("remote: error: cannot lock ref 'refs/heads/main': is at abc but expected def"), true)
   assert.equal(isPushRejected('failed to lock ref'), true)
