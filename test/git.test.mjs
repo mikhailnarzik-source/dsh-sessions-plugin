@@ -15,6 +15,7 @@ import {
   fetchRemote,
   git,
   isNetworkError,
+  isPushRejected,
   runCapture,
   setAuthToken,
   setRemote,
@@ -296,6 +297,14 @@ test('git: push отклонён (remote ушёл вперёд) → fetch+rebase
     __setRunnerForTest(null)
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('git: cannot lock ref — тоже отклонённый push, а не сетевой сбой', () => {
+  assert.equal(isPushRejected("remote: error: cannot lock ref 'refs/heads/main': is at abc but expected def"), true)
+  assert.equal(isPushRejected('failed to lock ref'), true)
+  assert.equal(isPushRejected('remote ref updated since checkout'), true)
+  assert.equal(isPushRejected('[rejected] HEAD -> main (fetch first)'), true)
+  assert.equal(isPushRejected('fatal: unable to access: timeout'), false)
 })
 
 test('git: таймаут убивает зависший git вместе с деревом процессов', async () => {
