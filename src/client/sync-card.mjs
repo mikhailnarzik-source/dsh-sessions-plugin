@@ -2596,7 +2596,8 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
       const done = typeof percent === 'number' && percent >= 100;
 
       const dot = !ready ? 'rgba(128,128,128,0.6)' : pending ? '#e8590c' : '#2f9e44';
-      const label = !ready ? 'синхронизация…' : pending ? 'есть изменения' : 'синхронизировано';
+      const label = !ready ? 'Синхронизация…' : pending ? 'Есть изменения' : 'Синхронизировано';
+      const text = typeof percent === 'number' && !done ? `Резерв ${percent}%` : label;
 
       return h(
         'div',
@@ -2621,6 +2622,8 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             background: 'color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent)',
             boxSizing: 'border-box',
             fontSize: 12.5,
+            fontWeight: 700,
+            lineHeight: 1,
             color: 'inherit',
             whiteSpace: 'nowrap',
             overflow: 'hidden',
@@ -2635,10 +2638,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             flex: '0 0 auto',
           },
         }),
-        h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, label),
-        typeof percent === 'number' && !done
-          ? h('span', { style: { opacity: 0.7, marginLeft: 'auto' } }, `резерв ${percent}%`)
-          : null,
+        h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, text),
       );
     }
 
