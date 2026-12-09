@@ -20,7 +20,7 @@ import { PLACEHOLDER, WEBDAV_SECRET, YANDEX_TOKEN_SECRET, hasSecret, readSecret,
 import { mkdtemp, open, rm } from 'node:fs/promises'
 import { readFile as readFileText } from 'node:fs/promises'
 
-import { CONFIG_FILE, canonicalCwd, defaultConfig, filterConflictsForBadge, isPullOnlyProject, loadConfig, normalizeAttachmentsRetentionDays, normalizeBlankQuarantineHours, normalizeProjectId, primaryProjectEntry, projectSummaries, saveConfig, validateProjects } from './lib/config.mjs'
+import { CONFIG_FILE, canonicalCwd, configFileBroken, defaultConfig, filterConflictsForBadge, isPullOnlyProject, loadConfig, normalizeAttachmentsRetentionDays, normalizeBlankQuarantineHours, normalizeProjectId, primaryProjectEntry, projectSummaries, saveConfig, validateProjects } from './lib/config.mjs'
 import { encodeSegment, isForkHeader, projectKey, samePath } from './lib/format.mjs'
 import { collectDiagnostics } from './lib/diagnostics.mjs'
 import { HISTORY_FILE, readHistory, localSkipStats, recordRun, removalDetails, subagentStats } from './lib/history.mjs'
@@ -3306,6 +3306,13 @@ async function discoverRepository(ctx) {
  */
 async function ensureProjectDefaults(ctx) {
   const home = dshHome()
+  // Повреждённый файл не перезаписываем дефолтами: иначе одна активация
+  // потеряет remote, проекты и выключенный автоудалён. loadConfig уже оставил
+  // рядом копию `.corrupt-last`, пользователь исправит файл сам.
+  if (await configFileBroken(home)) {
+    console.warn('[dsh-sync] dsh-sync.json не читается; настройки не перезаписываю. Рядом лежит копия .corrupt-last.')
+    return await loadConfig(home)
+  }
   const config = await loadConfig(home)
   let changed = false
 
