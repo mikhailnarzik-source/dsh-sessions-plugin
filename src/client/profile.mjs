@@ -392,11 +392,9 @@ export function makeProfile({ h, React, S, refreshSessionStates }) {
      * устройства. Он не отправляется наверх, не приезжает из очереди и не
      * добавляет локально отсутствующие панели (задача 50).
      */
-    const BROWSER_SETTING_KEYS = {
-      'dsh-polish': {
-        enabled: ['dsh-polish:enabled', (value) => (value === true ? '1' : '0')],
-      },
-    };
+    // Чужие браузерные настройки сюда не входят: каждый плагин хранит свои
+    // настройки сам. Синхронизация профиля не должна писать ключи dsh-polish.
+    const BROWSER_SETTING_KEYS = Object.freeze({});
 
     function readBrowserSettingsSnapshot() {
       const result = {};
@@ -434,11 +432,6 @@ export function makeProfile({ h, React, S, refreshSessionStates }) {
         }
       }
       if (ignoredLocalOnly) console.warn(`[dsh-sync] ${PANEL_LOCAL_ONLY_NOTICE}`);
-      try {
-        window.dispatchEvent(new CustomEvent('dsh-polish:panels-changed'));
-      } catch {
-        // событие — необязательное
-      }
     }
 
     function BrowserSettingsBridge() {

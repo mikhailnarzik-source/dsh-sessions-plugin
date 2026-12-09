@@ -206,7 +206,7 @@ function makeClient() {
   return makeProfile({ h: () => null, React: { useState: () => [], useEffect: () => {} }, S: {}, refreshSessionStates: async () => {} })
 }
 
-test('клиент не отправляет panelVisibility в host-часть', () => {
+test('клиент не читает чужие браузерные настройки', () => {
   const storage = makeStorage({
     [PANEL_KEY]: JSON.stringify(PANEL_VALUE),
     'dsh-polish:enabled': '1',
@@ -215,7 +215,7 @@ test('клиент не отправляет panelVisibility в host-часть'
   globalThis.localStorage = storage
   try {
     const snapshot = makeClient().readBrowserSettingsSnapshot()
-    assert.deepEqual(snapshot, { 'dsh-polish': { enabled: true } }, 'панель не уезжает, enabled остаётся')
+    assert.deepEqual(snapshot, {}, 'sessions не забирает настройки других плагинов')
   } finally {
     globalThis.localStorage = previous
   }
@@ -232,7 +232,7 @@ test('локальное снятие панели не затирается ч�
       'dsh-polish': { enabled: true, panelVisibility: { visible: ['a', 'b'], pinned: [], known: ['a', 'b'] } },
     })
     assert.deepEqual(JSON.parse(storage.getItem(PANEL_KEY)), local, 'состав панели не изменился')
-    assert.equal(storage.getItem('dsh-polish:enabled'), '1', 'остальные настройки применились')
+    assert.equal(storage.getItem('dsh-polish:enabled'), null, 'чужой ключ не записывается')
   } finally {
     globalThis.localStorage = previous
   }

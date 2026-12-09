@@ -4560,11 +4560,7 @@
         note !== "" ? h("span", { style: S.note }, note) : null
       );
     }
-    const BROWSER_SETTING_KEYS = {
-      "dsh-polish": {
-        enabled: ["dsh-polish:enabled", (value) => value === true ? "1" : "0"]
-      }
-    };
+    const BROWSER_SETTING_KEYS = Object.freeze({});
     function readBrowserSettingsSnapshot() {
       const result = {};
       for (const [plugin, keys] of Object.entries(BROWSER_SETTING_KEYS)) {
@@ -4598,10 +4594,6 @@
         }
       }
       if (ignoredLocalOnly) console.warn(`[dsh-sync] ${PANEL_LOCAL_ONLY_NOTICE}`);
-      try {
-        window.dispatchEvent(new CustomEvent("dsh-polish:panels-changed"));
-      } catch {
-      }
     }
     function BrowserSettingsBridge() {
       React.useEffect(() => {
