@@ -211,7 +211,7 @@ test('кнопка «удалить»: локально + зеркало + _dele
   }
 })
 
-test('кнопка «удалить»: dsh-expenses получает ids до destructive-шага (feature-detect)', async () => {
+test('кнопка «удалить»: dsh-expenses получает ids, но чужой файл не трогается', async () => {
   const env = await mountDeleteRoutes({ withExpenses: true })
   try {
     const deleted = await env.call('/api/session-delete/delete', { sessionId: env.parentId, confirm: 'delete' })
@@ -222,13 +222,21 @@ test('кнопка «удалить»: dsh-expenses получает ids до de
     assert.deepEqual(env.expensesCalls[0].body.ids, [env.parentId])
     assert.equal(env.expensesCalls[0].body.deletedBy, 'device-host')
     assert.equal(deleted.body.expenses.ok, true)
-    // История фиксируется до удаления: запись создаётся/помечается в архиве.
+    // Своя история — журнал sessions; чужой sessions.json не создаём и не правим.
     const expensesFile = join(env.home, 'dsh-expenses', 'sessions.json')
-    assert.equal(existsSync(expensesFile), true, 'история удаления записана')
-    const archived = JSON.parse(await readFile(expensesFile, 'utf8'))
-    const key = Object.keys(archived.sessions).find(id => id === env.parentId || id === env.parentId.replace(/^session-/, ''))
-    assert.ok(key, 'запись сессии в архиве расходов')
-    assert.equal(archived.sessions[key].deleted, true, 'пометка удаления в расходах')
+    assert.equal(existsSync(expensesFile), false, 'чужая база расходов не создаётся')
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('удаление работает без dsh-expenses и не создаёт чужой sessions.json', async () => {
+  const env = await mountDeleteRoutes()
+  try {
+    const deleted = await env.call('/api/session-delete/delete', { sessionId: env.parentId, confirm: 'delete' })
+    assert.equal(deleted.status, 200)
+    assert.equal(deleted.body.ok, true)
+    assert.equal(existsSync(join(env.home, 'dsh-expenses', 'sessions.json')), false)
   } finally {
     await env.cleanup()
   }

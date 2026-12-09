@@ -28,7 +28,6 @@ import {
   applyDeleteEverywhere,
   attachmentHashesOfEvents,
   normalizeDeleteIds,
-  ensureExpensesHistory,
   notifyExpensesSessionDeleted,
 } from '../lib/delete-everywhere.mjs'
 
@@ -366,26 +365,10 @@ async function deleteEverywhere(ctx, requested, options) {
       ? 'расходы: маршрут ответил, но ни одна запись не помечена (marked=0) — проверьте dsh-expenses'
       : 'расходы: запись об удалении не помечена')
     : ''
-  // Правило: история удаления должна быть в «Расходах» ДО удаления. Если
-  // маршрут плагина недоступен, пишем архивную запись напрямую; не удалось —
-  // не удаляем вовсе.
-  if (expenses.ok !== true) {
-    const fallback = await ensureExpensesHistory({
-      home,
-      ids: [...candidateIds],
-      deletedAt,
-      deletedBy: deviceId === '' ? 'owner' : deviceId,
-    })
-    if (fallback.ok !== true) {
-      return {
-        ok: false,
-        status: 409,
-        code: 'expenses/history-required',
-        message: `история удаления не записана в dsh-expenses (${fallback.error ?? 'unknown'}) — удаление отменено`,
-        sessions: [],
-      }
-    }
-  }
+  // История удаления остаётся в собственном журнале sessions; «Расходы» —
+  // необязательная интеграция. Чужой `dsh-expenses/sessions.json` не трогаем:
+  // плагин удаления должен работать и без установленного dsh-expenses.
+
   // 4) Локальное удаление + метки удаления (родитель manual, дети children).
   const results = []
   let marked = 0

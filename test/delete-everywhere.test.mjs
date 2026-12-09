@@ -347,11 +347,11 @@ test('T8: отчёт содержит «что/где/сколько», исто
     assert.ok(report.removedBytes > 0, 'сколько байт')
     assert.equal(report.git.rewritten, false)
     assert.ok(report.warnings.includes(GIT_HISTORY_WARNING))
-    // История затрат сохранена: сумма не изменилась, добавлена пометка удаления.
+    // CLI не пишет в чужой dsh-expenses: файл остаётся без изменений.
     const expensesAfter = JSON.parse(await readFile(expensesFile, 'utf8'))
     const key = Object.keys(expensesAfter.sessions).find(item => item === id || item === id.replace(/^session-/, ''))
     assert.ok(key, 'запись в расходах осталась')
-    assert.equal(expensesAfter.sessions[key].deleted, true)
+    assert.equal(expensesAfter.sessions[key].deleted, undefined, 'пометку удаления CLI не ставит')
     assert.equal(expensesAfter.sessions[key].costUsd, 1.25, 'сумма истории сохранена')
     assert.ok(report.expenses !== undefined)
   } finally {
