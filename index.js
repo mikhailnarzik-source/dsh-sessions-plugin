@@ -5922,6 +5922,36 @@ function startAutomation(ctx) {
     }, 60 * 60_000)
     blankTimer.unref?.()
 
+    // Немедленная отправка после завершённого хода: раньше автоотправка ждала
+    // до 60 с такта и 5 минут лимита, поэтому закрытый сразу после работы DSH
+    // мог не успеть запушить сессию. Теперь turn/end сбрасывает окно и через
+    // 1,5 с запускает обычный autoTick (он сам учитывает enabled/backoff/лок).
+    let turnPushTimer = null
+    const scheduleTurnEndPush = () => {
+      if (turnPushTimer !== null) return
+      turnPushTimer = setTimeout(() => {
+        turnPushTimer = null
+        if (automation.running) return
+        automation.lastPushAt = 0
+        void autoTick(ctx)
+      }, 1_500)
+      turnPushTimer.unref?.()
+    }
+    if (typeof ctx.on === 'function') {
+      ctx.effect(() => {
+        const off = ctx.on('session/event', (_session, event) => {
+          if (event?.type === 'turn/end') scheduleTurnEndPush()
+        })
+        return () => {
+          if (typeof off === 'function') off()
+          if (turnPushTimer !== null) {
+            clearTimeout(turnPushTimer)
+            turnPushTimer = null
+          }
+        }
+      })
+    }
+
     // Быстрый сторож удалений: плагин удаления сессий убирает её из рабочего
     // пространства, а список меняется сразу. Проверяем каждые 5 секунд, чтобы
     // удаление уезжало в зеркало почти мгновенно, без ожидания минуты.
