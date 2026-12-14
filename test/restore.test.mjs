@@ -182,9 +182,14 @@ test('повторное удаление заменяет старую кара
     await applyDeletions({ home: env.homeA, config: env.configA, confirm: true })
     assert.equal(existsSync(quarantineDir(env.configA, id)), true)
 
-    // Сессия «вернулась» на устройство и снова ушла в зеркало (метка снята).
+    // Сессию вернули вручную и сняли метку (явное восстановление): старая
+    // карантинная копия осталась лежать, а новая версия снова ушла в зеркало.
+    const restored = await readTombstones(env.configA.repoDir)
+    delete restored.sessions[id]
+    await writeTombstones(env.configA.repoDir, restored)
     await writeSession(env.homeA, env.projectPathA, id, 'Сессия 0 — снова')
-    await push({ home: env.homeA, config: env.configA })
+    const again = await push({ home: env.homeA, config: env.configA })
+    assert.equal(again.pushed, 1, 'явно восстановленная сессия снова отправлена')
 
     // Удаляем её ещё раз: старая карантинная копия того же id заменяется.
     await rm(localSessionDir(env.homeA, env.projectPathA, id), { recursive: true, force: true })

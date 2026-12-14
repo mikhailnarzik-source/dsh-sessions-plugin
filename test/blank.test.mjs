@@ -7,8 +7,9 @@
  * 2) через `blankQuarantineHours` часов локальная копия уходит в карантин
  *    (`dsh-sync/deleted/<stamp>/<id>`, причина `blank`), с бэкапом лога и
  *    workspace.json;
- * 3) не трогаются защищённые правилом, привязанные, активные и помеченные
- *    к удалению сессии; непустые — никогда.
+ * 3) не трогаются явно защищённые правилом, активные и помеченные к удалению
+ *    сессии; непустые — никогда. Привязка к workspace не защищает: иначе
+ *    показанный в списке «Без названия» нельзя было бы убрать.
  *
  * Все тесты работают во временном каталоге (mkdtemp): живой ~/.dsh не трогается.
  * Запуск: node --import ./test/setup.mjs --test test/blank.test.mjs
@@ -41,7 +42,7 @@ import { LOG_NAME, localSessionDir, mirrorLogPath } from '../lib/store.mjs'
 import { markSynced, readLedger, writeLedger } from '../lib/ledger.mjs'
 import { WORKSPACE_STORE } from '../lib/workspace.mjs'
 import { localQuarantineDir } from '../lib/deletions.mjs'
-import { DELETED_AT_FILE } from '../lib/tombstones.mjs'
+import { DELETED_AT_FILE, addTombstone, writeTombstones } from '../lib/tombstones.mjs'
 
 // --- helpers ---------------------------------------------------------------
 
@@ -156,6 +157,20 @@ test('isBlankSession: одно служебное событие без title �
   assert.equal(isBlankSession({ bytes }), true)
 })
 
+test('isBlankSession: DSH 0.3 — заголовок и три служебных события без title — пустая', () => {
+  const bytes = makeLog(PROJECT_PATH, 'session-init', [
+    { type: 'permission/preset', seq: 0, time: Date.now(), data: { preset: 'workspace-write' } },
+    { type: 'sandbox/mode', seq: 1, time: Date.now(), data: { mode: 'workspace-write' } },
+    { type: 'approval/policy', seq: 2, time: Date.now(), data: { policy: 'ask' } },
+  ])
+  const analysis = analyzeLogBlank(bytes)
+  assert.equal(analysis.events, 3)
+  assert.equal(analysis.contentEvents, 0)
+  assert.equal(analysis.hasTitle, false)
+  assert.equal(analysis.blank, true, 'служебная инициализация — не переписка')
+  assert.equal(isBlankSession({ bytes }), true)
+})
+
 test('isBlankSession: есть session/title — не пустая', () => {
   const bytes = makeLog(PROJECT_PATH, 'session-titled', [titleEvent('Моя сессия')])
   assert.equal(analyzeLogBlank(bytes).hasTitle, true)
@@ -168,7 +183,7 @@ test('isBlankSession: есть сообщение — не пустая (даж�
   assert.equal(isBlankSession({ bytes: makeLog(PROJECT_PATH, 'session-meta', [
     { type: 'sandbox/mode', seq: 0, data: {} },
     { type: 'approval/policy', seq: 1, data: {} },
-  ]) }), false, 'два служебных события — уже не «только заголовок»')
+  ]) }), true, 'только служебные события без переписки — пустая')
 })
 
 test('isBlankSession: битый или пустой лог пустым не считается', () => {
@@ -229,6 +244,46 @@ test('push: пустая сессия не уходит в зеркало и н�
     const ledger = await readLedger(env.home)
     assert.equal(ledger.sessions[blankId] ?? ledger.sessions[`session-${blankId.replace(/^session-/, '')}`], undefined)
     assert.ok(existsSync(blank.path))
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('push: DSH 0.3 пишет три служебных события — всё равно не отправляет пустую', async () => {
+  const env = await makeEnvironment('dsh-blank-push-v4')
+  try {
+    const blankId = `session-${randomUUID()}`
+    const bytes = makeLog(PROJECT_PATH, blankId, [
+      { type: 'permission/preset', seq: 0, time: Date.now(), data: { preset: 'workspace-write' } },
+      { type: 'sandbox/mode', seq: 1, time: Date.now(), data: { mode: 'workspace-write' } },
+      { type: 'approval/policy', seq: 2, time: Date.now(), data: { policy: 'ask' } },
+    ])
+    await writeSession(env.home, PROJECT_PATH, blankId, bytes)
+    const result = await push({ home: env.home, config: env.config })
+    assert.equal(result.pushed, 0)
+    assert.equal(result.blank.skipped, 1)
+    assert.deepEqual(result.blank.ids, [blankId])
+    assert.equal(existsSync(mirrorLogPath(env.shared, 'alpha', blankId)), false, 'служебная инициализация не уехала в зеркало')
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('push: удалённая владельцем сессия не воскресает из старой локальной копии', async () => {
+  const env = await makeEnvironment('dsh-tombstone-push')
+  try {
+    const id = `session-${randomUUID()}`
+    await writeSession(env.home, PROJECT_PATH, id, makeLog(PROJECT_PATH, id, [titleEvent('Удалённая'), userEvent('была тут')]))
+    const tombstones = { version: 2, sessions: {} }
+    addTombstone(tombstones, id, 'device-c', { reason: 'manual', by: 'owner', title: 'Удалённая', at: Date.now() })
+    await writeTombstones(env.shared, tombstones)
+
+    const result = await push({ home: env.home, config: env.config })
+    assert.equal(result.pushed, 0, 'метка сильнее локального файла')
+    assert.equal(result.tombstone.skipped, 1)
+    assert.deepEqual(result.tombstone.ids, [id])
+    assert.equal(result.skipReasons.counts.tombstone, 1)
+    assert.equal(existsSync(mirrorLogPath(env.shared, 'alpha', id)), false, 'в зеркале сессия не появилась')
   } finally {
     await env.cleanup()
   }
@@ -327,7 +382,7 @@ async function makeQuarantineEnv() {
   return { ...env, now, old, fresh, ids, entries }
 }
 
-test('карантин: убирает только старую пустую, защищённые/привязанные не трогает', async () => {
+test('карантин: убирает старые пустые, включая привязанную к workspace; защищённые/активные не трогает', async () => {
   const env = await makeQuarantineEnv()
   try {
     const { ids } = env
@@ -345,12 +400,13 @@ test('карантин: убирает только старую пустую, �
       tombstoneIds: [ids.tombstone],
     })
     assert.equal(result.ok, true)
-    assert.equal(result.quarantined, 1, 'убрана ровно одна — самая старая пустая')
-    assert.deepEqual(result.ids, [ids.stale])
+    assert.equal(result.quarantined, 2, 'убраны две старые пустые: непривязанная и привязанная')
+    assert.deepEqual(result.ids, [ids.stale, ids.attached])
 
     const dirOf = id => sessions.find(item => item.id === id).dir
     assert.equal(existsSync(dirOf(ids.stale)), false, 'каталог пустой убран')
-    for (const role of ['young', 'full', 'protected', 'attached', 'active', 'tombstone']) {
+    assert.equal(existsSync(dirOf(ids.attached)), false, 'привязанная пустая убрана, чтобы исчезнуть из списка')
+    for (const role of ['young', 'full', 'protected', 'active', 'tombstone']) {
       assert.equal(existsSync(dirOf(ids[role])), true, `${role} не тронута`)
     }
 
@@ -373,14 +429,14 @@ test('карантин: убирает только старую пустую, �
     const store = await readJson(workspaceFile)
     const kept = store.tables.workspaces['ws-a'].sessionIds
     assert.equal(kept.includes(ids.stale), false, 'пустой id убран из workspace.json')
-    assert.equal(kept.includes(ids.attached), true, 'привязанный id остался')
-    assert.equal(kept.filter(id => id.startsWith('session-')).length, 2, 'посторонний id не потерян')
+    assert.equal(kept.includes(ids.attached), false, 'привязанный пустой id тоже отвязан')
+    assert.equal(kept.filter(id => id.startsWith('session-')).length, 1, 'посторонний id не потерян')
     assert.equal(existsSync(`${workspaceFile}.before-blank-${stamp}`), true, 'бэкап workspace.json')
 
     // Журнал: итог авто-карантина для панели.
     const report = await readJson(join(env.home, 'dsh-sync', 'blank-quarantine.json'))
-    assert.equal(report.quarantined, 1)
-    assert.deepEqual(report.ids, [ids.stale])
+    assert.equal(report.quarantined, 2)
+    assert.deepEqual(report.ids, [ids.stale, ids.attached])
     assert.equal(report.hours, 24)
   } finally {
     await env.cleanup()
@@ -432,15 +488,16 @@ test('карантин: 0 часов — выключено, без confirm — 
   }
 })
 
-test('planBlankQuarantine: защищённые и привязанные даже не читаются как кандидаты', async () => {
+test('planBlankQuarantine: защищённые не читаются как кандидаты, привязанная пустая — кандидат', async () => {
   const env = await makeEnvironment('dsh-blank-plan-short')
   try {
     const protectedId = `session-${randomUUID()}`
     const attachedId = `session-${randomUUID()}`
     const written = []
+    const old = Date.now() - 30 * 3_600_000
     for (const id of [protectedId, attachedId]) {
       const session = await writeSession(env.home, PROJECT_PATH, id, blankLog(PROJECT_PATH, id))
-      await utimes(session.path, 0, 0)
+      await utimes(session.path, old / 1000, old / 1000)
       written.push({ id, dir: session.dir, path: session.path })
     }
     const plan = await planBlankQuarantine({
@@ -450,9 +507,9 @@ test('planBlankQuarantine: защищённые и привязанные даж
       protectedIds: [protectedId],
       attachedIds: [attachedId],
     })
-    assert.equal(plan.candidates.length, 0)
+    assert.deepEqual(plan.candidates.map(item => item.id), [attachedId])
     assert.deepEqual(plan.skipped.protected, [protectedId])
-    assert.deepEqual(plan.skipped.attached, [attachedId])
+    assert.deepEqual(plan.skipped.attached, [])
   } finally {
     await env.cleanup()
   }
@@ -607,18 +664,21 @@ test('host: настройка blankQuarantineHours сохраняется че�
   }
 })
 
-test('host: привязанная к workspace пустая сессия не убирается', async () => {
+test('host: привязанная к workspace пустая сессия убирается и отвязывается', async () => {
   const env = await makeHostEnv()
   let boot
   try {
+    await writeWorkspaceStore(env.home, [env.blankId])
     boot = await bootPlugin(env, {
       snapshots: env.snapshots,
       workspaces: [{ id: 'ws-a', path: PROJECT_PATH, title: 'Alpha', sessionIds: [env.blankId] }],
     })
     const planned = await callRoute(boot.routes, BLANK_QUARANTINE_PATH, { payload: { confirm: true } })
-    assert.equal(planned.body.quarantined, 0, 'привязанную пустую не трогаем')
-    assert.equal(existsSync(env.blank.dir), true)
-    assert.ok((planned.body.skipped.attached ?? []).includes(env.blankId), 'причина — привязана')
+    assert.equal(planned.body.quarantined, 1, 'привязанный пустой черновик убираем')
+    assert.equal(existsSync(env.blank.dir), false)
+    const store = JSON.parse(await readFile(join(env.home, WORKSPACE_STORE), 'utf8'))
+    const ids = store.tables.workspaces['ws-a'].sessionIds
+    assert.equal(ids.includes(env.blankId), false, 'id убран из workspace.json')
   } finally {
     boot?.dispose()
     await env.cleanup()
@@ -710,6 +770,37 @@ test('host: защита правилом родителя наследуетс�
       boot.dispose()
     }
   } finally {
+    await env.cleanup()
+  }
+})
+
+test('host: autoOwner-защита не мешает уборке пустого, а явный пресет keep защищает', async () => {
+  const env = await makeHostEnv()
+  let boot
+  try {
+    const keepId = `session-${randomUUID()}`
+    const keep = await writeSession(env.home, PROJECT_PATH, keepId, blankLog(PROJECT_PATH, keepId))
+    const old = Date.now() - 30 * 3_600_000
+    await utimes(keep.path, old / 1000, old / 1000)
+    env.snapshots.push({ header: { id: keepId, cwd: PROJECT_PATH }, location: { path: keep.path }, title: '' })
+
+    const { emptyRules, writeSessionRules } = await import('../lib/session-rules.mjs')
+    const rules = emptyRules()
+    const updatedAt = new Date().toISOString()
+    // Так выглядит запись после autoAssignOwners: владелец + автоматический protect.
+    rules.sessions[env.blankId] = { protect: true, ownerDevice: 'device-a', updatedAt }
+    // Явный пресет keep — пользователь действительно просит сохранить.
+    rules.sessions[keepId] = { preset: 'keep', protect: true, ownerDevice: 'device-a', updatedAt }
+    await writeSessionRules(env.home, rules)
+
+    boot = await bootPlugin(env, { snapshots: env.snapshots })
+    const result = await callRoute(boot.routes, BLANK_QUARANTINE_PATH, { payload: { confirm: true } })
+    assert.equal(result.body.quarantined, 1)
+    assert.deepEqual(result.body.ids, [env.blankId], 'убрана пустая с autoOwner, keep осталась')
+    assert.equal(existsSync(env.blank.dir), false)
+    assert.equal(existsSync(keep.dir), true, 'явно защищённая keep не тронута')
+  } finally {
+    boot?.dispose()
     await env.cleanup()
   }
 })

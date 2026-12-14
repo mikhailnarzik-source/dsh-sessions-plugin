@@ -284,7 +284,7 @@ test('L4: снятое на другом устройстве объявлени
 })
 
 // --- L2: чужой push не возвращает ----------------------------------------
-test('L2: чужой push возвращает копию, но pull её не принимает, а enforce убирает', async () => {
+test('L2: чужой push не возвращает копию; даже попавшая в зеркало не принимается, а enforce убирает', async () => {
   const env = await makeEnvironment()
   let boot
   try {
@@ -295,18 +295,25 @@ test('L2: чужой push возвращает копию, но pull её не �
     const declared = await makeSessionLocal({ home: env.home, config: env.config, sessionId: id, options: { declaredBy: 'device-a' } })
     assert.equal(declared.quarantined, true)
 
-    // Второе устройство: та же сессия, режим не локальный — push вернёт копию.
+    // Второе устройство: та же сессия, режим не локальный. Новый push видит
+    // метку made-local и не отправляет старую копию.
     const other = await makeEnvironment({ deviceId: 'device-b', shared: env.repoDir })
     try {
       await writeLocalSession(other.home, id, bytes)
       const pushed = await push({ home: other.home, config: other.config })
-      assert.equal(pushed.pushed, 1, 'чужое устройство отправило сессию')
-      assert.equal(existsSync(cloudCopyPath(env.repoDir, PROJECT, id)), true, 'копия появилась в зеркале')
+      assert.equal(pushed.pushed, 0, 'чужое устройство не отправило локальную сессию')
+      assert.equal(pushed.tombstone.skipped, 1, 'сработала метка made-local')
+      assert.equal(existsSync(cloudCopyPath(env.repoDir, PROJECT, id)), false, 'копии в зеркале нет')
       const tombstones = await readTombstones(env.repoDir)
       assert.equal(tombstones.sessions[id].reason, MADE_LOCAL_REASON, 'метка made-local не снята чужим push')
     } finally {
       await removeTree(other.root)
     }
+
+    // Старая версия плагина на чужом устройстве могла обойти фильтр и
+    // записать копию напрямую. Приём и enforce обязаны её удержать.
+    await writeMirrorCopy(env.repoDir, id, bytes, { title: 'Личная' })
+    assert.equal(existsSync(cloudCopyPath(env.repoDir, PROJECT, id)), true, 'устаревшая копия лежит в зеркале')
 
     // Наше устройство: pull не импортирует сессию, пока метка made-local.
     const localDir = localSessionDir(env.home, PROJECT_PATH, id)

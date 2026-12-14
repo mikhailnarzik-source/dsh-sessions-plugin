@@ -123,6 +123,7 @@ import {
   mergeRulesFromProfile,
   mergeSessionRules,
   normalizeRuleId,
+  protectsFromBlankCleanup,
   readRulesHistory,
   readRulesProfile,
   readSessionRules,
@@ -3560,7 +3561,7 @@ async function blankQuarantineSources(ctx, home, config) {
         deviceId: config.deviceId,
       })
       for (const [sessionId, rule] of resolved) {
-        if (rule?.protect === true || rule?.syncMode === 'local') protectedIds.add(normalizeSessionId(sessionId))
+        if (protectsFromBlankCleanup(rule)) protectedIds.add(normalizeSessionId(sessionId))
       }
     }
   } catch {

@@ -119,7 +119,7 @@ test('H3: ручную метку владельца не снимает нов�
   assert.equal(sessionTimestamp({}), undefined)
 })
 
-test('H3 push: старая копия не снимает метку, новая — снимает', async () => {
+test('H3 push: старая копия с меткой не возвращается в зеркало, новая — снимает метку', async () => {
   const env = await makeEnvironment()
   try {
     const id = `session-${randomUUID()}`
@@ -134,7 +134,10 @@ test('H3 push: старая копия не снимает метку, нова�
     await rm(mirrorSessionDir(env.shared, id), { recursive: true, force: true })
 
     const old = await push({ home: env.home, config: env.config })
-    assert.equal(old.pushed, 1, 'старая копия вернулась в зеркало')
+    assert.equal(old.pushed, 0, 'старая копия не воскрешает удалённую сессию в зеркале')
+    assert.equal(old.tombstone.skipped, 1, 'причина — активная метка удаления')
+    assert.equal(old.skipReasons.counts.tombstone, 1)
+    assert.equal(existsSync(mirrorLogPath(env.shared, 'alpha', id)), false, 'живой копии в зеркале нет')
     assert.ok((await readTombstones(env.shared)).sessions[id], 'метка удаления не снята старой копией')
     assert.equal(old.errorKind, undefined, 'без ошибок errorKind не выставляется')
 

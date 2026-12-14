@@ -101,7 +101,8 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
         /**
          * «Убрать пустые сейчас»: два шага. Первый клик показывает
          * подтверждение (ничего не меняет), второй — отправляет confirm:true.
-         * Только пустые, не защищённые и не привязанные сессии; host-часть
+         * Только пустые, не защищённые явным правилом и не активные сессии;
+         * привязка к workspace снимается вместе с пустым черновиком. Host-часть
          * перепроверяет это на своей стороне.
          */
         const removeBlanks = async () => {
@@ -216,7 +217,7 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
                     className: 'dshs-btn-small',
                     style: S.buttonSmall,
                     disabled: busy || blankBusy || blankCount === 0,
-                    title: 'Убрать пустые сессии в карантин. Потребует подтверждения; непустые, защищённые и привязанные не трогаются.',
+                    title: 'Убрать пустые сессии в карантин. Потребует подтверждения; непустые, активные и явно защищённые не трогаются. Запись убирается и из workspace.',
                     'aria-label': 'Убрать пустые сессии сейчас',
                     'data-action': 'blank-quarantine',
                     onClick: () => void removeBlanks(),
