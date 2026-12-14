@@ -395,6 +395,79 @@ test('L4: «сделать облачной» снимает объявлени�
   }
 })
 
+// --- L8: осиротевшая made-local не должна блокировать облачную копию ---------
+
+/** Сценарий сбоя: объявление снято, облачная копия есть, а made-local вернуло
+ *  старое устройство из устаревшего домашнего реестра. */
+async function writeOrphanMadeLocal(repoDir, id, at = '2026-12-05T16:14:46.957Z') {
+  await writeFile(join(repoDir, 'local-only.json'), `${JSON.stringify({
+    version: 1,
+    updatedAt: '2026-12-14T16:12:40.451Z',
+    sessions: {},
+  }, null, 2)}\n`, 'utf8')
+  await writeFile(join(repoDir, 'tombstones.json'), `${JSON.stringify({
+    version: 2,
+    sessions: {
+      [id]: { at, device: 'device-old', reason: MADE_LOCAL_REASON, by: 'owner', size: 1 },
+    },
+  }, null, 2)}\n`, 'utf8')
+}
+
+test('L8: осиротевшая made-local без объявления не блокирует импорт облачной копии', async () => {
+  const env = await makeEnvironment()
+  try {
+    const id = `session-${randomUUID()}`
+    const bytes = makeLog(id, { title: 'Motogrip APK' })
+    await writeMirrorCopy(env.repoDir, id, bytes, { title: 'Motogrip APK' })
+    await writeOrphanMadeLocal(env.repoDir, id)
+
+    const pulled = await pull({ home: env.home, config: env.config })
+    assert.equal(pulled.imported, 1, 'облачная копия импортирована')
+    assert.equal(existsSync(join(localSessionDir(env.home, PROJECT_PATH, id), LOG_NAME)), true, 'локальный лог создан')
+    assert.equal((await readTombstones(env.repoDir)).sessions[id], undefined, 'осиротевшая метка снята')
+  } finally {
+    await removeTree(env.root)
+  }
+})
+
+test('L8: enforce очищает осиротевшую made-local, не трогая действующие объявления', async () => {
+  const env = await makeEnvironment()
+  try {
+    const id = `session-${randomUUID()}`
+    const declaredId = `session-${randomUUID()}`
+    const bytes = makeLog(id, { title: 'Motogrip APK' })
+    const declaredBytes = makeLog(declaredId, { title: 'Личная' })
+    await writeMirrorCopy(env.repoDir, id, bytes, { title: 'Motogrip APK' })
+    await writeMirrorCopy(env.repoDir, declaredId, declaredBytes, { title: 'Личная' })
+    await writeOrphanMadeLocal(env.repoDir, id)
+
+    // Действующее объявление другого устройства и его made-local не осиротели.
+    await writeFile(join(env.repoDir, 'local-only.json'), `${JSON.stringify({
+      version: 1,
+      updatedAt: '2026-12-14T16:12:40.451Z',
+      sessions: {
+        [declaredId]: { declaredBy: 'device-other', at: '2026-12-14T15:00:00.000Z', reason: 'owner' },
+      },
+    }, null, 2)}\n`, 'utf8')
+    const tombstonesPath = join(env.repoDir, 'tombstones.json')
+    const tombstones = JSON.parse(await readFile(tombstonesPath, 'utf8'))
+    tombstones.sessions[declaredId] = {
+      at: '2026-12-14T15:00:00.000Z', device: 'device-other', reason: MADE_LOCAL_REASON, by: 'owner', size: 1,
+    }
+    await writeFile(tombstonesPath, `${JSON.stringify(tombstones, null, 2)}\n`, 'utf8')
+
+    const enforced = await enforceLocalOnly({ home: env.home, config: env.config })
+    assert.equal(enforced.staleTombstonesRemoved, 1, 'снята ровно одна осиротевшая метка')
+    assert.equal(enforced.repoChanged, true)
+    const after = await readTombstones(env.repoDir)
+    assert.equal(after.sessions[id], undefined, 'метка без объявления снята')
+    assert.equal(after.sessions[declaredId]?.reason, MADE_LOCAL_REASON, 'действующая метка сохранена')
+    assert.equal(existsSync(cloudCopyPath(env.repoDir, PROJECT, declaredId)), false, 'копия объявленной сессии убрана в карантин')
+  } finally {
+    await removeTree(env.root)
+  }
+})
+
 // --- L5: офлайн → outbox ---------------------------------------------------
 
 test('L5: офлайн — локальное действие выполнено, коммит ждёт в очереди', async () => {
