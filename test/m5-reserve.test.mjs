@@ -787,7 +787,7 @@ test('маршруты: GET /secondary-init/status и POST /secondary-init/cance
 
 // --- старая кнопка POST /secondary-init: результат с totals -----------------
 
-test('host: POST /secondary-init возвращает totals, статус — «сверен»', async () => {
+test('host: POST /secondary-init запускает фоновую сверку, статус — «сверен»', async () => {
   const env = await makeInitEnv()
   const files = new Map([
     ['profile/a.json', Buffer.from('a'.repeat(40))],
@@ -802,23 +802,25 @@ test('host: POST /secondary-init возвращает totals, статус — �
     }
     let boot
     try {
-      boot = await bootPlugin({ home: env.home })
-      const { status, body } = await callRoute(boot.routes, '/api/dsh-sync/secondary-init', { payload: {} })
-      assert.equal(status, 200, `маршрут не упал: ${body?.message ?? ''}`)
-      assert.equal(body.ok, true, `полная сверка прошла: ${body.message ?? ''}`)
-      assert.equal(body.initialized, true)
-      assert.equal(body.code, 'secondary/initialized')
-      assert.equal(typeof body.totals, 'object', 'старая кнопка теперь возвращает totals')
-      assert.equal(body.totals.files, 2)
-      assert.equal(body.totals.bytes, 120)
-      assert.equal(body.totals.downloaded, 2)
-      assert.match(body.message, /резерв сверен/)
-      assert.equal(typeof body.hint, 'string')
+boot = await bootPlugin({ home: env.home })
+const started = await callRoute(boot.routes, '/api/dsh-sync/secondary-init', { payload: {} })
+assert.equal(started.status, 200, `маршрут не упал: ${started.body?.message ?? ''}`)
+assert.equal(started.body.ok, true, `сверка запущена: ${started.body.message ?? ''}`)
+assert.ok(started.body.running === true || started.body.initialized === true, 'маршрут вернулся с фоном или уже готовым итогом')
+assert.equal(typeof started.body.message, 'string')
 
-      const summary = await callRoute(boot.routes, '/api/dsh-sync/secondary-init/status', { method: 'GET' })
-      assert.equal(summary.body.state, 'compared')
-      assert.equal(summary.body.label, 'сверен')
-      assert.equal(summary.body.totals.files, 2)
+let summary
+for (let attempt = 0; attempt < 250; attempt += 1) {
+summary = await callRoute(boot.routes, '/api/dsh-sync/secondary-init/status', { method: 'GET' })
+if (summary.body.running !== true && summary.body.state === 'compared') break
+await new Promise((resolve) => setTimeout(resolve, 20))
+}
+assert.equal(summary.body.state, 'compared')
+assert.equal(summary.body.label, 'сверен')
+assert.equal(summary.body.initialized, true)
+assert.equal(summary.body.totals.files, 2)
+assert.equal(summary.body.totals.bytes, 120)
+assert.match(String(summary.body.message), /резерв сверен/)
     } finally {
       globalThis.fetch = previousFetch
       boot?.dispose()

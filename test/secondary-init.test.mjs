@@ -14,10 +14,12 @@ import { zstdCompressSync } from 'node:zlib'
 import { pushReplicated, pullReplicated, secondaryConfig } from '../lib/replica.mjs'
 import {
   initializeSecondaryChannel,
-  readSecondaryState,
-  readSecondaryStatus,
-  resetSecondaryInitialization,
-  secondaryPushGate,
+readSecondaryState,
+readSecondaryStatus,
+readSecondaryInitJob,
+resetSecondaryInitialization,
+secondaryPushGate,
+writeSecondaryInitJob,
 } from '../lib/secondary-init.mjs'
 import { readHistory } from '../lib/history.mjs'
 import { listFolderFiles } from '../lib/folder.mjs'
@@ -85,6 +87,34 @@ test('первый push без сверки не заливает резерв �
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('фоновая сверка сохраняет job-состояние и умеет продолжить running после рестарта', async () => {
+const root = await mkdtemp(join(tmpdir(), 'dsh-secondary-'))
+const home = join(root, 'home')
+try {
+await mkdir(join(home, 'dsh-sync'), { recursive: true })
+const started = await writeSecondaryInitJob(home, {
+status: 'running',
+backend: 'webdav',
+signature: 'webdav|dsh-sync',
+startedAt: new Date().toISOString(),
+progress: { phase: 'download', filesDone: 3, filesTotal: 20 },
+})
+assert.equal(started.status, 'running')
+const saved = await readSecondaryInitJob(home)
+assert.equal(saved.status, 'running')
+assert.equal(saved.progress.filesDone, 3)
+assert.equal(saved.signature, 'webdav|dsh-sync')
+
+// Завершённая задача больше не считается прерванной.
+await writeSecondaryInitJob(home, { status: 'done', finishedAt: new Date().toISOString() })
+const done = await readSecondaryInitJob(home)
+assert.equal(done.status, 'done')
+assert.equal(done.progress.filesDone, 3, 'старые поля сохраняются при обновлении')
+} finally {
+await rm(root, { recursive: true, force: true })
+}
 })
 
 test('после сверки initialized пишется, а pull и push работают', async () => {

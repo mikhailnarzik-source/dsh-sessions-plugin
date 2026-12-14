@@ -65,9 +65,24 @@ function makeActions({ publish, store, refreshSessionStates, refreshTombstones }
 
       const refresh = async () => {
         try {
-          const data = await post(STATE_PATH, {}, { timeoutMs: TIMEOUT_STATE_MS });
-          publish({ data, loading: false, error: data?.ok === false ? String(data.message ?? '') : '' });
-          // A4: записанный алерт синхронизации уходит в общий канал dsh-notify —
+const data = await post(STATE_PATH, {}, { timeoutMs: TIMEOUT_STATE_MS });
+publish({ data, loading: false, error: data?.ok === false ? String(data.message ?? '') : '' });
+const current = store.getSnapshot();
+const secondaryRunning = data?.secondary?.init?.running === true || data?.secondary?.status?.running === true;
+if (current.busy === 'secondary-init' && secondaryRunning !== true) {
+const status = data?.secondary?.status;
+const finishedNotice = typeof status?.message === 'string' && status.message !== ''
+? status.message
+: 'Полная сверка резерва завершена';
+publish({
+busy: '',
+notice: finishedNotice,
+error: status?.ok === false
+? (typeof status?.hint === 'string' && status.hint !== '' ? status.hint : (typeof status?.message === 'string' ? status.message : ''))
+: '',
+});
+}
+// A4: записанный алерт синхронизации уходит в общий канал dsh-notify —
           // один раз на алерт, без спама. Ошибки канала здесь не показываем:
           // уведомление вспомогательное, состояние панели важнее.
           void pushSyncAlert(data);

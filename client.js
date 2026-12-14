@@ -1930,6 +1930,15 @@
         publish({ busy: "secondary-init", notice: "", error: "" });
         try {
           const result = await post(SECONDARY_INIT_PATH, {});
+          if (result?.ok === true && result?.running === true) {
+            publish({
+              busy: "secondary-init",
+              notice: result.message ?? "Полная сверка запущена в фоне — прогресс виден в карточке «Резервный канал»",
+              error: ""
+            });
+            await refresh();
+            return;
+          }
           if (result?.ok === true) {
             const totals = result?.totals ?? null;
             const report = totals !== null ? `скачано ${Number(totals.downloaded ?? 0)}, пропущено ${Number(totals.skipped ?? 0)}${Number(totals.failed ?? 0) > 0 ? `, ошибок ${Number(totals.failed)}` : ""}` : "";
@@ -7154,6 +7163,17 @@
       try {
         const data = await post(STATE_PATH, {}, { timeoutMs: TIMEOUT_STATE_MS });
         publish({ data, loading: false, error: data?.ok === false ? String(data.message ?? "") : "" });
+        const current = store.getSnapshot();
+        const secondaryRunning = data?.secondary?.init?.running === true || data?.secondary?.status?.running === true;
+        if (current.busy === "secondary-init" && secondaryRunning !== true) {
+          const status = data?.secondary?.status;
+          const finishedNotice = typeof status?.message === "string" && status.message !== "" ? status.message : "Полная сверка резерва завершена";
+          publish({
+            busy: "",
+            notice: finishedNotice,
+            error: status?.ok === false ? typeof status?.hint === "string" && status.hint !== "" ? status.hint : typeof status?.message === "string" ? status.message : "" : ""
+          });
+        }
         void pushSyncAlert(data);
       } catch (error) {
         publish({ loading: false, error: `Не удалось получить состояние: ${explain(error)}` });

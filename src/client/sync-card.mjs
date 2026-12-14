@@ -1057,8 +1057,17 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         const syncSecondaryFull = async () => {
           publish({ busy: 'secondary-init', notice: '', error: '' });
           try {
-            const result = await post(SECONDARY_INIT_PATH, {});
-            if (result?.ok === true) {
+const result = await post(SECONDARY_INIT_PATH, {});
+if (result?.ok === true && result?.running === true) {
+publish({
+busy: 'secondary-init',
+notice: result.message ?? 'Полная сверка запущена в фоне — прогресс виден в карточке «Резервный канал»',
+error: '',
+});
+await refresh();
+return;
+}
+if (result?.ok === true) {
               const totals = result?.totals ?? null;
               const report = totals !== null
                 ? `скачано ${Number(totals.downloaded ?? 0)}, пропущено ${Number(totals.skipped ?? 0)}${Number(totals.failed ?? 0) > 0 ? `, ошибок ${Number(totals.failed)}` : ''}`

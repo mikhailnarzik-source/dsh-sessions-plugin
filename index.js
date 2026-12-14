@@ -86,15 +86,18 @@ import {
 import { buildSessionGroups, descendantsOf, rootOf } from './lib/session-groups.mjs'
 import { pullReplicated, pushReplicated, secondaryConfig } from './lib/replica.mjs'
 import {
-  cancelSecondaryInit,
-  initializeSecondaryChannel,
-  probeSecondaryChannel,
-  readSecondaryInitStatus,
-  readSecondaryState,
-  readSecondaryStatus,
-  resetSecondaryInitialization,
-  secondaryInitSnapshot,
-  SECONDARY_STATUS_FILE,
+cancelSecondaryInit,
+initializeSecondaryChannel,
+probeSecondaryChannel,
+readSecondaryInitJob,
+readSecondaryInitStatus,
+readSecondaryState,
+readSecondaryStatus,
+resetSecondaryInitialization,
+secondaryInitSnapshot,
+secondarySignature,
+SECONDARY_STATUS_FILE,
+writeSecondaryInitJob,
 } from './lib/secondary-init.mjs'
 import { applyUpdate, checkForUpdate, describeUpdate, updateState } from './lib/update.js'
 import { buildLabels, rulePresetLabel } from './lib/labels.mjs'
@@ -6468,53 +6471,190 @@ export function apply(ctx) {
     }
   })
 
-  // Сверка резервного канала: сравнить локальное с облаком, принять облачные
-  // сессии до первой отправки и поднять флаг secondary.initialized. Теперь
-  // возвращает и totals (файлы/байты/скачано/пропущено), а ход работы виден
-  // через GET /secondary-init/status и отменяется POST /secondary-init/cancel.
-  route('secondary-init', SECONDARY_INIT_PATH, async () => {
-    try {
-      const home = dshHome()
-      // Пароль WebDAV резерва хранится в сейфе профиля, а не в настройках:
-      // подставляем его перед созданием бэкенда.
-      const config = await applySecret(ctx, await loadConfig(home))
-      const result = await initializeSecondaryChannel({
-        home,
-        config,
-        secondary: secondaryConfig(config),
-        dshVersion: await hostDshVersion(),
-      })
-      if (result.ok === true) {
-        // Принятые из облака сессии привязываем к рабочим пространствам — так же,
-        // как после обычного приёма.
-        try {
-          const attached = await attachAllProjects(ctx, config)
-          if (attached > 0) result.attached = attached
-        } catch {
-          // привязка — вспомогательный шаг
-        }
-        try {
-          const queued = await applyWorkspacePending(ctx, config)
-          if (queued > 0) result.workspaceAttached = queued
-        } catch {
-          // привязка из зеркала — вспомогательный шаг
-        }
-        invalidateSessionStates()
-      }
-      return json({ ...result, hint: typeof result.hint === 'string' && result.hint !== '' ? result.hint : reserveHint(result) })
-    } catch (error) {
-      const described = classifyReserveError(error, {})
-      const failed = {
-        ok: false,
-        code: described.code,
-        backend: 'unknown',
-        file: described.file,
-        message: `полная сверка резерва не удалась: ${described.message}`,
-        hint: described.hint,
-      }
-      return json(failed, 500)
-    }
-  })
+// Фоновая полная сверка резерва. Задача живёт в Host после ответа маршрута;
+// её состояние пишется в secondary-init-job.json. Если DSH перезапустился
+// во время сверки, startup-хук ниже поднимет её заново — уже скачанное и
+// `.part` подхватятся бэкендом.
+let secondaryInitJobPromise = null
+
+async function runSecondaryInitBackground({ home, config, secondary, dshVersion, auto = false }) {
+const signature = secondarySignature(secondary)
+const startedAt = new Date().toISOString()
+await writeSecondaryInitJob(home, {
+status: 'running',
+backend: secondary.backend,
+signature,
+startedAt,
+auto,
+progress: null,
+message: 'полная сверка резерва идёт',
+})
+let lastProgressWrite = 0
+const job = (async () => {
+let result
+try {
+result = await initializeSecondaryChannel({
+home,
+config,
+secondary,
+dshVersion,
+onProgress: (progress) => {
+const now = Date.now()
+if (now - lastProgressWrite < 2_000) return
+lastProgressWrite = now
+void writeSecondaryInitJob(home, { progress, phase: progress?.phase })
+},
+})
+} catch (error) {
+result = {
+ok: false,
+initialized: false,
+backend: secondary.backend,
+code: 'secondary/failed',
+message: `полная сверка резерва не удалась: ${error instanceof Error ? error.message : String(error)}`,
+}
+}
+if (result?.initializing === true || result?.code === 'secondary/busy') return result
+const status = result?.ok === true ? 'done' : result?.cancelled === true ? 'cancelled' : 'failed'
+if (result?.ok === true) {
+// Принятые из облака сессии привязываем к рабочим пространствам — так же,
+// как после обычного приёма.
+try {
+const attached = await attachAllProjects(ctx, config)
+if (attached > 0) result.attached = attached
+} catch {
+// привязка — вспомогательный шаг
+}
+try {
+const queued = await applyWorkspacePending(ctx, config)
+if (queued > 0) result.workspaceAttached = queued
+} catch {
+// привязка из зеркала — вспомогательный шаг
+}
+invalidateSessionStates()
+}
+await writeSecondaryInitJob(home, {
+status,
+backend: secondary.backend,
+signature,
+startedAt,
+finishedAt: new Date().toISOString(),
+auto,
+code: result?.code,
+message: result?.message,
+progress: result?.progress ?? null,
+})
+return result
+})()
+secondaryInitJobPromise = job
+void job.finally(() => {
+if (secondaryInitJobPromise === job) secondaryInitJobPromise = null
+})
+return job
+}
+
+/** Запустить фоновую сверку и вернуть итог, если она успела завершиться. */
+async function startSecondaryInitBackground({ home, config, secondary, dshVersion, auto = false }) {
+if (secondaryInitJobPromise !== null) {
+return {
+ok: false,
+initializing: true,
+code: 'secondary/busy',
+backend: secondary.backend,
+message: 'полная сверка резерва уже идёт — дождитесь завершения или нажмите «Отменить»',
+hint: 'Прогресс виден в карточке «Резервный канал».',
+}
+}
+const job = runSecondaryInitBackground({ home, config, secondary, dshVersion, auto })
+let timer
+const timeout = new Promise((resolve) => {
+timer = setTimeout(() => resolve({ pending: true }), 1_500)
+timer.unref?.()
+})
+const outcome = await Promise.race([
+job.then((result) => ({ pending: false, result }), (error) => ({ pending: false, result: { ok: false, code: 'secondary/failed', message: String(error) } })),
+timeout,
+])
+if (timer !== undefined) clearTimeout(timer)
+if (outcome.pending !== true) return outcome.result ?? { ok: false, code: 'secondary/failed', message: 'сверка завершилась без результата' }
+return {
+ok: true,
+running: true,
+code: 'secondary/starting',
+backend: secondary.backend,
+message: 'полная сверка резерва запущена в фоне — можно закрыть страницу; после перезапуска DSH она продолжится',
+}
+}
+
+/** Продолжить прерванную полную сверку после запуска DSH. */
+async function resumeSecondaryInitBackground() {
+try {
+const home = dshHome()
+const job = await readSecondaryInitJob(home)
+if (job?.status !== 'running') return
+const config = await applySecret(ctx, await loadConfig(home))
+const secondary = secondaryConfig(config)
+if (secondary === undefined) {
+await writeSecondaryInitJob(home, { status: 'stale', message: 'резервный канал выключен — фоновая сверка снята' })
+return
+}
+const state = await readSecondaryState(home)
+if (state?.initialized === true) {
+await writeSecondaryInitJob(home, { status: 'done', finishedAt: new Date().toISOString() })
+return
+}
+if (job.signature !== secondarySignature(secondary)) {
+await writeSecondaryInitJob(home, { status: 'stale', message: 'настройки резерва изменились — фоновая сверка снята' })
+return
+}
+if (secondaryInitJobPromise !== null) return
+await startSecondaryInitBackground({
+home,
+config,
+secondary,
+dshVersion: await hostDshVersion(),
+auto: true,
+})
+} catch {
+// фоновое возобновление не должно ронять загрузку плагина
+}
+}
+
+route('secondary-init', SECONDARY_INIT_PATH, async () => {
+try {
+const home = dshHome()
+// Пароль WebDAV резерва хранится в сейфе профиля, а не в настройках:
+// подставляем его перед созданием бэкенда.
+const config = await applySecret(ctx, await loadConfig(home))
+const secondary = secondaryConfig(config)
+if (secondary === undefined) {
+return json({
+ok: false,
+code: 'secondary/not-configured',
+backend: 'none',
+message: 'резервный канал не настроен',
+})
+}
+const result = await startSecondaryInitBackground({
+home,
+config,
+secondary,
+dshVersion: await hostDshVersion(),
+})
+return json({ ...result, hint: typeof result.hint === 'string' && result.hint !== '' ? result.hint : reserveHint(result) })
+} catch (error) {
+const described = classifyReserveError(error, {})
+const failed = {
+ok: false,
+code: described.code,
+backend: 'unknown',
+file: described.file,
+message: `полная сверка резерва не удалась: ${described.message}`,
+hint: described.hint,
+}
+return json(failed, 500)
+}
+})
 
   // Прогресс полной сверки резерва: GET — для полосы прогресса в карточке.
   // Во время работы отвечает из памяти процесса: основную синхронизацию не
@@ -7225,9 +7365,10 @@ export function apply(ctx) {
     },
   })
 
-  startAutomation(ctx)
-  startUpdateWatch(ctx)
-  void writeStatus({ applied: true, pid: process.pid, failures })
+startAutomation(ctx)
+startUpdateWatch(ctx)
+setTimeout(() => { void resumeSecondaryInitBackground() }, 2_000).unref?.()
+void writeStatus({ applied: true, pid: process.pid, failures })
 }
 
 /** Записать отметку о загрузке host-части: помогает диагностировать «404». */
@@ -7252,4 +7393,3 @@ async function writeStatus(patch) {
 
 // Отметка о загрузке модуля: по ней видно, дошло ли дело до host-части вообще.
 void writeStatus({ imported: true })
-
