@@ -9077,16 +9077,6 @@
         const { SessionModeToggle } = modes;
         hooks.footerActions = SyncFooterActions;
         try {
-          ctx.slots.inject("sidebar.footer.action", () => ctx.slots.register({
-            name: "sidebar.footer.action",
-            id: "dsh-sessions-footer-sync",
-            order: 85,
-            locale: NS
-          }, SyncFooterActions));
-        } catch (error) {
-          console.error("[dsh-sync] кнопки ручной синхронизации в подвале недоступны:", error);
-        }
-        try {
           ctx.slots.inject("main", () => {
             const SafePanel = () => h(ErrorBoundary, null, h(SyncPanel));
             ctx.slots.register({ name: "main", key: PANEL_ID }, SafePanel);

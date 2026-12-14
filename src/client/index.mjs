@@ -199,22 +199,10 @@ window.__ModuleLoader__.load({
       const { SessionSyncIndicator } = sessions;
       const { SessionMenuItems } = rules;
       const { SessionModeToggle } = modes;
-      // Компонент подвала доступен headless-тестам (__test.SyncFooterActions).
+      // Компонент подвала доступен headless-тестам (__test.SyncFooterActions),
+      // но в подвал не регистрируется: автосинхронизация работает сама, а ручные
+      // «Проверить / Отправить / Принять» остались на странице синхронизации.
       hooks.footerActions = SyncFooterActions;
-
-      // Кнопки ручного обмена в подвале левой панели: «Проверить», «Отправить»,
-      // «Принять» — выше «Обновить» (order 85 против 90 у dsh-polish). Панель
-      // может быть откреплена, но подвал остаётся: это глобальное действие.
-      try {
-        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
-          name: 'sidebar.footer.action',
-          id: 'dsh-sessions-footer-sync',
-          order: 85,
-          locale: NS,
-        }, SyncFooterActions));
-      } catch (error) {
-        console.error('[dsh-sync] кнопки ручной синхронизации в подвале недоступны:', error);
-      }
 
       // На странице плагина карточка не нужна: менеджер показывает описание, а
       // настройки живут в карточке своего плагина в списке. Иначе одна и та же

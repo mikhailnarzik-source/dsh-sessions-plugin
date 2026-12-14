@@ -1591,16 +1591,11 @@ test('план с pull-only: «к отправке» по pushCounts, поясн
   exported.__test.setSyncResult(null)
 })
 
-// ---- кнопки в подвале левой панели (sidebar.footer.action) -----------------
-test('подвал левой панели: регистрация dsh-sessions-footer-sync, order 85 (выше «Обновить»)', () => {
+// ---- подвал левой панели: кнопки синхронизации убраны ------------------------
+test('подвал левой панели: кнопки синхронизации не регистрируются, ручной обмен — на странице', () => {
   const registration = registrations.find((entry) => entry.options.name === 'sidebar.footer.action')
-  assert.ok(registration, 'компонент в слоте sidebar.footer.action зарегистрирован')
-  assert.equal(registration.options.id, 'dsh-sessions-footer-sync', 'id как в ТЗ')
-  assert.equal(registration.options.order, 85, 'order 85 — выше «Обновить» у dsh-polish (90)')
-  assert.ok(registration.options.order < 90, 'кнопки идут выше «Обновить»')
-  assert.equal(registration.options.locale, 'dshSync', 'подписи из своего словаря')
-  assert.equal(typeof registration.component, 'function', 'зарегистрирован компонент')
-  assert.equal(typeof exported.__test.SyncFooterActions, 'function', 'компонент доступен тестам')
+  assert.equal(registration, undefined, 'в слоте sidebar.footer.action нет кнопок синхронизации')
+  assert.equal(typeof exported.__test.SyncFooterActions, 'function', 'старый компонент доступен тестам')
 })
 
 test('подвал: развёрнутая панель — три кнопки 36 px с подписями и title', () => {
