@@ -33,10 +33,13 @@ import {
 import {
   cancelSecondaryInit,
   initializeSecondaryChannel,
+  readSecondaryInitJob,
   readSecondaryInitStatus,
   readSecondaryState,
   readSecondaryStatus,
   secondaryInitSnapshot,
+  secondarySignature,
+  writeSecondaryInitJob,
 } from '../lib/secondary-init.mjs'
 import { defaultConfig, saveConfig } from '../lib/config.mjs'
 import { buildLabels } from '../lib/labels.mjs'
@@ -538,7 +541,7 @@ test('П6: полная сверка — живой прогресс, totals и 
       try {
         const running = await waitFor(() => {
           const snapshot = secondaryInitSnapshot()
-          return snapshot.running === true && snapshot.progress.currentFile !== '' ? snapshot : null
+          return snapshot.running === true && snapshot.progress.phase === 'download' && snapshot.progress.currentFile !== '' ? snapshot : null
         })
         assert.equal(running.running, true)
         assert.equal(running.cancelRequested, false)
@@ -619,7 +622,7 @@ test('П5: «Отменить» останавливает сверку, ста�
         })
         await waitFor(() => {
           const snapshot = secondaryInitSnapshot()
-          return snapshot.running === true && snapshot.progress.currentFile !== '' ? snapshot : null
+          return snapshot.running === true && snapshot.progress.phase === 'download' && snapshot.progress.currentFile !== '' ? snapshot : null
         })
         const cancel = cancelSecondaryInit('тест: кнопка «Отменить»')
         assert.equal(cancel.ok, true)
@@ -753,7 +756,7 @@ test('маршруты: GET /secondary-init/status и POST /secondary-init/cance
         })
         await waitFor(() => {
           const snapshot = secondaryInitSnapshot()
-          return snapshot.running === true && snapshot.progress.currentFile !== '' ? snapshot : null
+          return snapshot.running === true && snapshot.progress.phase === 'download' && snapshot.progress.currentFile !== '' ? snapshot : null
         })
         const during = await callRoute(boot.routes, '/api/dsh-sync/secondary-init/status', { method: 'GET' })
         assert.equal(during.body.state, 'comparing')
@@ -830,6 +833,52 @@ assert.match(String(summary.body.message), /резерв сверен/)
   await rm(env.root, { recursive: true, force: true })
 })
 
+test('host: startup-хук сам продолжает running-задачу после перезапуска DSH', async () => {
+  const env = await makeInitEnv()
+  const files = new Map([
+    ['profile/a.json', Buffer.from('a'.repeat(40))],
+    ['sessions/p/s1/session.v4.jsonl.zstd', Buffer.from('s'.repeat(60))],
+  ])
+  await withCloud(files, {}, async (cloud) => {
+    const previousFetch = globalThis.fetch
+    globalThis.fetch = async (url, init) => {
+      const href = String(url)
+      if (href.startsWith('https://webdav.yandex.ru')) return cloud.fetch(url, init)
+      return responseLike({ status: 404 })
+    }
+    let boot
+    try {
+      // Имитируем состояние после аварийного закрытия DSH: задача осталась
+      // running, но в новом процессе её ещё никто не запускал.
+      await writeSecondaryInitJob(env.home, {
+        status: 'running',
+        backend: 'webdav',
+        signature: secondarySignature(env.secondary),
+        startedAt: new Date().toISOString(),
+        auto: false,
+        progress: { phase: 'listing', filesDone: 0, filesTotal: 0 },
+        message: 'полная сверка резерва идёт',
+      })
+      boot = await bootPlugin({ home: env.home })
+
+      let job = await readSecondaryInitJob(env.home)
+      for (let attempt = 0; attempt < 80 && job?.status !== 'done'; attempt += 1) {
+        await new Promise(resolve => setTimeout(resolve, 100))
+        job = await readSecondaryInitJob(env.home)
+      }
+      assert.equal(job?.auto, true, 'startup-хук перезапустил задачу с auto:true')
+      assert.equal(job?.status, 'done', `задача завершилась: ${job?.message ?? ''}`)
+      const state = await readSecondaryState(env.home)
+      assert.equal(state?.initialized, true, 'сверка действительно завершена')
+    } finally {
+      globalThis.fetch = previousFetch
+      boot?.dispose()
+      boot?.restoreHome()
+    }
+  })
+  await rm(env.root, { recursive: true, force: true })
+})
+
 // --- П7: основная синхронизация не ждёт резерв -----------------------------
 
 test('П7: резерв не блокирует основную синхронизацию, его сбой её не валит', async () => {
@@ -852,7 +901,7 @@ test('П7: резерв не блокирует основную синхрон�
         })
         await waitFor(() => {
           const snapshot = secondaryInitSnapshot()
-          return snapshot.running === true && snapshot.progress.currentFile !== '' ? snapshot : null
+          return snapshot.running === true && snapshot.progress.phase === 'download' && snapshot.progress.currentFile !== '' ? snapshot : null
         })
         const started = Date.now()
         const summary = await push({ home: env.home, config: env.config })

@@ -6488,6 +6488,8 @@ signature,
 startedAt,
 auto,
 progress: null,
+finishedAt: null,
+code: null,
 message: 'полная сверка резерва идёт',
 })
 let lastProgressWrite = 0

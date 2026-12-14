@@ -187,3 +187,56 @@ test('WebDAV повторяет загрузку при обрыве TLS (schann
     delete globalThis.fetch
   }
 })
+
+test('WebDAV: 429 включает устойчивый интервал и не ждёт 10 секунд', async () => {
+  const disk = fakeWebdav()
+  let calls = 0
+  globalThis.fetch = async (url, init) => {
+    calls += 1
+    if (calls === 1) return new Response('rate limit', { status: 429 })
+    return disk.handler(url, init)
+  }
+  const root = await mkdtemp(join(tmpdir(), 'dsh-webdav-'))
+  try {
+    const backend = createWebdavBackend(
+      { backend: 'webdav', repoDir: root, webdavLogin: 'user', webdavPassword: 'app-pass', webdavPath: 'dsh-sync' },
+      { retryBaseMs: 1, rateLimitedGapMs: 30 },
+    )
+    const started = Date.now()
+    const result = await backend.sync()
+    const elapsed = Date.now() - started
+    assert.equal(result.ok, true)
+    assert.ok(calls >= 2, 'после 429 был повтор')
+    assert.ok(elapsed < 1000, `пауза после 429 не должна быть 10 секунд (было ${elapsed} мс)`)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    delete globalThis.fetch
+  }
+})
+
+test('WebDAV: листинг сообщает прогресс по каталогам до появления filesTotal', async () => {
+  const disk = fakeWebdav()
+  globalThis.fetch = disk.handler
+  const root = await mkdtemp(join(tmpdir(), 'dsh-webdav-'))
+  const cacheA = join(root, 'a')
+  const cacheB = join(root, 'b')
+  try {
+    const base = { backend: 'webdav', webdavLogin: 'user', webdavPassword: 'app-pass', webdavPath: 'dsh-sync' }
+    await mkdir(join(cacheA, 'sessions', 'p', 's-1'), { recursive: true })
+    await writeFile(join(cacheA, 'sessions', 'p', 's-1', 'session.v4.jsonl.zstd'), 'лог')
+    await writeFile(join(cacheA, 'projects.json'), '{}')
+    await createWebdavBackend({ ...base, repoDir: cacheA }).commit()
+
+    const snapshots = []
+    await createWebdavBackend({ ...base, repoDir: cacheB }).sync({
+      onProgress: (snapshot) => snapshots.push({ ...snapshot }),
+    })
+    const listing = snapshots.filter(snapshot => snapshot.phase === 'listing')
+    assert.ok(listing.length >= 2, 'прогресс обновлялся во время обхода каталогов')
+    assert.ok(listing.some(snapshot => snapshot.filesTotal === 0 && snapshot.directoriesDone > 0), 'видны проверенные папки до итогового filesTotal')
+    assert.ok(snapshots.some(snapshot => snapshot.phase === 'download' && snapshot.filesTotal === 2), 'после листинга известны файлы')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    delete globalThis.fetch
+  }
+})

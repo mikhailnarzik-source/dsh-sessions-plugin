@@ -1351,9 +1351,11 @@
       const progress = init?.progress ?? secondary?.init?.progress ?? secondary?.status?.progress ?? null;
       const done = Number(progress?.filesDone ?? 0);
       const total = Number(progress?.filesTotal ?? 0);
+      const dirs = Number(progress?.directoriesDone ?? 0);
+      const listing = total === 0 && (progress?.phase === "listing" || progress?.phase === "starting" || dirs > 0);
       return {
         ...entry("comparing"),
-        hint: total > 0 ? `Полная сверка идёт: ${done} из ${total} файлов. Уже скачанное сохраняется — сверку можно отменить.` : "Полная сверка идёт: читаем состав облака. Уже скачанное сохраняется — сверку можно отменить."
+        hint: !listing && total > 0 ? `Полная сверка идёт: ${done} из ${total} файлов. Уже скачанное сохраняется — сверку можно отменить.` : dirs > 0 ? `Полная сверка идёт: читаем состав облака, проверено папок: ${dirs}. Уже скачанное сохраняется — сверку можно отменить.` : "Полная сверка идёт: читаем состав облака. Уже скачанное сохраняется — сверку можно отменить."
       };
     }
     const status = secondary?.status;
@@ -1482,6 +1484,8 @@
       if (running !== true && report !== true && failedNow !== true) return null;
       const filesTotal = Number(progress?.filesTotal ?? totals?.files ?? 0);
       const filesDone = Number(progress?.filesDone ?? (totals ? Number(totals.downloaded ?? 0) + Number(totals.skipped ?? 0) : 0));
+      const dirsDone = Number(progress?.directoriesDone ?? 0);
+      const listing = filesTotal === 0 && (progress?.phase === "listing" || progress?.phase === "starting" || dirsDone > 0);
       const bytesTotal = Number(progress?.bytesTotal ?? totals?.bytes ?? 0);
       const bytesDone = Number(progress?.bytesDone ?? (running === true ? 0 : Number(totals?.bytes ?? 0)));
       const percent = Math.max(0, Math.min(100, Math.round(Number(
@@ -1490,6 +1494,7 @@
       const phase = String(progress?.phase ?? status?.phase ?? (running === true ? "download" : "done"));
       const phaseLabel = labels.labelOf("reservePhases", phase);
       const currentFile = typeof progress?.currentFile === "string" ? progress.currentFile : "";
+      const currentDirectory = typeof progress?.currentDirectory === "string" ? progress.currentDirectory : "";
       const cancelRequested = init?.cancelRequested === true;
       const file = typeof status?.file === "string" ? status.file : "";
       const hint = typeof status?.hint === "string" && status.hint !== "" ? status.hint : "";
@@ -1505,7 +1510,11 @@
           "div",
           { className: "dshs-reserve-progress-head" },
           h("span", { className: "dshs-reserve-progress-title" }, running === true ? "Полная сверка резерва" : "Сверка резерва завершена"),
-          h("span", { className: "dshs-reserve-progress-count" }, `${filesDone} из ${filesTotal} файлов`)
+          h(
+            "span",
+            { className: "dshs-reserve-progress-count" },
+            running === true && listing ? `проверено папок: ${dirsDone}` : `${filesDone} из ${filesTotal} файлов`
+          )
         ),
         h(
           "div",
@@ -1524,7 +1533,7 @@
           { className: "dshs-reserve-progress-meta" },
           `${megabytesText(bytesDone)} из ${megabytesText(bytesTotal)} · ${percent}%${phaseLabel !== "" ? ` · ${phaseLabel}` : ""}`
         ),
-        running === true && currentFile !== "" ? h("span", { className: "dshs-reserve-progress-file", title: currentFile }, `сейчас: ${shortReserveFile(currentFile)}`) : null,
+        running === true && currentFile !== "" ? h("span", { className: "dshs-reserve-progress-file", title: currentFile }, `сейчас: ${shortReserveFile(currentFile)}`) : running === true && currentDirectory !== "" ? h("span", { className: "dshs-reserve-progress-file", title: currentDirectory }, `сейчас: ${shortReserveFile(currentDirectory)}`) : null,
         running !== true && counts !== "" ? h("span", { className: "dshs-reserve-progress-file" }, counts) : null,
         failText !== "" ? h("span", { className: "dshs-reserve-progress-error" }, failText) : null,
         running === true ? h(
