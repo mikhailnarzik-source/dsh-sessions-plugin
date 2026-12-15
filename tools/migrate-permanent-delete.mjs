@@ -159,6 +159,10 @@ async function scanReplica(secondary, ledgerIds) {
 
 async function gitScrub({ repoDir, branch, mode, report }) {
   if (!existsSync(join(repoDir, '.git'))) return
+  if (process.env.DSH_MIGRATE_SKIP_GIT === '1') {
+    report.git = { rewritten: false, skipped: 'DSH_MIGRATE_SKIP_GIT=1' }
+    return
+  }
   const message = 'dsh-sync: миграция на безвозвратное удаление (snapshot)'
   if (mode !== 'apply') {
     report.git = { rewritten: false, planned: true }
