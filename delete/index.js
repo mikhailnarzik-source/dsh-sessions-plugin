@@ -20,9 +20,9 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { addTombstone, readTombstones, writeTombstones } from '../lib/tombstones.mjs'
 import { loadConfig, resolveDshHome } from '../lib/config.mjs'
 import { withMirrorLock } from '../lib/mirror-write.mjs'
+import { appendDeletion, readDeletionLedger } from '../lib/deletion-ledger.mjs'
 import {
   GIT_HISTORY_WARNING,
   applyDeleteEverywhere,
@@ -105,108 +105,43 @@ async function handleInspect(ctx, request) {
  */
 
 /**
- * Пометить сессию удалённой в зеркале синхронизации.
- *
- * Без этого удаление остаётся локальным: при следующем приёме сессия вернётся
- * из репозитория. Надгробие уносится при обычной отправке и удаляет сессию на
- * остальных устройствах, поэтому вызывается только по явному согласию.
- *
- * Группа удаляется вместе: за родителем уходят его субагенты. На каждого
- * ребёнка пишется метка с причиной `children` и ссылкой `parent`, поэтому
- * другое устройство снимает всю группу одной отправкой, а панель
- * «Удалённые» показывает «вместе с родителем» и может вернуть всю группу.
- *
- * Пометка честно говорит, откуда она: reason=manual/by=owner (решение
- * пользователя), `size` — сколько сессий было в группе, название — для панели
- * «Удалённые», откуда её можно вернуть в течение 30 дней.
- *
- * Все записи в зеркало идут под общим межпроцессным локом (lib/mirror-write.mjs):
- * иначе параллельный pull сделал бы fetch+reset поверх только что записанной
- * метки, и удаление молча «воскресло» бы. Метка пишется в `config.repoDir`
- * независимо от `config.remote`: у folder/WebDAV/Яндекс.Диска отдельного remote
- * нет, а кеш зеркала — такое же зеркало.
- *
- * @param sessionId удалённая сессия.
- * @param title название сессии на момент удаления (может быть пустым).
- * @param options.descendants — субагенты, удалённые вместе с родителем.
- * @param options.titles — Map id → название субагента (до удаления).
- * @returns {{ marked: boolean, descendants: number, message?: string, corrupt?: boolean }}
+ * Записать намерение удаления в ledger ДО удаления локальной копии.
+ * Родитель — reason=user, субагенты — cascade. Без ledger-записи удаление не
+ * начинается: иначе другое устройство вернуло бы сессию из зеркала.
  */
 async function markDeletedInMirror(sessionId, title = '', options = {}) {
+  void title
   const home = resolveDshHome()
-  const outcome = await withMirrorLock(home, 'session-delete', () => (
-    markDeletedInMirrorUnlocked(sessionId, title, { ...options, home })
-  ))
+  const outcome = await withMirrorLock(home, 'session-delete', async () => {
+    try {
+      const config = await loadConfig(home).catch(() => undefined)
+      const device = config?.deviceId ?? 'device'
+      const repoDir = typeof config?.repoDir === 'string' ? config.repoDir : ''
+      const descendants = (Array.isArray(options.descendants) ? options.descendants : [])
+        .filter(id => typeof id === 'string' && id !== '' && id !== sessionId)
+      const jobId = typeof options.jobId === 'string' ? options.jobId : undefined
+      const own = await appendDeletion({ home, repoDir: '', deviceId: device, ids: [sessionId], reason: 'user', jobId })
+      if (own.ok !== true) return { marked: false, descendants: 0, message: 'журнал удалений не записан — ничего не удалено' }
+      if (descendants.length > 0) {
+        const cascade = await appendDeletion({ home, repoDir: '', deviceId: device, ids: descendants, reason: 'cascade', jobId })
+        if (cascade.ok !== true) return { marked: false, descendants: 0, message: 'журнал удалений не записан — ничего не удалено' }
+      }
+      if (repoDir !== '') {
+        // Копию в зеркало допишет движок после fetch/удаления; здесь — best-effort.
+        const published = await appendDeletion({ home, repoDir, deviceId: device, ids: [sessionId, ...descendants], reason: 'user', jobId, writeRepo: true })
+        void published
+      }
+      return { marked: true, descendants: descendants.length }
+    } catch (error) {
+      console.error('[session-delete] не удалось записать ledger:', error)
+      return { marked: false, descendants: 0, message: 'журнал удалений не записан — ничего не удалено' }
+    }
+  })
   if (outcome !== null && typeof outcome === 'object' && outcome.busy === true) {
-    console.warn('[session-delete] зеркало занято, метка удаления не записана:', outcome.message)
+    console.warn('[session-delete] зеркало занято, ledger не записан:', outcome.message)
     return { marked: false, descendants: 0, busy: true, message: outcome.message }
   }
   return outcome
-}
-
-/** Тело markDeletedInMirror под уже взятым локом зеркала. */
-async function markDeletedInMirrorUnlocked(sessionId, title = '', options = {}) {
-  try {
-    const home = typeof options.home === 'string' && options.home !== '' ? options.home : resolveDshHome()
-    const config = await loadConfig(home)
-    if (config === undefined || typeof config.repoDir !== 'string' || config.repoDir === '') {
-      return { marked: false, descendants: 0 }
-    }
-    const descendants = (Array.isArray(options.descendants) ? options.descendants : [])
-      .filter(id => typeof id === 'string' && id !== '' && id !== sessionId)
-    const titles = options.titles instanceof Map ? options.titles : new Map()
-    const device = config.deviceId ?? 'device'
-    const size = 1 + descendants.length
-    const tombstones = await readTombstones(config.repoDir)
-    if (tombstones.corrupt === true) {
-      // Битый файл нельзя перезаписать молча: неизвестные метки были бы потеряны,
-      // а удаление — не подтверждено. Бэкап и починку делает отправка (push).
-      console.error('[session-delete] tombstones.json повреждён, метка не записана:', tombstones.error)
-      return {
-        marked: false,
-        descendants: 0,
-        corrupt: true,
-        message: `tombstones.json повреждён (${tombstones.error ?? 'parse error'}); пометка удаления не записана, чтобы не потерять метки`,
-      }
-    }
-    if (tombstones.unreadable === true) {
-      console.error('[session-delete] tombstones.json не читается, метка не записана:', tombstones.error)
-      return {
-        marked: false,
-        descendants: 0,
-        message: `tombstones.json не читается (${tombstones.error ?? 'read error'}); пометка удаления не записана`,
-      }
-    }
-    addTombstone(tombstones, sessionId, device, {
-      reason: 'manual',
-      by: 'owner',
-      title,
-      size,
-    })
-    for (const childId of descendants) {
-      addTombstone(tombstones, childId, device, {
-        reason: 'children',
-        by: 'owner',
-        parent: sessionId,
-        title: titles.get(childId) ?? '',
-        size,
-      })
-    }
-    const written = await writeTombstones(config.repoDir, tombstones, { home })
-    return {
-      marked: true,
-      descendants: descendants.length,
-      backup: written.backup,
-      wasCorrupt: written.wasCorrupt === true,
-    }
-  } catch (error) {
-    console.error('[session-delete] не удалось пометить сессию в зеркале:', error)
-    return {
-      marked: false,
-      descendants: 0,
-      message: error instanceof Error ? error.message : String(error),
-    }
-  }
 }
 
 async function handleDelete(ctx, request) {
@@ -227,8 +162,14 @@ async function handleDelete(ctx, request) {
   }
   try {
     if (localOnly) {
-      const result = await deleteLocally(ctx, requested[0], { deleteFiles })
-      return json({ ...result, localOnly: true }, result.ok ? 200 : 409)
+      // Удаление «только здесь» отменено: сессия удаляется безвозвратно везде
+      // либо не удаляется вовсе. local-only сессии удаляются отдельным путём.
+      return json({
+        ok: false,
+        code: 'delete/local-only-disabled',
+        localOnly: true,
+        message: 'режим «только здесь» отключён: удаление выполняется безвозвратно на всех устройствах',
+      }, 409)
     }
     // Всё destructive-действие — под единым локом зеркала: метка удаления и
     // очистка копий должны быть одной операцией, а занятый лок — честным 409,
@@ -369,14 +310,49 @@ async function deleteEverywhere(ctx, requested, options) {
   // необязательная интеграция. Чужой `dsh-expenses/sessions.json` не трогаем:
   // плагин удаления должен работать и без установленного dsh-expenses.
 
-  // 4) Локальное удаление + метки удаления (родитель manual, дети children).
+  // 4) Ledger-first: фиксируем намерение ДО удаления локальных копий.
+  {
+    const ledgerCheck = await readDeletionLedger({ home, repoDir: typeof config?.repoDir === 'string' ? config.repoDir : '' })
+    if (ledgerCheck.ok !== true) {
+      return {
+        ok: false,
+        code: 'ledger/corrupt',
+        message: 'журнал удалений повреждён или недоступен — удаление остановлено, ничего не изменено',
+        failures: [{ code: 'ledger/corrupt', message: 'ledger corrupt' }],
+      }
+    }
+    const ownIds = roots.map(root => root.sessionId).filter(id => typeof id === 'string' && id !== '')
+    const childIds = [...new Set(roots.flatMap(root => root.descendants ?? []))]
+      .filter(id => typeof id === 'string' && id !== '' && !ownIds.includes(id))
+    const own = await appendDeletion({ home, repoDir: '', deviceId: deviceId === '' ? (config?.deviceId ?? 'device') : deviceId, ids: ownIds, reason: 'user' })
+    if (own.ok !== true) {
+      return {
+        ok: false,
+        code: 'ledger/write-failed',
+        message: 'журнал удалений не записан — ничего не удалено, повторите позже',
+        failures: [{ code: 'ledger/write-failed', message: 'ledger write failed' }],
+      }
+    }
+    if (childIds.length > 0) {
+      const cascade = await appendDeletion({ home, repoDir: '', deviceId: deviceId === '' ? (config?.deviceId ?? 'device') : deviceId, ids: childIds, reason: 'cascade' })
+      if (cascade.ok !== true) {
+        return {
+          ok: false,
+          code: 'ledger/write-failed',
+          message: 'журнал удалений не записан — ничего не удалено, повторите позже',
+          failures: [{ code: 'ledger/write-failed', message: 'ledger write failed' }],
+        }
+      }
+    }
+  }
+  // 4б) Локальное удаление через DSH (закрывает сессию и её файлы).
   const results = []
-  let marked = 0
+  const marked = roots.length
   let markedDescendants = 0
   let tombstoneMessage = ''
   for (const root of roots) {
     const title = await sessionTitle(ctx, root.sessionId).catch(() => '')
-    const descendantTitles = await sessionTitles(ctx, root.descendants).catch(() => new Map())
+    markedDescendants += root.descendants.length
     const result = await deleteSession(ctx, root.sessionId, { deleteFiles: options.deleteFiles === true })
     if (result.ok !== true) {
       failures.push({ sessionId: root.sessionId, code: result.code ?? 'delete/failed', message: result.message ?? '' })
@@ -386,22 +362,12 @@ async function deleteEverywhere(ctx, requested, options) {
       deleted.add(id)
       for (const childId of root.descendants) deleted.add(childId)
     }
-    const mark = await markDeletedInMirror(root.sessionId, title, {
-      descendants: result.descendantIds ?? root.descendants,
-      titles: descendantTitles,
-    })
-    if (mark.marked === true) marked += 1
-    markedDescendants += Number(mark.descendants) || 0
-    if (typeof mark.message === 'string' && mark.message !== '') tombstoneMessage = mark.message
-    results.push({ ...result, mark, title })
+    results.push({ ...result, title })
   }
-  // 5) Очистка оставшихся копий: зеркало (рабочая и все `_deleted`), резерв,
-  //    карантины, бэкапы, конфликтные копии, вложения без оставшихся ссылок.
-  //    Если метку удаления записать не удалось (битый tombstones.json, ошибка
-  //    записи), очистку не начинаем: без метки сессия вернулась бы с другого
-  //    устройства, а копий для восстановления уже не было бы.
+  // 5) Очистка всех слоёв: зеркало, primary, secondary, вложения, история.
+  //    Ledger уже durable; движок не пишет tombstones/карантин/бэкапы.
   let purge
-  if (deleted.size > 0 && requested.length > 0 && marked > 0) {
+  if (deleted.size > 0 && requested.length > 0) {
     // Токен GitHub: без него коммит зеркала создастся, но push не пройдёт.
     const authToken = await resolveDeleteGitToken(ctx)
     purge = await applyDeleteEverywhere({
@@ -419,16 +385,14 @@ async function deleteEverywhere(ctx, requested, options) {
   } else if (deleted.size > 0) {
     purge = {
       ok: false,
-      skipped: 'tombstone-not-written',
-      message: tombstoneMessage === ''
-        ? 'метка удаления не записана — копии оставлены, чтобы удаление можно было повторить'
-        : tombstoneMessage,
+      skipped: 'nothing-to-purge',
+      message: 'копий для очистки не найдено',
     }
   }
   // 6) Ответ: совместимые поля одиночного удаления + отчёт об очистке.
   const first = results[0] ?? {}
   const purgeFailed = Array.isArray(purge?.failed) ? purge.failed : []
-  const ok = deleted.size > 0 && failures.length === 0
+  const ok = deleted.size > 0 && failures.length === 0 && (purge === undefined || purge.ok === true)
   return {
     ok,
     partial: failures.length > 0 || purgeFailed.length > 0,
@@ -449,6 +413,10 @@ async function deleteEverywhere(ctx, requested, options) {
     projectFilesFailed: first.projectFilesFailed ?? 0,
     markedInMirror: marked > 0,
     markedDescendants,
+    layers: purge?.layers,
+    overall: purge?.overall ?? (purge === undefined ? 'failed' : 'partial'),
+    jobId: purge?.jobId ?? '',
+    alreadyDeleted: purge?.alreadyDeleted === true,
     ...(tombstoneMessage === '' ? {} : { mirrorMessage: tombstoneMessage }),
     failures,
     localOnly: false,
@@ -654,9 +622,6 @@ async function deleteSession(ctx, sessionId, options) {
     projectFilesFailed: projectFileResult.failed,
     // Изменённые существующие файлы не тронуты: это исходники проекта.
     projectFilesProtected: projectFiles.protected.length,
-    // Куда сохранены копии удалённых созданных файлов (карантин вместо
-    // безвозвратного удаления).
-    ...(projectFileResult.backupDir !== '' ? { projectFilesBackup: projectFileResult.backupDir } : {}),
   }
 }
 
@@ -896,41 +861,18 @@ function resolveInside(cwd, raw) {
 }
 
 /**
- * Move the created project files to a backup folder, then delete them.
- *
- * Копии кладутся в `<DSH_HOME>/dsh-sync/backups/<stamp>/project-files/<относительный
- * путь>`: так удаление обратимо, а GC убирает старые копии по тем же правилам,
- * что и бэкапы логов. Если копию сделать не удалось, файл не удаляется —
- * «безвозвратное удаление» без копии недопустимо.
+ * Удалить созданные сессией файлы проекта навсегда, без резервной копии.
+ * Симлинки и пути вне рабочего каталога заранее отфильтрованы collectSessionFiles.
+ * Изменённые существующие исходники в список не попадают и не трогаются.
  *
  * @param files - resolved candidates (only files created by the Session).
- * @param home - DSH home for the backup folder.
- * @returns deleted/failed counts and the backup folder.
+ * @returns deleted/failed counts.
  */
-async function removeProjectFiles(files, home) {
-  const result = { deleted: 0, failed: 0, backupDir: '' }
+async function removeProjectFiles(files) {
+  const result = { deleted: 0, failed: 0 }
   if (!Array.isArray(files) || files.length === 0) return result
-  const homeDir = typeof home === 'string' && home !== '' ? home : resolvedHome()
-  if (homeDir === undefined) {
-    result.failed = files.length
-    console.warn('[session-delete] home is unavailable: project files are not removed')
-    return result
-  }
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-  const backupRoot = path.join(homeDir, 'dsh-sync', 'backups', stamp, 'project-files')
-  try {
-    await fs.mkdir(backupRoot, { recursive: true })
-  } catch (error) {
-    result.failed = files.length
-    console.warn('[session-delete] creating the project-files backup folder failed:', error)
-    return result
-  }
-  result.backupDir = backupRoot
   for (const file of files) {
     try {
-      const target = path.join(backupRoot, ...file.relative.split('/'))
-      await fs.mkdir(path.dirname(target), { recursive: true })
-      await fs.copyFile(file.absolute, target)
       await fs.rm(file.absolute, { force: true })
       result.deleted += 1
     } catch (error) {

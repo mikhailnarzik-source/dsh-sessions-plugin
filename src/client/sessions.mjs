@@ -1,6 +1,6 @@
 /**
- * Сессии: снимок /api/dsh-sync/sessions, «Удалённые» (надгробия и карантин),
- * бейджи, группы «родитель + субагенты» и индикатор синхронизации в списке.
+ * Сессии: снимок /api/dsh-sync/sessions, бейджи, группы «родитель + субагенты»
+ * и индикатор синхронизации в списке.
  *
  * Часть браузерной половины dsh-sessions (Task 6, фаза 2).
  * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
@@ -9,7 +9,6 @@
  * loader-контракт (top-level require вне factory).
  */
 import { post } from './api.mjs';
-import { TOMBSTONES_PATH } from './constants.mjs';
 import { formatBytesShort, formatMoment } from './format.mjs';
 
 // --- геометрия подсказки индикатора -----------------------------------------
@@ -169,47 +168,6 @@ export function makeSessions({ h, React, labels }) {
       void refreshSessionStates(true).finally(() => {
         sessionStatesAsking = false;
       });
-    }
-
-    // --- «Удалённые»: надгробия зеркала и восстановление из карантина -------
-    // Один общий запрос на секцию и на кнопку «Обновить»; кэш на 20 секунд,
-    // чтобы перерисовка страницы не дёргала host-часть на каждый чих.
-    const tombstonesState = { data: null, at: 0, listeners: new Set() };
-
-    async function refreshTombstones(force) {
-      if (!force && Date.now() - tombstonesState.at < 20_000) return;
-      try {
-        const result = await post(TOMBSTONES_PATH, {});
-        tombstonesState.data = result ?? null;
-        tombstonesState.at = Date.now();
-        for (const listener of tombstonesState.listeners) listener();
-      } catch {
-        // без списка удалённых страница работает как обычно
-      }
-    }
-
-    function useTombstones() {
-      const [, bump] = React.useState(0);
-      React.useEffect(() => {
-        const listener = () => bump((value) => value + 1);
-        tombstonesState.listeners.add(listener);
-        void refreshTombstones(false);
-        return () => tombstonesState.listeners.delete(listener);
-      }, []);
-      return tombstonesState.data;
-    }
-
-    /**
-     * «Осталось N дн.» и дата конца карантина.
-     * Тексты — из host-словаря `labels.quarantine` (lib/labels.mjs); клиент
-     * только подставляет число дней. Неизвестный код показывается как есть.
-     */
-    function quarantineLabel(entry) {
-      if (entry?.expired === true) return labels.labelOf('quarantine', 'expired');
-      const days = Number(entry?.remainingDays);
-      if (!Number.isFinite(days)) return labels.labelOf('quarantine', 'unknown');
-      if (days <= 0) return labels.labelOf('quarantine', 'today');
-      return labels.templateOf('quarantine', 'remaining', { days });
     }
 
     // Цвета значков по тону: код и подпись приходят от host-части, а цвета —
@@ -714,13 +672,9 @@ export function makeSessions({ h, React, labels }) {
     }
     return {
       sessionStates,
-      tombstonesState,
       refreshSessionStates,
-      refreshTombstones,
       useSessionStates,
-      useTombstones,
       requestSessionStatesRefresh,
-      quarantineLabel,
       badgeOf,
       sessionLabel,
       sessionGroupSummary,

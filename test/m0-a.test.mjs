@@ -70,6 +70,7 @@ const React = {
     return [value === false ? true : value, () => {}]
   },
   useEffect: () => {},
+  useRef: (initial) => ({ current: initial ?? null }),
   useReducer: (reducer, initial) => [initial, () => {}],
 }
 
@@ -292,21 +293,13 @@ test('H2-client: в тексте название, «Без названия» �
   assert.equal(api.shortSessionId(''), '')
 })
 
-test('H2-client: строки режимов и удалённые — title в тексте, shortId в tooltip', () => {
+test('H2-client: строки режимов — title в тексте, shortId в tooltip', () => {
   api.setSessionStates({
     ok: true,
     syncing: false,
     sessions: [
       { id: 'session-abcdefgh-1234', title: '', mode: 'cloud', badge: 'never' },
       { id: 'session-named', title: 'Названная сессия', mode: 'cloud', badge: 'synced' },
-    ],
-  })
-  api.setTombstones({
-    ok: true,
-    quarantineDays: 30,
-    count: 1,
-    sessions: [
-      { id: 'session-deleted-2', title: '', at: '2026-11-20T10:00:00.000Z', device: 'd', reason: 'manual', by: 'owner', quarantined: true, remainingDays: 27, expired: false, canRestore: true },
     ],
   })
   const nodes = walk(renderPage())
@@ -322,13 +315,7 @@ test('H2-client: строки режимов и удалённые — title в 
   assert.ok(namedRow, 'название видно в строке')
   assert.equal(namedRow.props.title, 'named', 'tooltip — короткий id')
 
-  const deletedRow = nodes.find((node) => String(node.props?.className ?? '') === 'dshs-deleted-row')
-  assert.ok(deletedRow, 'удалённая сессия на странице')
-  assert.match(textOf(deletedRow), /Без названия/)
-  assert.equal(deletedRow.props.title, 'deleted-2', 'shortId удалённой сессии в tooltip')
-  assert.equal(textOf(deletedRow).includes('deleted-2'), false, 'shortId не в тексте удалённой строки')
   api.setSessionStates(null)
-  api.setTombstones(null)
 })
 
 test('H2-client: план — title в тексте, shortId в tooltip', () => {
@@ -429,33 +416,12 @@ test('очередь повторов: строка «в очереди: N» т�
   api.setHostState(readyState)
 })
 
-test('H2-host: shortId из ответа host-части попадает в tooltip «Удалённых» и режимов', () => {
+test('H2-host: shortId из ответа host-части попадает в tooltip режимов', () => {
   api.setSessionStates({
     ok: true,
     syncing: false,
     sessions: [
       { id: 'session-abcdefgh-1234', title: 'Без названия', shortId: 'abcdefgh…1234', titleSource: 'fallback', mode: 'cloud', badge: 'never' },
-    ],
-  })
-  api.setTombstones({
-    ok: true,
-    quarantineDays: 30,
-    count: 1,
-    sessions: [
-      {
-        id: 'session-deleted-2',
-        title: 'Без названия',
-        shortId: 'deleted-2',
-        titleSource: 'fallback',
-        at: '2026-11-20T10:00:00.000Z',
-        device: 'd',
-        reason: 'manual',
-        by: 'owner',
-        quarantined: true,
-        remainingDays: 27,
-        expired: false,
-        canRestore: true,
-      },
     ],
   })
   const nodes = walk(renderPage())
@@ -464,12 +430,7 @@ test('H2-host: shortId из ответа host-части попадает в too
   assert.equal(modeRow.props.title, 'abcdefgh…1234', 'tooltip режимов — shortId из host-части')
   assert.match(textOf(modeRow), /Без названия/, 'в тексте — «Без названия»')
 
-  const deletedRow = nodes.find((node) => String(node.props?.className ?? '') === 'dshs-deleted-row')
-  assert.ok(deletedRow, 'строка «Удалённых» найдена')
-  assert.equal(deletedRow.props.title, 'deleted-2', 'tooltip «Удалённых» — shortId из host-части')
-  assert.match(textOf(deletedRow), /Без названия/, 'в тексте «Удалённых» — «Без названия»')
   api.setSessionStates(null)
-  api.setTombstones(null)
 })
 
 /* --------------------------------------------------- H8: причины надгробий */

@@ -225,21 +225,21 @@ test('H7 push: более новый формат зеркала блокиру�
     await writeSession(env.home, env.projectPath, id, makeLog(env.projectPath, id))
     await writeFile(
       join(env.shared, 'projects.json'),
-      `${JSON.stringify({ version: 1, projects: {}, dsh: { version: '9.9.9', format: 5 } }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, projects: {}, dsh: { version: '9.9.9', format: 6 } }, null, 2)}\n`,
       'utf8',
     )
 
     const blocked = await push({ home: env.home, config: env.config })
     assert.equal(blocked.ok, false, 'отправка заблокирована')
     assert.equal(blocked.errorKind, 'format')
-    assert.equal(blocked.format, 5)
-    assert.equal(blocked.supportedFormat, 4)
+    assert.equal(blocked.format, 6)
+    assert.equal(blocked.supportedFormat, 5)
     assert.match(blocked.message, /более новый формат/)
     assert.equal(blocked.guarded.length, 1, 'удержанная сессия видна панели')
     assert.equal(blocked.pushed, 0)
     assert.equal(existsSync(mirrorLogPath(env.shared, 'alpha', id)), false, 'в новое зеркало ничего не записано')
     const meta = JSON.parse(await readFile(join(env.shared, 'projects.json'), 'utf8'))
-    assert.equal(meta.dsh.format, 5, 'отметка формата не понижена')
+    assert.equal(meta.dsh.format, 6, 'отметка формата не понижена')
 
     // Старое зеркало без dsh.format: версия схемы — тоже признак формата.
     const legacy = await makeEnvironment()

@@ -465,7 +465,6 @@ test('маршруты-писатели: занятый лок — busy без �
     const holder = await acquireLock(mirrorStateDir(env.home), 'child:push')
     try {
       const busyExpected = [
-        ['/api/dsh-sync/restore', { ids: ['session-lock-1'] }, 409],
         ['/api/dsh-sync/session-mode', { id: 'session-lock-1', mode: 'cloud' }, 409],
         ['/api/dsh-sync/session-cloud-copy', { id: 'session-lock-1', confirm: true }, 409],
         ['/api/dsh-sync/duplicates/quarantine', { confirm: true }, 409],
@@ -495,13 +494,10 @@ test('маршруты-писатели: занятый лок — busy без �
 
     // После освобождения те же маршруты проходят (busy больше не отдаётся).
     const restore = await boot.call('/api/dsh-sync/restore', {})
-    assert.equal(restore.body?.busy, undefined, 'restore: busy нет')
-    assert.equal(restore.status, 400, 'restore: дошёл до проверки id')
-    assert.deepEqual(
-      [restore.body?.ok, restore.body?.code],
-      [false, 'request/invalid'],
-      'восстановление без id — обычная ошибка запроса, не busy',
-    )
+    assert.equal(restore.status, 410, 'восстановление удалено навсегда')
+    assert.equal(restore.body?.code, 'restore/removed')
+    const tombstones = await boot.call('/api/dsh-sync/tombstones')
+    assert.equal(tombstones.status, 410, 'список «Удалённые» удалён')
     const mode = await boot.call('/api/dsh-sync/session-mode', { id: 'session-lock-1', mode: 'cloud' })
     assert.equal(mode.body?.busy, undefined, 'mode: busy нет')
     assert.equal(mode.body?.ok, true, 'mode: действие выполнено после освобождения лока')

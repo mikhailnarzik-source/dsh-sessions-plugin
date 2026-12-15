@@ -289,23 +289,6 @@ test('collectDuplicateGroups: канонический id с детьми, ли�
   }
 })
 
-test('collectDuplicateGroups учитывает карантин: удалённая копия входит в группу', async () => {
-  const env = await setupDuplicateEnvironment('dsh-sync-m1-quar-')
-  try {
-    // Убираем b из локального стора и зеркала обычным удалением — в карантин.
-    await rm(localSessionDir(env.home, PROJECT_PATH, env.ids.b), { recursive: true, force: true })
-    await applyDeletions({ home: env.home, config: env.config, confirm: true, ids: [env.ids.b] })
-    const report = await collectDuplicateGroups({ home: env.home, config: env.config })
-    assert.equal(report.count, 1, 'группа видна и после удаления копии')
-    const group = report.groups[0]
-    const quarantined = group.sessions.find(item => item.id === env.ids.b)
-    assert.ok(quarantined, 'карантинная копия b в группе')
-    assert.equal(quarantined.sides.includes('quarantine'), true, 'сторона quarantine отмечена')
-    assert.ok((await listQuarantineSessions(env.repoDir, PROJECT)).some(item => item.id === env.ids.b))
-  } finally {
-    await rm(env.root, { recursive: true, force: true })
-  }
-})
 
 // --- маршруты «Найти дубли» и «Убрать дубли в карантин» --------------------
 
@@ -384,46 +367,6 @@ test('маршрут /duplicates/quarantine: лишняя копия в _deleted
 
 // --- восстановление: рейтинг и canonical с детьми -------------------------
 
-test('restore: канонический id выбирается рейтингом, проигравший — superseded, restoredFrom в отчёт', async () => {
-  const env = await setupDuplicateEnvironment('dsh-sync-m1-restore-')
-  let boot
-  try {
-    // Удаляем только родителя: ребёнок c остаётся живым в зеркале, поэтому у
-    // канонического id a есть дети и рейтинг обязан выбрать именно его.
-    await rm(localSessionDir(env.home, PROJECT_PATH, env.ids.a), { recursive: true, force: true })
-    const deleted = await applyDeletions({ home: env.home, config: env.config, confirm: true, ids: [env.ids.a] })
-    assert.equal(deleted.removed, 1, 'родитель удалён в карантин')
-    assert.equal(existsSync(join(env.repoDir, 'sessions', PROJECT, '_deleted', encodeSegment(env.ids.a), LOG_NAME)), true)
-
-    boot = await bootPlugin({ home: env.home })
-    const restored = await boot.call('/api/dsh-sync/restore', { id: env.ids.a })
-    assert.equal(restored.status, 200)
-    assert.equal(restored.body.ok, true)
-    assert.deepEqual(restored.body.restoredIds, [env.ids.a], 'восстановлен канонический id')
-    assert.deepEqual(restored.body.canonicalIds, [env.ids.a], 'канонический id — с детьми')
-    assert.equal(restored.body.restoreRank[0].canonicalId, env.ids.a)
-    assert.equal(restored.body.restoreRank[0].children >= 1, true)
-    assert.equal(restored.body.restoreRank[0].match, 'contentHash')
-    assert.equal(restored.body.restoredFrom[env.ids.a], 'manual', 'restoredFrom — прежняя причина удаления')
-    assert.ok(restored.body.superseded.includes(env.ids.b), 'проигравшая копия b отмечена superseded')
-    assert.ok(restored.body.reasons.includes('superseded'))
-
-    // Каноническая копия снова живая вместе с ребёнком, лишняя — в карантине.
-    assert.equal(existsSync(join(env.repoDir, 'sessions', PROJECT, encodeSegment(env.ids.a), LOG_NAME)), true)
-    assert.equal(existsSync(join(env.repoDir, 'sessions', PROJECT, encodeSegment(env.ids.c), LOG_NAME)), true)
-    assert.equal(existsSync(join(env.repoDir, 'sessions', PROJECT, encodeSegment(env.ids.b))), false)
-    const loserDir = join(env.repoDir, 'sessions', PROJECT, '_deleted', encodeSegment(env.ids.b))
-    assert.equal(existsSync(join(loserDir, LOG_NAME)), true, 'проигравший b в карантине')
-    const deletedAt = JSON.parse(await readFile(join(loserDir, 'deleted-at.json'), 'utf8'))
-    assert.equal(deletedAt.reason, 'superseded')
-    const tombstones = await readTombstones(env.repoDir)
-    assert.equal(tombstones.sessions[env.ids.b]?.reason, 'superseded')
-  } finally {
-    boot?.dispose()
-    boot?.restoreHome()
-    await rm(env.root, { recursive: true, force: true })
-  }
-})
 
 // --- CLI: команда duplicates ----------------------------------------------
 
@@ -546,86 +489,3 @@ const textOf = (node) => {
   if (node === null || node === undefined || typeof node !== 'object') return ''
   return (node.children ?? []).map(textOf).join(' ')
 }
-
-test('client: седьмая корзина «Дубли», кнопка «Найти дубли» и карточка карантина', async () => {
-  const { exported, main } = renderClient()
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  exported.__test.setHostState({ ok: true, ready: true, labels: buildLabels(), config: {}, checks: [], history: [], status: { local: 3, mirror: 3 } })
-
-  // Корзина «Дубли» в плане: счётчик и список лишних копий.
-  exported.__test.setPlan({
-    ok: true,
-    readOnly: true,
-    action: 'plan',
-    at: '2026-11-24T10:05:00.000Z',
-    message: 'Проверка выполнена: ничего не изменено. Дублей: 1 (копии, можно оставить одну).',
-    counts: { onlyLocal: 0, onlyCloud: 0, same: 1, localAhead: 0, cloudAhead: 0, conflicts: 0, duplicates: 1 },
-    sizes: { onlyLocal: 0, onlyCloud: 0, same: 0, localAhead: 0, cloudAhead: 0, conflicts: 0, duplicates: 2048 },
-    buckets: {
-      onlyLocal: [],
-      onlyCloud: [],
-      same: [],
-      localAhead: [],
-      cloudAhead: [],
-      conflicts: [],
-      duplicates: [{ id: 'session-loser-1', canonicalId: 'session-canonical-1', match: 'contentHash', size: 2048 }],
-    },
-    duplicates: {
-      count: 1,
-      bytes: 2048,
-      byContentHash: 1,
-      byEventsBytes: 0,
-      groups: [{
-        canonicalId: 'session-canonical-1',
-        match: 'contentHash',
-        children: 1,
-        sessions: [
-          { id: 'session-canonical-1', side: 'both', canonical: true, sizeBytes: 1024, events: 3 },
-          { id: 'session-loser-1', side: 'mirror', canonical: false, sizeBytes: 1024, events: 3 },
-        ],
-      }],
-    },
-    deletions: [],
-    deletionCount: 0,
-    localSkipped: 0,
-    warnings: [],
-  })
-  let nodes = walk(resolveNode(main.component({})))
-  let text = nodes.map(textOf).join('\n')
-  assert.ok(nodes.some(node => textOf(node).includes('Дубли')), 'корзина «Дубли» в плане')
-  assert.match(text, /Группы дублей/, 'группы дублей в плане')
-  assert.match(text, /основные копии помечены «=»/, 'подпись групп дублей')
-  assert.ok(nodes.some(node => node.type === 'button' && textOf(node).trim() === 'Найти дубли'), 'кнопка «Найти дубли»')
-
-  // Отчёт «Найти дубли»: карточка с группами и подтверждением действия.
-  exported.__test.setDuplicates({
-    ok: true,
-    readOnly: true,
-    action: 'duplicates',
-    count: 1,
-    duplicates: 1,
-    groups: [{
-      projectId: PROJECT,
-      canonicalId: 'session-canonical-1',
-      children: 1,
-      match: 'contentHash',
-      supersededIds: ['session-loser-1'],
-      sessions: [
-        { id: 'session-canonical-1', side: 'both', canonical: true },
-        { id: 'session-loser-1', side: 'mirror', canonical: false },
-      ],
-    }],
-    message: 'Найдено дублей: 1 (групп: 1).',
-  })
-  nodes = walk(resolveNode(main.component({})))
-  text = nodes.map(textOf).join('\n')
-  assert.match(text, /Найдено лишних копий: 1/, 'итог поиска виден')
-  assert.match(text, /= основная session-canonical-1/, 'основная копия помечена')
-  assert.match(text, /− лишняя session-loser-1/, 'лишняя копия помечена')
-  assert.ok(nodes.some(node => node.type === 'button' && /Убрать дубли в карантин \(1\)/.test(textOf(node))), 'действие карантина')
-  assert.ok(injectedStyles.some(css => String(css).includes('.dshs-duplicates-group')), 'стили групп дублей внедрены')
-  assert.match(String(injectedStyles.join('\n')), /\.dshs-duplicates-groups\{[^}]*overflow-y:auto/, 'список групп прокручивается')
-
-  exported.__test.setPlan(null)
-  exported.__test.setDuplicates(null)
-})

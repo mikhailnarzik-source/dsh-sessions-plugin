@@ -70,7 +70,7 @@ export function makeLabels({ getSnapshot }) {
     return typeof hint === 'string' ? hint : ''
   }
 
-  /** Шаблон с подстановкой `{name}`: «в карантине ещё {days} дн.». */
+/** Шаблон с подстановкой `{name}`: «осталось {days} дн.». */
   const templateOf = (group, code, params = {}, fallback = '') => {
     const template = labelOf(group, code, fallback)
     return String(template).replace(/\{(\w+)\}/g, (match, name) =>

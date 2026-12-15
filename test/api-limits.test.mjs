@@ -177,7 +177,7 @@ test('API: тело больше 1 МБ → 413, действие не запу�
 
 // --- HTTP: projectId из надгробий не уводит paths из зеркала ----------------
 
-test('restore: projectId `..\\..` из надгробия не переименовывает файлы вне зеркала', async () => {
+test('restore отключён (410): враждебный projectId из старого tombstones ничего не трогает', async () => {
   const env = await makeEnvironment()
   const boot = await bootPlugin({ home: env.home })
   try {
@@ -206,9 +206,8 @@ test('restore: projectId `..\\..` из надгробия не переимен�
     }, null, 2)}\n`, 'utf8')
 
     const answer = await boot.call('/api/dsh-sync/restore', { id })
-    assert.equal(answer.status, 200, `restore прошёл: ${answer.body?.message ?? ''}`)
-    assert.equal(answer.body.ok, true)
-    assert.deepEqual(answer.body.restoredIds, [canonical])
+    assert.equal(answer.status, 410, 'восстановление удалено из модели')
+    assert.equal(answer.body.code, 'restore/removed')
 
     // Главное: за пределами зеркала ничего не создано и не переименовано.
     assert.equal(existsSync(join(env.root, 'evil', canonical)), false, 'файл не создан вне зеркала')

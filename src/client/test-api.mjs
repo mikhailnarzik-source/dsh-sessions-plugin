@@ -18,7 +18,6 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
   // Ссылки на состояние и компоненты сессий/правил/режимов.
   const {
     sessionStates,
-    tombstonesState,
     requestSessionStatesRefresh,
     sessionLabel,
     badgeOf,
@@ -35,7 +34,6 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
     computeIndicatorTipBox,
     lastErrorLine,
     outboxCount,
-    quarantineLabel,
     sessionGroupSummary,
     sessionGroupRows,
     SessionGroupsCounter,
@@ -214,12 +212,6 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
         store.publish({ duplicates: value ?? null });
       },
       readDuplicates: () => store.getSnapshot().duplicates,
-      setTombstones: (value) => {
-        tombstonesState.data = value ?? null;
-        tombstonesState.at = Date.now();
-        for (const listener of tombstonesState.listeners) listener();
-      },
-      readTombstones: () => tombstonesState.data,
       requestSessionStatesRefresh,
       sessionLabel,
       shortSessionId,
@@ -242,7 +234,6 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
       computeIndicatorTipBox,
       lastErrorLine,
       outboxCount,
-      quarantineLabel,
       formatBytesShort,
       SessionSyncIndicator,
       SyncDot,

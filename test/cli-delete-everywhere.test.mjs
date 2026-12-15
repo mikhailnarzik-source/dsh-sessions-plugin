@@ -97,9 +97,11 @@ test('CLI delete: без --confirm — план, копии целы; с --confi
     assert.ok(report.removedBytes > 0)
     for (const dir of [localDir, mirrorDir, mirrorDeleted, replicaDir]) assert.equal(existsSync(dir), false, `копия удалена: ${dir}`)
     assert.equal(report.git.rewritten, false)
-    // Метки удаления поставлены (другие устройства не вернут сессию).
-    const tombstones = JSON.parse(await readFile(join(env.mirror, 'tombstones.json'), 'utf8'))
-    assert.equal(tombstones.sessions[id].reason, 'manual')
+    // След удаления — только скрытый ledger (другие устройства не вернут сессию).
+    const ledger = JSON.parse((await readFile(join(env.mirror, 'deletions', 'device-cli-delete.jsonl'), 'utf8')).trim().split('\n')[0])
+    assert.equal(ledger.id, id.replace(/^session-/, ''))
+    assert.equal(ledger.r, 'user')
+    assert.equal(existsSync(join(env.mirror, 'tombstones.json')), false, 'tombstones больше не создаются')
     // Журнал destructive-действий и общий журнал запусков.
     const journal = (await readFile(join(env.home, 'dsh-sync', 'delete-everywhere.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
     assert.equal(journal[0].status, 'started')
@@ -127,8 +129,8 @@ test('CLI delete: группа — родитель тянет субагент�
     assert.equal(report.ok, true)
     assert.deepEqual([...report.removedIds].sort(), [parent, child].sort())
     assert.equal(existsSync(localChild), false, 'субагент удалён вместе с родителем')
-    const tombstones = JSON.parse(await readFile(join(env.mirror, 'tombstones.json'), 'utf8'))
-    assert.equal(tombstones.sessions[child].reason, 'children')
+    const lines = (await readFile(join(env.mirror, 'deletions', 'device-cli-delete.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    assert.equal(lines.find(entry => entry.id === child.replace(/^session-/, ''))?.r, 'cascade')
   } finally {
     await env.cleanup()
   }

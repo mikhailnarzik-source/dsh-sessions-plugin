@@ -126,8 +126,8 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
     }
 
     // --- переключатель режима в шапке открытой сессии ----------------------
-    // «Локальная» — обещание «данные живут только здесь»: облачная копия уходит
-    // в карантин, объявление пишется в зеркальный local-only.json и само не
+    // «Локальная» — обещание «данные живут только здесь»: облачная копия
+    // удаляется безвозвратно, объявление пишется в зеркальный local-only.json и само не
     // снимается. Первое переключение спрашивает подтверждение один раз; после
     // него 10 секунд работает «Отменить». Меню и тост — порталом в body: слот
     // шапки обрезает выпадающие блоки.
@@ -240,12 +240,12 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
             h('div', { key: 'title', className: 'dshs-mode-menu-title' }, isLocal ? 'Локальная сессия' : 'Облачная сессия'),
             h('div', { key: 'text', className: 'dshs-mode-menu-text' }, isLocal
               ? 'Сессия остаётся только на этом устройстве: не отправляется в облако и не принимается из него. Другие устройства её не увидят.'
-              : 'Сессия синхронизируется между устройствами: её можно открыть на другом компьютере или восстановить из облака.'),
+              : 'Сессия синхронизируется между устройствами: её можно открыть на другом компьютере.'),
             isLocal && declared
               ? h('div', { key: 'declared', className: 'dshs-mode-menu-warn' }, 'Объявление «локальная навсегда» записано в зеркало: другие устройства эту сессию не отправят и не примут.')
               : null,
             confirm
-              ? h('div', { key: 'confirm', className: 'dshs-mode-menu-warn' }, 'Облачная копия уйдёт в карантин на 30 дней, а объявление «локальная навсегда» останется. Вернуть сессию в облако можно кнопкой «Сделать облачной».')
+              ? h('div', { key: 'confirm', className: 'dshs-mode-menu-warn' }, 'Облачная копия будет удалена безвозвратно, а объявление «локальная навсегда» останется. Снова отправить сессию в облако можно кнопкой «Сделать облачной».')
               : null,
             h('div', { key: 'actions', className: 'dshs-mode-menu-actions' }, actions),
             note !== '' ? h('div', { key: 'note', className: 'dshs-mode-menu-text' }, String(note)) : null,
@@ -291,10 +291,10 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
           setOpen(false);
           setConfirm(false);
           if (target === 'local') {
-            const removed = Number(result?.localOnly?.quarantined ?? 0);
+            const removed = Number(result?.localOnly?.removed ?? result?.removed ?? result?.localOnly?.quarantined ?? 0);
             setToast({
               text: removed > 0
-                ? 'Сессия локальная навсегда: облачная копия убрана в карантин'
+                ? 'Сессия локальная навсегда: облачная копия удалена безвозвратно'
                 : 'Сессия локальная навсегда: облачной копии не было',
               undo: true,
             });
@@ -514,7 +514,7 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
         try {
           const result = await post(SESSION_CLOUD_COPY_PATH, { id: sessionId, confirm: true });
           if (result?.ok === true) {
-            setNote(`Облачная копия удалена (карантин 30 дней), локальная сессия осталась.${result.warning ? ` ${result.warning}` : ''}`);
+            setNote(`Облачная копия удалена безвозвратно, локальная сессия осталась.${result.warning ? ` ${result.warning}` : ''}`);
             setCloudConfirm('');
           } else {
             setNote(result?.message ?? 'Не удалось удалить облачную копию.');
@@ -714,7 +714,7 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
                   onClick: () => setMigrationConfirm(true),
                 }, `Убрать облачные копии локальных сессий (${migrationCount})`),
             h('span', { style: S.meta }, migrationCount > 0
-              ? 'эти сессии уже локальные, но копия в облаке ещё есть: уберём её в карантин 30 дней'
+              ? 'эти сессии уже локальные, но копия в облаке ещё есть: удалим её безвозвратно'
               : 'копий локальных сессий в облаке нет'),
           ),
         ),

@@ -141,7 +141,7 @@ function CollapsedItem({ title, summary, badge, children }) {
      * body and footer. Escape and mask clicks close; focus enters the dialog and
      * returns to the previously focused element on close.
      */
-    function Modal({ open, onClose, closeLabel, title, description, footer, children, busy }) {
+    function Modal({ open, onClose, closeLabel, title, description, footer, children, busy, role }) {
       const dialogRef = React.useRef(null)
 
       React.useEffect(() => {
@@ -200,7 +200,7 @@ function CollapsedItem({ title, summary, badge, children }) {
           ref: dialogRef,
           tabIndex: -1,
           className: `${prefix}-dialog`,
-          role: 'dialog',
+          role: typeof role === 'string' && role !== '' ? role : 'dialog',
           'aria-modal': 'true',
           'aria-label': title,
         }, [

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Sessions",
-    "description": "The plugin does two things: it moves chat history between computers and adds a Delete session action. Set up storage once — a private GitHub repository, a cloud folder or Yandex.Disk — and DSH pulls and pushes changes by itself. Deleted sessions travel to the mirror too and disappear on your other devices.",
+    "description": "The plugin does two things: it moves chat history between computers and adds a Delete session action. Set up storage once — a private GitHub repository, a cloud folder or Yandex.Disk — and DSH pulls and pushes changes by itself. Deleting a session is permanent: it disappears from this computer, from the mirror and from your other devices.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -121,7 +121,7 @@ test('формат плана: поля, корзины и записи удал
       'deletionIds', 'deletions', 'duplicateCount', 'duplicates', 'durationMs', 'fastPath',
       'groups', 'hasChanges', 'known', 'localSkipped', 'message', 'mode', 'ok',
       'projects', 'pullOnlyCounts', 'pullOnlyProjects', 'pushCounts', 'pushSizes',
-      'readOnly', 'requireConfirmation', 'sizes', 'skipReasons', 'skippedDetails',
+      'protectedByRule', 'readOnly', 'requireConfirmation', 'sizes', 'skipReasons', 'skippedDetails',
       'subagents', 'unknownProjects', 'warnings',
     ].sort(), 'состав полей плана не изменился (задача 45 добавила byProject/skipReasons/skippedDetails; P1 — fastPath)')
 

@@ -300,14 +300,11 @@ const textOf = (node) => {
   return (node.children ?? []).map(textOf).join(' ')
 }
 
-test('клиент: «Удалённые» и индикатор рисуют подписи из /state без релиза клиента', () => {
+test('клиент: индикатор и подписи рисуют словарь из /state без релиза клиента', () => {
   // Имитация смены словаря на host: подписи, которых в клиенте никогда не было.
   const base = buildLabels()
   const labels = {
     ...base,
-    deletionReasons: { ...base.deletionReasons, manual: { label: 'РУЧНОЕ-УДАЛЕНИЕ-HOST' } },
-    deletionAuthors: { ...base.deletionAuthors, owner: { label: 'АВТОР-HOST' } },
-    quarantine: { ...base.quarantine, remaining: { label: 'КАРАНТИН-ОСТАЛОСЬ {days}' } },
     badges: { ...base.badges, pending: { label: 'ЗНАЧОК-HOST', tone: 'warn' } },
     modes: { local: { label: 'РЕЖИМ-ЛОКАЛЬНАЯ-HOST' }, cloud: { label: 'РЕЖИМ-ОБЛАЧНАЯ-HOST' } },
     sessionTitles: { untitled: { label: 'НАЗВАНИЕ-HOST' } },
@@ -321,67 +318,36 @@ test('клиент: «Удалённые» и индикатор рисуют п
     ],
     modes: { local: 1, cloud: 1 },
   })
-  exported.__test.setTombstones({
-    ok: true,
-    quarantineDays: 30,
-    count: 1,
-    sessions: [{
-      id: 'session-gone', title: '', reason: 'manual', by: 'owner', at: '2026-11-20T10:00:00.000Z',
-      quarantined: true, remainingDays: 5, expired: false, canRestore: true,
-    }],
-  })
   const text = walk(resolveNode(main.component({}))).map(textOf).join('\n')
-  assert.match(text, /РУЧНОЕ-УДАЛЕНИЕ-HOST/, 'причина удаления — из словаря /state')
-  assert.match(text, /АВТОР-HOST/, 'автор удаления — из словаря /state')
-  assert.match(text, /КАРАНТИН-ОСТАЛОСЬ 5/, 'шаблон карантина — из словаря /state')
   assert.match(text, /НАЗВАНИЕ-HOST/, 'подпись безымянной сессии — из словаря /state')
   assert.match(text, /РЕЖИМ-ЛОКАЛЬНАЯ-HOST/, 'подпись режима — из словаря /state')
+  assert.match(text, /РЕЖИМ-ОБЛАЧНАЯ-HOST/, 'вторая подпись режима — из словаря /state')
 
   // Значок и подпись индикатора берутся оттуда же.
   const slot = registrations.find((entry) => entry.options.name === 'sidebar.session.row.leading')
   const indicator = resolveNode(slot.component({ sessionId: 'session-wait' }))
   assert.match(String(indicator.props['aria-label']), /ЗНАЧОК-HOST/, 'подпись значка/индикатора — из словаря')
+  assert.equal(exported.__test.toneOf('badges', 'pending'), 'warn', 'тон значка — из словаря')
 })
 
 test('клиент: неизвестный код показывается как есть, а не пустой строкой', () => {
   const base = buildLabels()
   const labels = {
     ...base,
-    deletionReasons: { ...base.deletionReasons },
-    deletionAuthors: { ...base.deletionAuthors },
     badges: { ...base.badges },
+    modes: { ...base.modes },
   }
-  const { exported, main } = renderClient({ ok: true, ready: true, labels })
-  exported.__test.setTombstones({
-    ok: true,
-    quarantineDays: 30,
-    count: 1,
-    sessions: [{
-      id: 'session-from-future', title: 'Из будущего', reason: 'future-reason', by: 'future-author',
-      at: '2026-11-20T10:00:00.000Z', quarantined: true, remainingDays: 5, expired: false, canRestore: true,
-    }],
-  })
-  const text = walk(resolveNode(main.component({}))).map(textOf).join('\n')
-  assert.match(text, /future-reason/, 'неизвестная причина — сам код')
-  assert.match(text, /future-author/, 'неизвестный автор — сам код')
+  const { exported } = renderClient({ ok: true, ready: true, labels })
   assert.equal(exported.__test.badgeOf('future-badge').title, 'future-badge', 'неизвестный значок — сам код')
-  assert.equal(exported.__test.labelOf('deletionReasons', 'future-code'), 'future-code')
-  assert.equal(exported.__test.quarantineLabel({ expired: true }), labels.quarantine.expired.label, 'известный шаблон — из словаря')
+  assert.equal(exported.__test.labelOf('modes', 'future-mode'), 'future-mode', 'неизвестный режим — сам код')
+  assert.equal(exported.__test.labelOf('deletionReasons', 'future-code'), 'future-code', 'неизвестная причина — сам код')
 })
 
 test('клиент: без поля labels (старый host) показывает коды и не падает', () => {
   const { exported, main } = renderClient({ ok: true, ready: true, config: {}, checks: [], history: [] })
   exported.__test.setSessionStates({ ok: true, sessions: [{ id: 'session-wait', title: 'Ждёт', mode: 'cloud', badge: 'pending' }] })
-  exported.__test.setTombstones({
-    ok: true,
-    count: 1,
-    sessions: [{
-      id: 'session-gone', title: 'Старая', reason: 'manual', by: 'owner',
-      at: '2026-11-20T10:00:00.000Z', quarantined: true, remainingDays: 5, expired: false, canRestore: true,
-    }],
-  })
   const text = walk(resolveNode(main.component({}))).map(textOf).join('\n')
-  assert.match(text, /manual/, 'причина без словаря — код')
+  assert.match(text, /pending/, 'значок без словаря — код в тексте строки')
   assert.equal(exported.__test.badgeOf('pending').title, 'pending', 'значок без словаря — код')
   assert.equal(exported.__test.labelOf('modes', 'local'), 'local', 'режим без словаря — код')
   assert.equal(exported.__test.sessionLabel({ id: 'session-x', title: '' }).id, 'Без названия', 'короткий fallback «Без названия»')

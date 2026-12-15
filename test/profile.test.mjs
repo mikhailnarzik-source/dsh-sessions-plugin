@@ -121,7 +121,7 @@ test('нейтрализация путей: в зеркало уходят то
   assert.equal(back.includes(homedir()), true)
 })
 
-test('MCP-пути в патче нейтрализуются при отправке и подставляются при приёме', async () => {
+test('MCP-серверы не синхронизируются: команды не попадают в зеркало и на другое устройство', async () => {
   const env = await makeEnv('mcp')
   try {
     const secretPath = join(env.home, 'browser-secrets.env')
@@ -141,16 +141,15 @@ test('MCP-пути в патче нейтрализуются при отпра�
     const neutralizer = createNeutralizer({ home: homedir(), dshHome: env.home })
     await pushProfile({ home: env.home, config: env.config, repoDir: env.mirror, neutralizer })
     const mirrorPatch = await readFile(join(env.mirror, 'profile', 'cordis.patch.yml'), 'utf8')
-    assert.match(mirrorPatch, /\$\{DSH_HOME\}\/browser-secrets\.env/)
-    assert.equal(mirrorPatch.includes(env.home), false, 'локальный путь не должен уезжать в зеркало')
+    assert.equal(mirrorPatch.includes('mcp-manager'), false, 'MCP-запись не уезжает в зеркало')
+    assert.equal(mirrorPatch.includes('browser-secrets.env'), false, 'аргументы команды не утекают в зеркало')
 
     const deviceB = await makeEnv('mcp-b')
     try {
       await pullProfile({ home: deviceB.home, config: deviceB.config, repoDir: env.mirror, neutralizer: createNeutralizer({ home: homedir(), dshHome: deviceB.home }) })
       const patched = await readFile(join(deviceB.profileDir, 'cordis.patch.yml'), 'utf8')
-      assert.match(patched, /browser-secrets\.env/)
-      assert.equal(patched.includes('${DSH_HOME}'), false, 'токен должен быть заменён локальным путём')
-      assert.equal(patched.includes(deviceB.home), true)
+      assert.equal(patched.includes('mcp-manager'), false, 'MCP-команда не применяется на другом устройстве')
+      assert.equal(patched.includes('browser-secrets.env'), false)
     } finally {
       await rm(deviceB.root, { recursive: true, force: true })
     }

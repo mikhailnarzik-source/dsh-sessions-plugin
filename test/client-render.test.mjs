@@ -363,7 +363,7 @@ test('P0-3: чекбокс «Только принимать (pull-only)» и с
 test('секции-карточки с заголовками и единым оформлением', () => {
   // M3: страница перестроена из 12 карточек в 4 основных + 2 аккордеона;
   // служебные секции остались вложенными карточками внутри «Дополнительно».
-  const titles = ['Хранилище', 'План и синхронизация', 'Сессии и режим', 'Резервный канал', 'Дополнительно', 'Опасная зона', 'Проверка окружения', 'Обслуживание', 'Удалённые', 'Профиль']
+  const titles = ['Хранилище', 'План и синхронизация', 'Сессии и режим', 'Резервный канал', 'Дополнительно', 'Опасная зона', 'Проверка окружения', 'Обслуживание', 'Удалить сессии по плану', 'Удалить дубли', 'Удалить пустые сессии', 'Убрать старые бэкапы и кэши', 'Профиль']
   for (const title of titles) {
     const heading = nodes.find((node) => node.type === 'h2' && textOf(node).trim() === title)
     assert.ok(heading, `секция «${title}» есть на странице`)
@@ -693,104 +693,39 @@ test('адаптив: flex-wrap кнопок, медиа 900/640, без бел�
   assert.match(dialogCss, /@media \(max-width:640px\)\{\.dshsd-footer/, 'на 640 px кнопки могут растягиваться')
 })
 
-test('секция «Удалённые»: список со сроком карантина, причинами и восстановлением', () => {
-  assert.ok(exported.__test?.setTombstones, 'тестовый крючок для списка удалённых доступен')
+test('«Удалённые»/карантин/restore удалены: в «Опасной зоне» только безвозвратное удаление', () => {
+  assert.equal(exported.__test?.setTombstones, undefined, 'крючка списка удалённых больше нет')
   assert.ok(exported.__test?.setSessionStates, 'крючок сессий остался доступен')
 
-  // Пустое состояние: удалённых нет.
-  exported.__test.setTombstones({ ok: true, quarantineDays: 30, count: 0, sessions: [] })
-  const emptyTree = resolveNode(main.component({}))
-  const emptyText = walk(emptyTree).map(textOf).join('\n')
-  assert.match(emptyText, /Удалённых сессий нет/, 'пустой список подписан')
-
-  // Две метки: ручное удаление с карантином и истёкшая автоочистка.
-  exported.__test.setTombstones({
-    ok: true,
-    quarantineDays: 30,
-    count: 2,
-    sessions: [
-      {
-        id: 'session-deleted-1',
-        title: 'Ненужный диалог',
-        at: '2026-11-20T10:00:00.000Z',
-        device: 'device-a',
-        reason: 'manual',
-        by: 'owner',
-        projectId: 'harness',
-        quarantined: true,
-        localQuarantined: false,
-        liveInMirror: false,
-        remainingDays: 27,
-        expired: false,
-        canRestore: true,
-      },
-      {
-        id: 'session-deleted-2',
-        title: '',
-        at: '2026-10-01T10:00:00.000Z',
-        device: 'device-b',
-        reason: 'prune',
-        by: 'sync',
-        projectId: 'harness',
-        quarantined: false,
-        localQuarantined: false,
-        liveInMirror: false,
-        remainingDays: 0,
-        expired: true,
-        canRestore: false,
-      },
-    ],
-  })
-
-  const deletedTree = resolveNode(main.component({}))
-  const deletedNodes = walk(deletedTree)
-  const deletedText = deletedNodes.map(textOf).join('\n')
-  assert.match(deletedText, /Удалённые/, 'карточка «Удалённые» на странице')
-  assert.match(deletedText, /Ненужный диалог/, 'название удалённой сессии видно')
-  // H2: в тексте подпись «Без названия», короткий id — только в tooltip строки.
-  assert.match(deletedText, /Без названия/, 'у сессии без названия подпись «Без названия»')
-  const untitledDeleted = deletedNodes.find(
-    (node) => String(node.props?.className ?? '') === 'dshs-deleted-row' && textOf(node).includes('Без названия'),
-  )
-  assert.ok(untitledDeleted, 'строка удалённой сессии без названия найдена')
-  assert.equal(untitledDeleted.props.title, 'deleted-2', 'shortId удалённой сессии — в tooltip')
-  assert.equal(deletedText.includes('deleted-2'), false, 'shortId не подменяет название в тексте')
-  assert.match(deletedText, /вручную/, 'причина ручного удаления подписана')
-  assert.match(deletedText, /автоочистка/, 'причина автоочистки подписана')
-  assert.match(deletedText, /пользователь/, 'автор удаления подписан')
-  assert.match(deletedText, /синхронизация/, 'автоматический автор подписан')
-  assert.match(deletedText, /в карантине ещё 27 дн\./, 'виден остаток 30-дневного карантина')
-  assert.match(deletedText, /карантин истёк/, 'истёкший карантин подписан')
-
-  const deletedSection = deletedNodes.find(
-    (node) => node.type === 'section' && textOf(node).includes('Удалённые'),
-  )
-  assert.ok(deletedSection, 'секция «Удалённые» найдена')
-  const deletedButtons = walk(deletedSection).filter((node) => node.type === 'button')
-  const deletedButtonTexts = deletedButtons.map((node) => textOf(node).trim())
-  assert.equal(deletedButtonTexts.filter((text) => text === 'Восстановить').length, 2, 'у каждой строки кнопка «Восстановить»')
-  assert.ok(deletedButtonTexts.some((text) => text.includes('Восстановить всё (1)')), 'кнопка «Восстановить всё» считает доступные')
-  for (const button of deletedButtons) {
-    const style = button.props.style ?? {}
-    assert.ok([32, 36].includes(style.height), `высота кнопки 32/36, а не ${style.height}`)
-    assert.equal(style.borderRadius, 10, 'радиус кнопки 10')
-    assert.equal(style.whiteSpace, 'nowrap', 'подпись не переносится')
+  // В собранном клиенте нет прежней модели «Удалённых» и восстановления.
+  for (const marker of ['Удалённые', 'карантин', '/api/dsh-sync/restore', '/api/dsh-sync/tombstones', 'setTombstones']) {
+    assert.equal(source.includes(marker), false, `в client.js нет строки «${marker}»`)
   }
-  const restoreRow = walk(deletedSection).find(
-    (node) => node.type === 'button' && textOf(node).trim() === 'Восстановить',
-  )
-  assert.equal(restoreRow.props.disabled, false, 'доступную сессию можно вернуть')
-  const expiredRows = walk(deletedSection).filter(
-    (node) => node.type === 'button' && textOf(node).trim() === 'Восстановить' && node.props.disabled === true,
-  )
-  assert.equal(expiredRows.length, 1, 'истёкшую сессию вернуть нельзя')
 
-  const pageCss = styles.find((text) => typeof text === 'string' && text.includes('.dshs-sync-page'))
-  assert.match(pageCss, /\.dshs-deleted-list\{[^}]*overflow-y:auto/, 'список удалённых прокручивается внутри')
-  assert.match(pageCss, /\.dshs-deleted-row\{[^}]*min-width:0/, 'строки не распирают карточку')
-  assert.match(pageCss, /\.dshs-deleted-row:hover/, 'у строк есть hover')
+  const tree = resolveNode(main.component({}))
+  const treeNodes = walk(tree)
+  const text = treeNodes.map(textOf).join('\n')
+  assert.equal(text.includes('Удалённые'), false, 'карточки «Удалённые» на странице нет')
+  assert.equal(text.includes('карантин'), false, 'карантина в тексте страницы нет')
+  const buttons = treeNodes.filter((node) => node.type === 'button').map((node) => textOf(node).trim())
+  assert.equal(buttons.some((label) => /^Восстановить/.test(label)), false, 'кнопок восстановления нет')
 
-  exported.__test.setTombstones(null)
+  // Предупреждение о необратимости и Git-истории.
+  const warning = treeNodes.find((node) => node.props?.className === 'dshs-danger-warning')
+  assert.ok(warning, 'предупреждение «Опасной зоны» есть')
+  assert.equal(warning.props.role, 'note')
+  assert.match(textOf(warning), /Удаление безвозвратное/)
+  assert.match(textOf(warning), /Отменить удаление или восстановить сессии нельзя/)
+  assert.match(textOf(warning), /В истории Git могут остаться старые коммиты/)
+
+  // Четыре карточки удаления в «Опасной зоне».
+  const dangerPanel = treeNodes.find((node) => node.props?.id === 'dshs-panel-danger')
+  assert.ok(dangerPanel, 'панель «Опасная зона» найдена')
+  const dangerTitles = walk(dangerPanel).filter((node) => node.type === 'h2').map((node) => textOf(node).trim())
+  for (const title of ['Удаление безвозвратное', 'Удалить сессии по плану', 'Удалить дубли', 'Удалить пустые сессии', 'Убрать старые бэкапы и кэши']) {
+    assert.ok(dangerTitles.includes(title), `карточка «${title}» — в «Опасной зоне»`)
+  }
+  assert.ok(buttons.some((label) => label === 'Убрать старые бэкапы'), 'кнопка уборки старых бэкапов есть')
 })
 
 // ---- индикаторы по макету, умолчания пространств, облачная копия ----------
@@ -1408,7 +1343,8 @@ test('карточка «Проверка»: план из шести корзи
   // План — только чтение: подпись «ничего не изменено» и блок удалений.
   assert.match(text, /ничего не изменено/i)
   assert.match(text, /Было бы удалено из зеркала: 2/)
-  assert.match(text, /Удаления 2 2 · в карантин на 30 дней/, 'список удалений свёрнут, но счётчик и срок видны')
+  assert.match(text, /Удаления 2 2 · безвозвратно/, 'список удалений свёрнут, но счётчик и необратимость видны')
+  assert.match(text, /Восстановить их будет нельзя/, 'предупреждение о субагентах при удалении по плану')
 
   // Кнопка удалений невидима до подтверждения: сначала «Применить удаления (N)».
   const applyButton = nodes.find((node) => node.type === 'button' && textOf(node).trim() === 'Применить удаления (2)')
@@ -1421,7 +1357,7 @@ test('карточка «Проверка»: план из шести корзи
   // Без удалений план говорит прямо, что удалять нечего.
   exported.__test.setPlan({ ...plan, deletions: [], deletionCount: 0, requireConfirmation: undefined })
   const noDeletions = walk(resolveNode(main.component({}))).map(textOf).join('\n')
-  assert.match(noDeletions, /Удалений нет: удалять из зеркала нечего\./)
+  assert.match(noDeletions, /Удалять нечего: в плане нет сессий к удалению\./)
   assert.equal(noDeletions.includes('Применить удаления'), false, 'кнопка удалений скрыта, когда удалений нет')
 
   exported.__test.setPlan(null)
@@ -1672,7 +1608,7 @@ test('подвал: busy отключает кнопки и показывает
   exported.__test.setSyncResult(null)
 })
 
-test('P1-4: строка «Пустых: N» и кнопка «Убрать пустые сейчас» в «Ручной синхронизации»', () => {
+test('P1-4: строка «Пустых: N» и кнопка «Убрать пустые сейчас» в «Опасной зоне»', () => {
   const withBlank = {
     ...readyState,
     config: { ...readyState.config, blankQuarantineHours: 24 },
@@ -1680,15 +1616,13 @@ test('P1-4: строка «Пустых: N» и кнопка «Убрать пу
   }
   exported.__test.setHostState(withBlank)
   const nodes = walk(resolveNode(main.component({})))
-  const manual = nodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
-  assert.ok(manual, 'карточка «Ручная синхронизация» есть')
-  const manualNodes = walk(manual)
-  const line = manualNodes.find((node) => node.props?.className === 'dshs-blank-line')
+  const line = nodes.find((node) => node.props?.className === 'dshs-blank-line')
   assert.ok(line, 'строка пустых сессий есть')
   assert.equal(line.props['data-blank-count'], '3', 'счётчик пустых в data-атрибуте')
-  assert.match(textOf(line), /Пустых: 3, будут убраны через 24 ч/, 'строка «пустых: N, будут убраны через X ч»')
-  const button = manualNodes.find((node) => node.type === 'button' && textOf(node).trim() === 'Убрать пустые сейчас')
+  assert.match(textOf(line), /Пустых сессий: 3; автоудаление через 24 ч/, 'строка «Пустых сессий: N; автоудаление через X ч»')
+  const button = walk(line).find((node) => node.type === 'button' && textOf(node).trim() === 'Убрать пустые сейчас')
   assert.ok(button, 'кнопка «Убрать пустые сейчас» есть')
+  assert.match(String(button.props.title), /безвозвратно/i, 'кнопка предупреждает о безвозвратности')
   assert.match(String(button.props.title), /подтвержден/i, 'кнопка предупреждает о подтверждении')
   assert.equal(button.props.disabled, false, 'при наличии пустых кнопка доступна')
 
@@ -1699,11 +1633,10 @@ test('P1-4: строка «Пустых: N» и кнопка «Убрать пу
     status: { ...withBlank.status, blank: { count: 0, ids: [], hours: 0 } },
   })
   const offNodes = walk(resolveNode(main.component({})))
-  const offManual = offNodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
-  const offLine = walk(offManual).find((node) => node.props?.className === 'dshs-blank-line')
-  assert.ok(offLine, 'строка есть и при выключенном авто-карантине')
-  assert.match(textOf(offLine), /авто-карантин выключен/i, 'строка объясняет 0')
-  const offButton = walk(offManual).find((node) => node.type === 'button' && textOf(node).trim() === 'Убрать пустые сейчас')
+  const offLine = offNodes.find((node) => node.props?.className === 'dshs-blank-line')
+  assert.ok(offLine, 'строка есть и при выключенном автоудалении')
+  assert.match(textOf(offLine), /Пустых сессий нет — автоудаление выключено/, 'строка объясняет 0')
+  const offButton = walk(offLine).find((node) => node.type === 'button' && textOf(node).trim() === 'Убрать пустые сейчас')
   assert.equal(offButton.props.disabled, true, 'без пустых кнопка disabled')
 
   exported.__test.setHostState(readyState)
@@ -1944,7 +1877,7 @@ test('U1: план «Проверить» — разбивка по проект
   exported.__test.setPlan(null)
 })
 
-test('P2-GC: строка «К уборке: N» и кнопка «Убрать старые бэкапы» в «Автоматизации»', () => {
+test('P2-GC: строка «К уборке: N» и кнопка «Убрать старые бэкапы» в «Опасной зоне»', () => {
   const withGc = {
     ...readyState,
     config: { ...readyState.config, gc: { enabled: true, backupDays: 30, quarantineDays: 30 } },
@@ -1964,8 +1897,8 @@ test('P2-GC: строка «К уборке: N» и кнопка «Убрать 
   }
   exported.__test.setHostState(withGc)
   const nodes = walk(resolveNode(main.component({})))
-  const storage = nodes.find((node) => node.type === 'section' && textOf(node).includes('Автоматизация и вложения'))
-  assert.ok(storage, 'карточка «Автоматизация и вложения»')
+  const storage = nodes.find((node) => node.type === 'section' && textOf(node).includes('Убрать старые бэкапы и кэши'))
+  assert.ok(storage, 'карточка «Убрать старые бэкапы и кэши»')
   const storageNodes = walk(storage)
   const line = storageNodes.find((node) => node.props?.className === 'dshs-gc-line')
   assert.ok(line, 'строка GC есть')
@@ -1982,10 +1915,10 @@ test('P2-GC: строка «К уборке: N» и кнопка «Убрать 
     gc: { ...withGc.gc, candidates: 0, files: 0, bytes: 0 },
   })
   const emptyNodes = walk(resolveNode(main.component({})))
-  const emptyStorage = emptyNodes.find((node) => node.type === 'section' && textOf(node).includes('Автоматизация и вложения'))
+  const emptyStorage = emptyNodes.find((node) => node.type === 'section' && textOf(node).includes('Убрать старые бэкапы и кэши'))
   const emptyNodesAll = walk(emptyStorage)
   const emptyLine = emptyNodesAll.find((node) => node.props?.className === 'dshs-gc-line')
-  assert.match(textOf(emptyLine), /Старых бэкапов и карантина нет/, 'пустое состояние объяснено')
+  assert.match(textOf(emptyLine), /Старых бэкапов и безопасных кэшей нет/, 'пустое состояние объяснено')
   const emptyButton = emptyNodesAll.find((node) => node.type === 'button' && textOf(node).trim() === 'Убрать старые бэкапы')
   assert.equal(emptyButton.props.disabled, true, 'без кандидатов кнопка disabled')
 
@@ -1996,9 +1929,9 @@ test('P2-GC: строка «К уборке: N» и кнопка «Убрать 
     gc: { ...withGc.gc, enabled: false },
   })
   const offNodes = walk(resolveNode(main.component({})))
-  const offStorage = offNodes.find((node) => node.type === 'section' && textOf(node).includes('Автоматизация и вложения'))
+  const offStorage = offNodes.find((node) => node.type === 'section' && textOf(node).includes('Убрать старые бэкапы и кэши'))
   const offLine = walk(offStorage).find((node) => node.props?.className === 'dshs-gc-line')
-  assert.match(textOf(offLine), /уборка старых бэкапов выключена/i, 'выключение объяснено')
+  assert.match(textOf(offLine), /уборка старых бэкапов и кэшей выключена/i, 'выключение объяснено')
   exported.__test.setHostState(readyState)
 })
 
@@ -2077,13 +2010,16 @@ test('ручной обмен: cancelRun без активного запрос�
 })
 
 // ---- удаление файлов сессии: честные тексты во всех локалях -----------------
-test('удаление файлов: созданные удаляются в карантин, изменённые — защищены', () => {
+test('удаление файлов: только opt-in «без копии», изменённые — защищены', () => {
   // Тексты живут в 8 словарях delete-plugin.mjs; проверяем bundle, чтобы
   // поймать и потерю ключа, и откат на старый пугающий вариант.
   assert.ok(source.includes('files.risk'), 'ключ files.risk есть в сборке')
   assert.ok(source.includes('files.protected'), 'ключ files.protected есть в сборке')
-  assert.match(source, /копия сохранится в карантине|backup is kept in quarantine/i,
-    'текст про карантин вместо «восстановить нельзя»')
+  assert.match(source, /Также удалить файлы, созданные этой сессией, без копии/, 'чекбокс — явный opt-in удаления файлов без копии')
+  assert.match(source, /без копии — восстановить их будет нельзя|without a copy and cannot be recovered/i,
+    'текст честно предупреждает: копии не будет, восстановить нельзя')
+  assert.equal(source.includes('копия сохранится в карантине') || source.includes('backup is kept in quarantine'), false,
+    'старого текста про карантин больше нет')
   assert.match(source, /Созданные файлы будут удалены с диска/, 'русский текст про созданные файлы')
   assert.match(source, /Изменённые существующие файлы \(\{count\}\) не удаляются/, 'русский текст про защищённые файлы')
   assert.match(source, /Existing modified files \(\{count\}\) are left in place/, 'английский текст про защищённые файлы')

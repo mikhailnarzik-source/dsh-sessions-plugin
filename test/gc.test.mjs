@@ -544,5 +544,5 @@ test('клиент: маршрут /api/dsh-sync/gc и кнопка «Убрат
   assert.ok(artifact.includes('Убрать старые бэкапы'), 'кнопка «Убрать старые бэкапы»')
   assert.ok(artifact.includes('dshs-gc-line'), 'строка статуса GC')
   assert.ok(artifact.includes('data-gc-count'), 'счётчик GC в data-атрибуте')
-  assert.ok(artifact.includes('Старые бэкапы и карантин'), 'подпись блока в «Хранилище»')
+  assert.ok(artifact.includes('Старые бэкапы и кэши'), 'новая подпись блока без карантина')
 })

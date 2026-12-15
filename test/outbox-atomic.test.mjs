@@ -110,7 +110,7 @@ test('A8: лимит — сначала вытесняются самые ста
     op('delete', { ids: ['d2'] }, T0 + 2_000),
     op('push', { action: 'push' }, T0 + 3_000),
     op('mode', { ids: ['s1'], mode: 'local' }, T0 + 4_000),
-    op('restore', { ids: ['s2'] }, T0 + 5_000),
+    op('mode', { ids: ['s2'], mode: 'cloud' }, T0 + 5_000),
     op('delete', { ids: ['d3'] }, T0 + 6_000),
   ]
   const now = T0 + 60_000
@@ -149,10 +149,10 @@ test('A8: если незащищённых не хватает, push вытес
 
 test('A8: mergeOutbox сохраняет порядок «старые раньше» и отбрасывает мусор', () => {
   const merged = mergeOutbox([
-    op('restore', { ids: ['s2'] }, T0 + 2_000),
+    op('mode', { ids: ['s2'], mode: 'cloud' }, T0 + 2_000),
     { type: 'неизвестный', payload: {} },
     null,
-    op('restore', { ids: ['s1'] }, T0 + 1_000),
+    op('mode', { ids: ['s1'], mode: 'local' }, T0 + 1_000),
   ])
   assert.deepEqual(merged.map((entry) => entry.payload.ids[0]), ['s1', 's2'])
 })
@@ -367,8 +367,8 @@ test('A8: история вытеснений ограничена, total нак
     const limit = 2
     for (let index = 0; index < 12; index += 1) {
       await enqueueOutbox(home, {
-        type: 'restore',
-        payload: { ids: [`session-${index}`] },
+        type: 'mode',
+        payload: { ids: [`session-${index}`], mode: 'local' },
         error: 'офлайн',
         limit,
       })

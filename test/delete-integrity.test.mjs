@@ -20,6 +20,7 @@ import { defaultConfig, saveConfig } from '../lib/config.mjs'
 import { withMirrorLock } from '../lib/mirror-write.mjs'
 import { LOG_NAME, localSessionDir } from '../lib/store.mjs'
 import { readTombstones } from '../lib/tombstones.mjs'
+import { readDeletionLedger } from '../lib/deletion-ledger.mjs'
 import { pull } from '../lib/sync.mjs'
 
 function sessionLog(projectPath, id) {
@@ -146,7 +147,7 @@ async function withLockWait(ms, run) {
   }
 }
 
-test('delete: backend=folder без remote — метка пишется, pull не возвращает сессию', async () => {
+test('delete: backend=folder без remote — ledger пишется, pull не возвращает сессию', async () => {
   const env = await makeEnvironment()
   try {
     await withRoutes(env, async ({ call }) => {
@@ -156,11 +157,12 @@ test('delete: backend=folder без remote — метка пишется, pull �
       assert.equal(deleted.body.markedInMirror, true, 'метка записана без remote (folder-бэкенд)')
       assert.equal(existsSync(env.logDir), false, 'локальная сессия удалена')
 
-      const tombstones = await readTombstones(env.mirror)
-      const mark = tombstones.sessions[env.sessionId]
-      assert.ok(mark, 'tombstones.json создан')
-      assert.equal(mark.reason, 'manual')
-      assert.equal(mark.by, 'owner')
+      const ledger = await readDeletionLedger({ home: env.home, repoDir: env.mirror })
+      assert.equal(ledger.ok, true)
+      const entry = ledger.entries.get(env.sessionId.replace(/^session-/, ''))
+      assert.ok(entry, 'запись ledger создана')
+      assert.equal(entry.r, 'user')
+      assert.equal(existsSync(join(env.mirror, 'tombstones.json')), false, 'tombstones не создаются')
     })
 
     // Следующий pull не возвращает удалённую сессию.
@@ -172,18 +174,17 @@ test('delete: backend=folder без remote — метка пишется, pull �
   }
 })
 
-test('delete: конкурентный pull с fetch+reset не теряет метку (общий mirror-lock)', async () => {
+test('delete: конкурентный pull с fetch+reset не теряет ledger (общий mirror-lock)', async () => {
   const env = await makeEnvironment()
   try {
     await withLockWait(5000, async () => {
       // «pull» под тем же локом: читает метки, «ходит в сеть», затем делает
       // fetch+reset (затирает рабочее дерево зеркала) и отпускает лок.
       const pullSimulation = withMirrorLock(env.home, 'sync-host', async () => {
-        const before = await readTombstones(env.mirror)
         await sleep(250)
-        // reset --hard: рабочее дерево приводится к состоянию remote.
-        await rm(join(env.mirror, 'tombstones.json'), { force: true })
-        return before
+        // reset --hard: рабочее дерево приводится к состоянию remote (в т.ч.
+        // сброс каталога deletions) — но только пока лок ещё у нас.
+        await rm(join(env.mirror, 'deletions'), { recursive: true, force: true })
       })
       await sleep(30)
       await withRoutes(env, async ({ call }) => {
@@ -193,8 +194,8 @@ test('delete: конкурентный pull с fetch+reset не теряет м�
         assert.equal(deleted.body.mirrorBusy, undefined)
       })
       await pullSimulation
-      const tombstones = await readTombstones(env.mirror)
-      assert.ok(tombstones.sessions[env.sessionId], 'метка жива после конкурентного reset')
+      const ledger = await readDeletionLedger({ home: env.home, repoDir: env.mirror })
+      assert.ok(ledger.entries.get(env.sessionId.replace(/^session-/, '')), 'ledger жив после конкурентного reset')
     })
   } finally {
     await rm(env.root, { recursive: true, force: true })
@@ -219,33 +220,34 @@ test('delete: занятый лок — 409 и ничего не удалено 
         assert.equal(existsSync(env.logDir), true, 'локальная сессия не удалена')
       })
       await holder
-      const tombstones = await readTombstones(env.mirror)
-      assert.equal(tombstones.sessions[env.sessionId], undefined, 'метка не записана без лока')
+      const ledger = await readDeletionLedger({ home: env.home, repoDir: env.mirror })
+      assert.equal(ledger.entries.get(env.sessionId.replace(/^session-/, '')), undefined, 'ledger не записан без лока')
     })
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }
 })
 
-test('delete: битый tombstones.json не перезаписывается, ответ объясняет причину', async () => {
+test('delete: битый ledger — fail-closed, ничего не удалено и файл не перезаписан', async () => {
   const env = await makeEnvironment()
   try {
-    const broken = '{"version":2,"sessions":{"session-x":'
-    await writeFile(join(env.mirror, 'tombstones.json'), broken, 'utf8')
+    const broken = '{"v":1,"id":"x"'
+    await mkdir(join(env.mirror, 'deletions'), { recursive: true })
+    const ledgerFile = join(env.mirror, 'deletions', 'device-delete.jsonl')
+    await writeFile(ledgerFile, broken, 'utf8')
     await withRoutes(env, async ({ call }) => {
       const deleted = await call('/api/session-delete/delete', { sessionId: env.sessionId, confirm: 'delete' })
-      assert.equal(deleted.status, 200)
-      assert.equal(deleted.body.ok, true)
-      assert.equal(deleted.body.markedInMirror, false)
-      assert.match(String(deleted.body.mirrorMessage), /повреждён/)
-      assert.equal(await readFile(join(env.mirror, 'tombstones.json'), 'utf8'), broken, 'битый файл не тронут')
+      assert.equal(deleted.body.ok, false)
+      assert.equal(deleted.body.code, 'ledger/corrupt')
+      assert.equal(existsSync(env.logDir), true, 'сессия не удалена при битом ledger')
+      assert.equal(await readFile(ledgerFile, 'utf8'), broken, 'битый файл не тронут')
     })
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }
 })
 
-test('deleteFiles: удаляются только созданные файлы, изменённые исходники остаются (и есть бэкап)', async () => {
+test('deleteFiles: удаляются только созданные файлы, изменённые исходники остаются (без бэкапа)', async () => {
   const env = await makeEnvironment([
     toolCall('c1', 'write', { file_path: 'new.txt', content: 'created by session' }),
     toolResult('c1', writeResult('created')),
@@ -293,12 +295,7 @@ test('deleteFiles: удаляются только созданные файлы
 
       assert.equal(deleted.body.projectFilesDeleted, 2)
       assert.equal(deleted.body.projectFilesProtected, 2)
-      assert.ok(existsSync(deleted.body.projectFilesBackup), 'каталог бэкапа создан')
-      assert.equal(
-        await readFile(join(deleted.body.projectFilesBackup, 'new.txt'), 'utf8'),
-        'created by session',
-        'копия удалённого файла сохранена',
-      )
+      assert.equal(deleted.body.projectFilesBackup, undefined, 'резервная копия удалённых файлов не создаётся')
     })
   } finally {
     await rm(env.root, { recursive: true, force: true })
@@ -309,11 +306,13 @@ test('delete: любая запись в зеркало идёт через mirr
   const source = await readFile(new URL('../delete/index.js', import.meta.url), 'utf8')
   assert.match(source, /import \{ withMirrorLock \} from '\.\.\/lib\/mirror-write\.mjs'/)
   assert.match(source, /withMirrorLock\(home, 'session-delete'/)
-  assert.match(source, /markDeletedInMirrorUnlocked/)
+  assert.match(source, /markDeletedInMirror/)
   // Сырых вызовов записи/чтения мимо лока в функции пометки быть не должно:
-  // единственная запись — через writeTombstones внутри *_Unlocked под локом.
-  const unlockedStart = source.indexOf('async function markDeletedInMirrorUnlocked')
-  assert.ok(unlockedStart > 0)
-  const unlockedBody = source.slice(unlockedStart, source.indexOf('\nasync function handleDelete'))
-  assert.match(unlockedBody, /writeTombstones\(config\.repoDir, tombstones, \{ home \}\)/)
+  // ledger пишется внутри markDeletedInMirror под общим локом.
+  assert.doesNotMatch(source, /writeTombstones\(/)
+  const markStart = source.indexOf('async function markDeletedInMirror(')
+  assert.ok(markStart > 0)
+  const markBody = source.slice(markStart, source.indexOf('\nasync function handleDelete'))
+  assert.match(markBody, /appendDeletion\(/)
+  assert.match(markBody, /withMirrorLock\(home, 'session-delete'/)
 })

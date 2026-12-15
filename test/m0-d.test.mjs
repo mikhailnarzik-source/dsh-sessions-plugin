@@ -62,6 +62,7 @@ function fakeWebdav(options = {}) {
   const dirs = new Set(['/dsh-sync'])
   const calls = []
   const supportMove = options.move !== false
+  const supportDelete = options.delete !== false
   const supportInfinity = options.infinity !== false
   let moves = 0
 
@@ -151,6 +152,8 @@ function fakeWebdav(options = {}) {
     }
 
     if (method === 'DELETE') {
+      // 405, а не 503: 503 общий HTTP-слой повторяет с паузами (rate limit).
+      if (!supportDelete) return new Response('delete not supported', { status: 405 })
       files.delete(target)
       return new Response(null, { status: 204 })
     }
@@ -391,7 +394,7 @@ test('lightProbe: depth infinity не поддержан — пошаговый 
   }
 })
 
-test('remove: облачная копия уходит в карантин .trash', async () => {
+test('remove: облачная копия удаляется жёстким DELETE, без облачного .trash', async () => {
   const disk = fakeWebdav()
   globalThis.fetch = disk.handler
   try {
@@ -404,13 +407,14 @@ test('remove: облачная копия уходит в карантин .tras
       const result = await backend.remove(rel)
       assert.equal(result.ok, true)
       assert.equal(result.removed, true)
-      assert.equal(result.quarantined, true)
+      assert.equal(result.quarantined, false)
+      assert.equal(result.deleted, true)
       assert.equal(result.queued, false)
       assert.equal(disk.files.has(`/dsh-sync/${rel}`), false, 'исходный файл убран')
       const trash = [...disk.files.keys()].filter(path => path.startsWith('/dsh-sync/.trash/'))
-      assert.equal(trash.length, 1, 'копия лежит в карантине')
-      assert.ok(trash[0].endsWith(`/${rel}`), 'в карантине тот же относительный путь')
-      assert.equal(disk.moves, 1)
+      assert.equal(trash.length, 0, 'облачный карантин .trash не создаётся')
+      assert.equal(disk.moves, 0, 'MOVE больше не используется')
+      assert.ok(disk.calls.some(call => call.method === 'DELETE'), 'вызван DELETE')
       const queue = await readRemoveQueue(repoDir)
       assert.deepEqual(queue.operations, [], 'очередь не нужна — удалили сразу')
     })
@@ -419,8 +423,8 @@ test('remove: облачная копия уходит в карантин .tras
   }
 })
 
-test('remove: MOVE не поддержан — операция встаёт в очередь, синхронизация не падает', async () => {
-  const disk = fakeWebdav({ move: false })
+test('remove: DELETE не поддержан — операция встаёт в очередь, синхронизация не падает', async () => {
+  const disk = fakeWebdav({ delete: false })
   globalThis.fetch = disk.handler
   try {
     await withTempDir(async (root) => {
@@ -433,7 +437,7 @@ test('remove: MOVE не поддержан — операция встаёт в 
       assert.equal(result.ok, true, 'наружу не ошибка')
       assert.equal(result.queued, true)
       assert.equal(result.quarantined, false)
-      assert.match(result.reason, /MOVE/)
+      assert.match(result.reason, /DELETE/)
       const queue = await readRemoveQueue(repoDir)
       assert.equal(queue.operations.length, 1)
       assert.equal(queue.operations[0].path, rel)

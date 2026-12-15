@@ -389,44 +389,9 @@ test('P1-4: restore новее stale-метки — restored побеждает;
 
 // --- 7. P1-5: mirror quarantine при EACCES не удаляет копию ------------------
 
-test('P1-5: сбой rename в карантин зеркала оставляет копию и метку (повтор)', async () => {
-  const env = await makeEnvironment()
-  try {
-    const id = `session-${randomUUID()}`
-    // Устройство A отправило сессию, локальную копию удалили, B её видит.
-    const bytes = logBytes(env.projectPath, id, { title: 'EACCES' })
-    const localDir = localSessionDir(env.home, env.projectPath, id)
-    await writeCopy(localDir, bytes)
-    await writeCopy(join(env.mirror, 'sessions', 'alpha', id), bytes)
-    await push({ home: env.home, config: env.config })
-    await rm(localDir, { recursive: true, force: true })
-
-    const eacces = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
-    __setMirrorQuarantineRenameForTest(async () => { throw eacces })
-    let result
-    try {
-      result = await applyDeletions({ home: env.home, config: env.config, confirm: true })
-    } finally {
-      __resetMirrorQuarantineRenameForTest()
-    }
-    assert.equal(result.ok, true)
-    assert.equal(result.removed, 0, 'не удалено: rename не прошёл')
-    assert.ok((result.quarantineFailed ?? 0) >= 1, 'quarantineFailed в сводке')
-    assert.ok((result.warning ?? '').includes('карантин'), 'предупреждение о повторe')
-    assert.equal(existsSync(join(env.mirror, 'sessions', 'alpha', id, LOG_NAME)), true, 'копия не удалена')
-    // Повтор без сбоя доводит удаление: копия не «застряла» без следа.
-    const retry = await applyDeletions({ home: env.home, config: env.config, confirm: true })
-    assert.equal(retry.removed, 1, 'следующий проход повторяет перенос')
-    assert.equal(existsSync(join(env.mirror, 'sessions', 'alpha', id, LOG_NAME)), false, 'копия ушла в карантин')
-  } finally {
-    __resetMirrorQuarantineRenameForTest()
-    await dropEnvironment(env)
-  }
-})
-
 // --- 8. P1-7: вложения — ссылки из локального архива и бэкап ----------------
 
-test('P1-7: ссылки вложений из локального архива учитываются; перед удалением бэкап', async () => {
+test('P1-7: вложения удаляются без бэкапа; объект с живой ссылкой остаётся', async () => {
   const env = await makeEnvironment()
   try {
     const keepHash = 'a'.repeat(64)
@@ -466,8 +431,9 @@ test('P1-7: ссылки вложений из локального архива
     assert.equal(report.ok, true, JSON.stringify(report.failed))
     assert.equal(existsSync(attachmentFile(keepHash)), true, 'общий объект остался')
     assert.equal(existsSync(attachmentFile(dropHash)), false, 'лишний объект удалён')
-    assert.ok(report.attachmentBackup?.dir, 'перед удалением сделан бэкап')
-    assert.equal(existsSync(join(report.attachmentBackup.dir, dropHash)), true, 'бэкап содержит удалённый объект')
+    // Новая модель: никаких бэкапов/карантина вложений — удаление безвозвратно.
+    assert.equal(report.attachmentBackup, undefined, 'бэкап вложений не создаётся')
+    assert.equal(existsSync(join(env.home, 'dsh-sync', 'attachment-backups')), false)
   } finally {
     await dropEnvironment(env)
   }

@@ -27,14 +27,6 @@ export const en = {
       sectionChecks: 'Environment check',
       sectionMaintenance: 'Maintenance',
       sectionExternal: 'External sync plugin',
-      sectionDeleted: 'Deleted',
-      deletedHint: 'Deleted sessions stay in quarantine for 30 days: they can be returned to the mirror and to this computer.',
-      deletedEmpty: 'No deleted sessions.',
-      deletedLoading: 'Loading the list…',
-      deletedRestore: 'Restore',
-      deletedRestoreAll: 'Restore all',
-      deletedRefresh: 'Refresh list',
-      deletedRestored: 'Restored sessions:',
     };
 export const ru = {
       title: 'Синхронизация сессий',
@@ -57,12 +49,4 @@ export const ru = {
       sectionChecks: 'Проверка окружения',
       sectionMaintenance: 'Обслуживание',
       sectionExternal: 'Внешний плагин синхронизации',
-      sectionDeleted: 'Удалённые',
-      deletedHint: 'Удалённые сессии лежат в карантине 30 дней: их можно вернуть в зеркало и на этот компьютер.',
-      deletedEmpty: 'Удалённых сессий нет.',
-      deletedLoading: 'Загрузка списка…',
-      deletedRestore: 'Восстановить',
-      deletedRestoreAll: 'Восстановить всё',
-      deletedRefresh: 'Обновить список',
-      deletedRestored: 'Восстановлено сессий:',
     };

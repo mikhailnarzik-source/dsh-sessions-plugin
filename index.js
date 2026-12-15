@@ -41,6 +41,7 @@ import {
   collectDeleteEverywherePlan,
   collectSecondaryPrunePlan,
 } from './lib/delete-everywhere.mjs'
+import { planPermanentDelete } from './lib/permanent-delete.mjs'
 import { deriveSubagentTitles, resolveSessionTitle, resolveTombstoneTitle } from './lib/titles.mjs'
 import { acceptRemoteVersion, collectDuplicateGroups, createForkFromRemote, quarantineDuplicates, quarantineSessionCopies } from './lib/sync.mjs'
 import {
@@ -5046,7 +5047,7 @@ async function runDeleteEverywhereAction(ctx, payload = {}) {
     }
   }
   if (payload.confirm !== true) {
-    const plan = await collectDeleteEverywherePlan({ home, config, ids })
+    const plan = await planPermanentDelete({ home, config, ids, deviceId: config.deviceId, project: payload.project })
     return {
       status: 200,
       body: {
@@ -5056,6 +5057,9 @@ async function runDeleteEverywhereAction(ctx, payload = {}) {
         readOnly: true,
         message: 'проверка: ничего не изменено — это план, а не действие',
         plan,
+        planId: plan.planId,
+        expiresAt: plan.expiresAt,
+        layers: plan.layers,
       },
     }
   }
@@ -5064,17 +5068,24 @@ async function runDeleteEverywhereAction(ctx, payload = {}) {
     config,
     ids,
     confirm: true,
+    planId: typeof payload.planId === 'string' ? payload.planId : undefined,
+    // Панельный/CLI-путь обязан подтвердить свежий план (TTL 10 минут).
+    requirePlanId: true,
+    failOnLocked: true,
+    jobId: typeof payload.jobId === 'string' ? payload.jobId : undefined,
     // По умолчанию чистим только копии хранилищ: durable-сессию удаляет панель.
     skipLocal: payload.includeLocal !== true,
     writeTombstones: payload.writeTombstones === true,
     syncMirror: payload.syncMirror === true,
-    attachmentCandidates: Array.isArray(payload.attachmentCandidates) ? payload.attachmentCandidates : [],
+    // attachmentCandidates из HTTP игнорируются: только серверный скан логов.
     deviceId: config.deviceId,
     by: 'owner',
     ...(typeof payload.project === 'string' && payload.project.trim() !== '' ? { project: payload.project.trim() } : {}),
   })
   if (report.busy === true) return { status: 409, body: mirrorBusyBody(report, { action: 'delete-everywhere' }) }
-  if (report.code === 'confirm-required') return { status: 409, body: report }
+  if (report.code === 'confirm-required' || report.code === 'delete/plan-invalid' || report.code === 'delete/local-only-disabled' || report.code === 'delete/session-locked' || report.code === 'ledger/corrupt' || report.code === 'mirror/busy') {
+    return { status: report.status ?? 409, body: report }
+  }
   return { status: 200, body: report }
 }
 
@@ -6438,7 +6449,26 @@ export function apply(ctx) {
         ? await applyGc({ home, ...settings })
         : await planGc({ home, ...settings })
       if (apply) invalidateStateSnapshot()
-      return json({ ok: true, applied: apply, ...result })
+      // Единый контракт ответов безвозвратного удаления для UI: GC трогает
+      // только локальные старые бэкапы/карантин, ledger не меняет.
+      const layers = {
+        ledger: { status: 'skipped' },
+        local: { status: apply ? 'done' : 'pending', count: Number(result.removed) || 0 },
+        mirror: { status: 'skipped' },
+        primary: { status: 'skipped' },
+        secondary: { status: 'skipped' },
+        attachments: { status: 'skipped' },
+        history: { status: 'skipped' },
+      }
+      return json({
+        ok: true,
+        applied: apply,
+        ...result,
+        layers,
+        overall: apply ? 'done' : 'planned',
+        jobId: '',
+        alreadyDeleted: apply ? (Number(result.removed) || 0) === 0 : false,
+      })
     } catch (error) {
       return json({
         ok: false,
@@ -6840,7 +6870,9 @@ return json(failed, 500)
       const result = await runPrune(ctx, payload)
       const status = result?.busy === true
         ? 409
-        : result?.code === 'confirm-required' ? 409 : result?.ok === false ? 500 : 200
+        : ['confirm-required', 'delete/local-only-disabled', 'delete/session-locked', 'delete/plan-invalid', 'ledger/corrupt', 'restore/removed'].includes(result?.code)
+          ? 409
+          : result?.ok === false ? 500 : 200
       return json(result, status)
     } catch (error) {
       return json({ ok: false, message: error instanceof Error ? error.message : String(error) }, 500)
@@ -6898,6 +6930,13 @@ return json(failed, 500)
   // «Удалённые»: список надгробий зеркала — что, когда, кем и почему удалено,
   // сколько дней осталось до конца 30-дневного карантина.
   route('tombstones', TOMBSTONES_PATH, async () => {
+    // Модель «Удалённых» и восстановления отменена: удаление безвозвратно.
+    return json({
+      ok: false,
+      code: 'restore/removed',
+      message: 'список «Удалённые» и восстановление удалены: сессии удаляются безвозвратно',
+    }, 410)
+    /* istanbul ignore next */
     try {
       const home = dshHome()
       const config = await loadConfig(home)
@@ -6999,6 +7038,12 @@ return json(failed, 500)
   // Восстановление: снять надгробие (пометить restored), вернуть карантинную
   // копию зеркала и локальную копию из архива, затем закоммитить зеркало.
   route('restore', RESTORE_PATH, async (request) => {
+    return json({
+      ok: false,
+      code: 'restore/removed',
+      message: 'восстановление удалённых сессий недоступно: удаление безвозвратно',
+    }, 410)
+    /* istanbul ignore next */
     try {
       const result = await restoreSessions(ctx, await body(request))
       return json(result.body, result.status)

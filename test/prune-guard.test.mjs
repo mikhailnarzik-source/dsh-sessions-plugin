@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { defaultConfig, saveConfig } from '../lib/config.mjs'
 import { localSessionDir, splitLog } from '../lib/store.mjs'
 import { applyDeletions, pull, push } from '../lib/sync.mjs'
+import { encodeSegment } from '../lib/format.mjs'
 import { recordRun, readHistory } from '../lib/history.mjs'
 
 // --- helpers ---------------------------------------------------------------
@@ -54,7 +55,7 @@ const mirrorSessionDir = (config, projectId, id) => join(config.repoDir, 'sessio
 
 // --- порог и карантин ------------------------------------------------------
 
-test('пачка больше 5 удалений не удаляется push, подтверждённая уходит в карантин', async () => {
+test('пачка больше 5 удалений не удаляется push, подтверждённая удаляется безвозвратно через ledger', async () => {
   const env = await makeEnvironment()
   try {
     const ids = []
@@ -80,12 +81,16 @@ test('пачка больше 5 удалений не удаляется push, �
     const confirmed = await applyDeletions({ home: env.home, config: env.config, confirm: true })
     assert.equal(confirmed.removed, 7)
     assert.equal(confirmed.removedIds.length, 7)
-    assert.equal(confirmed.removedReason, 'удалено локально')
+    assert.equal(confirmed.overall, 'done')
+    const { readDeletionLedger } = await import('../lib/deletion-ledger.mjs')
+    const ledger = await readDeletionLedger({ home: env.home, repoDir: env.config.repoDir })
+    assert.equal(ledger.ok, true)
     for (const id of ids) {
       assert.equal(existsSync(join(mirrorSessionDir(env.config, 'alpha', id), 'session.v4.jsonl.zstd')), false, 'живая копия удалена')
-      assert.equal(existsSync(join(env.config.repoDir, 'sessions', 'alpha', '_deleted', id, 'session.v4.jsonl.zstd')), true, 'карантин на месте')
-      assert.equal(existsSync(join(env.config.repoDir, 'sessions', 'alpha', '_deleted', id, 'deleted-at.json')), true, 'отметка времени карантина')
+      assert.equal(existsSync(join(env.config.repoDir, 'sessions', 'alpha', '_deleted', id)), false, 'карантина нет')
+      assert.equal(ledger.ids.has(id.replace(/^session-/, '')), true, 'id в ledger')
     }
+    assert.equal(existsSync(join(env.config.repoDir, 'tombstones.json')), false, 'tombstones не создаются')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }
@@ -121,7 +126,7 @@ test('одно удаление из десяти ждёт подтвержде�
   }
 })
 
-test('карантин вычищается через 30 дней', async () => {
+test('после удаления не остаётся карантина, и повторный push не воскрешает сессию', async () => {
   const env = await makeEnvironment()
   try {
     const id = `session-${randomUUID()}`
@@ -130,14 +135,11 @@ test('карантин вычищается через 30 дней', async () =>
     await rm(localSessionDir(env.home, env.projectPath, id), { recursive: true, force: true })
     await applyDeletions({ home: env.home, config: env.config, confirm: true })
     const quarantine = join(env.config.repoDir, 'sessions', 'alpha', '_deleted', id)
-    assert.equal(existsSync(quarantine), true, 'карантин создан')
-
-    // Состариваем запись: 40 дней назад.
-    const old = new Date(Date.now() - 40 * 24 * 60 * 60_000).toISOString()
-    await writeFile(join(quarantine, 'deleted-at.json'), `${JSON.stringify({ at: old, reason: 'удалено локально' })}\n`, 'utf8')
-
-    await push({ home: env.home, config: env.config })
-    assert.equal(existsSync(quarantine), false, 'запись старше 30 дней вычищена')
+    assert.equal(existsSync(quarantine), false, 'карантин не создаётся')
+    assert.equal(existsSync(join(env.config.repoDir, 'sessions', 'alpha', encodeSegment(id))), false, 'живой копии нет')
+    const again = await push({ home: env.home, config: env.config })
+    assert.equal(again.removed, 0)
+    assert.equal(existsSync(join(env.config.repoDir, 'sessions', 'alpha', encodeSegment(id))), false, 'push не воскресил сессию')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }
@@ -223,7 +225,7 @@ test('зеркало нового формата не отдаётся стар�
     const id = `session-${randomUUID()}`
     await writeFile(
       join(env.config.repoDir, 'projects.json'),
-      `${JSON.stringify({ version: 1, projects: {}, dsh: { version: '9.9.9', format: 5 } }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, projects: {}, dsh: { version: '9.9.9', format: 6 } }, null, 2)}\n`,
       'utf8',
     )
     await writeSession(env.home, env.projectPath, id, makeLog(headerFor(env.projectPath, id), [{ seq: 0 }]))
@@ -238,7 +240,7 @@ test('зеркало нового формата не отдаётся стар�
     assert.equal(existsSync(join(mirrorSessionDir(env.config, 'alpha', id), 'session.v4.jsonl.zstd')), false, 'в новое зеркало ничего не записано')
 
     const meta = JSON.parse(await readFile(join(env.config.repoDir, 'projects.json'), 'utf8'))
-    assert.equal(meta.dsh.format, 5, 'отметка формата не понижена')
+    assert.equal(meta.dsh.format, 6, 'отметка формата не понижена')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }
@@ -352,15 +354,18 @@ test('удаление родителя с субагентами предупр
     assert.equal(childSidecar.parent, parentId)
     assert.deepEqual(childSidecar.children, [])
 
-    // Удаляем родителя: предупреждение о субагентах, карантин родителя.
+    // Удаляем родителя: группа удаляется безвозвратно, ledger получает user/cascade.
     await rm(localSessionDir(env.home, env.projectPath, parentId), { recursive: true, force: true })
     const result = await applyDeletions({ home: env.home, config: env.config, confirm: true })
-    assert.equal(result.removed, 1)
-    assert.deepEqual(result.removedIds, [parentId])
-    assert.deepEqual(result.parentWithChildren, [childId])
-    assert.match(result.warning ?? '', /родитель с субагентами/)
-    assert.equal(existsSync(join(env.config.repoDir, 'sessions', 'alpha', '_deleted', parentId)), true, 'родитель в карантине')
-    assert.equal(existsSync(join(mirrorSessionDir(env.config, 'alpha', childId), 'session.v4.jsonl.zstd')), true, 'ребёнок остался в зеркале')
+    assert.equal(result.removed, 2)
+    assert.deepEqual([...result.removedIds].sort(), [parentId, childId].sort())
+    const { readDeletionLedger } = await import('../lib/deletion-ledger.mjs')
+    const ledger = await readDeletionLedger({ home: env.home, repoDir: env.config.repoDir })
+    assert.equal(ledger.entries.get(parentId.replace(/^session-/, ''))?.r, 'user')
+    assert.equal(ledger.entries.get(childId.replace(/^session-/, ''))?.r, 'cascade')
+    assert.equal(existsSync(join(env.config.repoDir, 'sessions', 'alpha', '_deleted')), false, 'карантина нет')
+    assert.equal(existsSync(mirrorSessionDir(env.config, 'alpha', parentId)), false, 'родитель удалён')
+    assert.equal(existsSync(mirrorSessionDir(env.config, 'alpha', childId)), false, 'ребёнок удалён вместе с родителем')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }

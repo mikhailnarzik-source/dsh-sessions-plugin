@@ -7,7 +7,7 @@
  * браузер не попадают.
  *
  * Исходники: src/client/{constants,api,format,locale,styles,icons,primitives,
- * labels,store,sessions,rules,deleted,delete-plugin,profile,sync-card,modes,
+ * labels,store,sessions,rules,delete-plugin,profile,sync-card,modes,
  * runtime,shell,sections,test-api}.mjs. index.mjs — только loader, сборка
  * фабрик, регистрации слотов и экспорт __test; client.js не править вручную.
  */
@@ -78,10 +78,10 @@ window.__ModuleLoader__.load({
       // headless-тесты могли отрисовать его без настоящего слота.
       footerActions: null,
     };
-    // Базовые слои: стили и тема, store, сессии, профиль, правила, «Удалённые»,
+    // Базовые слои: стили и тема, store, сессии, профиль, правила,
     // режимы, встроенный плагин удаления и действия страницы (вне ctx).
     const runtime = makeRuntime({ h, React, createPortal, require });
-    const { S, store, labels, sessions, profile, rules, deleted, modes, deleteClient, icons, actions } = runtime;
+    const { S, store, labels, sessions, profile, rules, modes, deleteClient, icons, actions } = runtime;
     const { CollapsedItem } = runtime;
 
     function apply(ctx) {
@@ -115,7 +115,6 @@ window.__ModuleLoader__.load({
           const tick = async () => {
             if (stopped) return;
             await actions.refresh();
-            void sessions.refreshTombstones(true);
             if (stopped) return;
             timer = setTimeout(() => void tick(), 30_000);
             timer?.unref?.();
@@ -149,12 +148,10 @@ window.__ModuleLoader__.load({
         CollapsedItem,
         useSnapshot: store.useSnapshot,
         themeScheme: runtime.themeScheme,
-        refreshTombstones: sessions.refreshTombstones,
         lastErrorLine: sessions.lastErrorLine,
         outboxCount: sessions.outboxCount,
         SessionGroupsCounter: sessions.SessionGroupsCounter,
         ProfileLayerSection: profile.ProfileLayerSection,
-        DeletedSection: deleted.DeletedSection,
         SessionModesSection: modes.SessionModesSection,
         SessionRulesPanel: rules.SessionRulesPanel,
         Card: shell.Card,

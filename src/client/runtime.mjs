@@ -1,6 +1,6 @@
 /**
  * Базовые слои клиента: тема и стили, store, сессии, профиль, правила,
- * «Удалённые», режимы, встроенный плагин удаления и действия страницы.
+ * Режимы, встроенный плагин удаления и действия страницы.
  *
  * Часть браузерной половины dsh-sessions (Task 6, фаза 5). Фабрика makeRuntime
  * получает React/h/createPortal и loader-require из index.mjs; действия
@@ -19,7 +19,6 @@ import { makeLabels } from './labels.mjs';
 import { makeSessions } from './sessions.mjs';
 import { makeProfile } from './profile.mjs';
 import { makeRules } from './rules.mjs';
-import { makeDeleted } from './deleted.mjs';
 import { makeModes } from './modes.mjs';
 import { createDeletePlugin } from './delete-plugin.mjs';
 
@@ -27,7 +26,7 @@ import { createDeletePlugin } from './delete-plugin.mjs';
  * Действия страницы и карточки: чтение /state, сохранение настроек, запуск
  * синхронизации и шаги онбординга. Маршруты — host-части /api/dsh-sync/*.
  */
-function makeActions({ publish, store, refreshSessionStates, refreshTombstones }) {
+function makeActions({ publish, store, refreshSessionStates }) {
       /**
        * Активный ручной обмен: позволяет отменить ОЖИДАНИЕ ответа кнопкой.
        * Host-синхронизация при этом не прерывается (это отдельный процесс) —
@@ -117,7 +116,7 @@ error: status?.ok === false
             onboardingConfirm: action,
             onboardingBusy: false,
             onboardingError: '',
-            onboardingNotice: 'Убрать облачные копии локальных сессий? Копии уйдут в карантин на 30 дней, сами сессии останутся локальными. Нажмите кнопку ещё раз для подтверждения.',
+      onboardingNotice: 'Убрать облачные копии локальных сессий? Копии будут удалены безвозвратно, сами сессии останутся локальными. Нажмите кнопку ещё раз для подтверждения.',
           });
           return null;
         }
@@ -249,7 +248,6 @@ error: status?.ok === false
             publish({ busy: '', error: result?.message ?? 'Синхронизация не удалась', syncResult: summary });
           }
           await refresh();
-          await refreshTombstones(true);
           return result;
         } catch (error) {
           if (error?.code === 'request/cancelled') {
@@ -396,17 +394,13 @@ export function makeRuntime({ h, React, createPortal, require }) {
     // labels.mjs: словари подписей «код → подпись/тон» из /state. Один слой на
     // все карточки: локальных реестров подписей в клиенте больше нет.
     const labels = makeLabels({ getSnapshot: store.getSnapshot });
-    // sessions.mjs: индикатор, «Удалённые», бейджи и группы сессий.
+    // sessions.mjs: индикатор, бейджи и группы сессий.
     const sessions = makeSessions({ h, React, labels });
     const {
       sessionStates,
-      tombstonesState,
       refreshSessionStates,
-      refreshTombstones,
       useSessionStates,
-      useTombstones,
       requestSessionStatesRefresh,
-      quarantineLabel,
       badgeOf,
       sessionLabel,
       sessionGroupSummary,
@@ -469,20 +463,6 @@ export function makeRuntime({ h, React, createPortal, require }) {
       ruleSourceLabel,
       RULES_VERIFY_BUCKETS,
     } = rules;
-    // deleted.mjs: секция «Удалённые» — надгробия, карантин, восстановление.
-    const deleted = makeDeleted({
-      h,
-      React,
-      S,
-      useTombstones,
-      refreshTombstones,
-      refreshSessionStates,
-      labels,
-      quarantineLabel,
-      sessionLabel,
-    });
-    const { DeletedSection } = deleted;
-
     // modes.mjs: пункт меню сессии, переключатель режима, тост и секция панели.
     const modes = makeModes({
       h,
@@ -522,7 +502,6 @@ export function makeRuntime({ h, React, createPortal, require }) {
       publish: store.publish,
       store,
       refreshSessionStates,
-      refreshTombstones,
     });
 
     return {
@@ -534,7 +513,6 @@ export function makeRuntime({ h, React, createPortal, require }) {
       sessions,
       profile,
       rules,
-      deleted,
       modes,
       icons,
       primitives,

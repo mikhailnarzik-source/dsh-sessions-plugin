@@ -289,54 +289,18 @@ test('state: счётчики групп и строка «групп: N, суб
   }
 })
 
-// --- 2. «Удалённые»: группа у надгробий ------------------------------------
+// --- 2. «Удалённые» отменены: старый маршрут отвечает 410 -------------------
 
-test('«Удалённые»: groupId и childrenCount для удалённых родителей и сирота', async () => {
+test('«Удалённые» отменены: /api/dsh-sync/tombstones отвечает 410 restore/removed', async () => {
   const env = await makeEnvironment()
-  const parent = `session-${randomUUID()}`
-  const child = `session-${randomUUID()}`
-  const grandchild = `session-${randomUUID()}`
-  const orphan = `session-${randomUUID()}`
-  const missingParent = `session-${randomUUID()}`
-  const at = new Date().toISOString()
-  await writeFile(join(env.repoDir, 'tombstones.json'), JSON.stringify({
-    version: 2,
-    sessions: {
-      [parent]: { at, device: 'device-a', reason: 'manual', by: 'owner', title: 'Родитель группы' },
-      [child]: { at, device: 'device-a', reason: 'children', by: 'owner', parent, title: 'Субагент' },
-      [grandchild]: { at, device: 'device-a', reason: 'children', by: 'owner', parent: child, title: 'Внук' },
-      [orphan]: { at, device: 'device-a', reason: 'children', by: 'owner', parent: missingParent, title: 'Сирота' },
-    },
-  }, null, 2), 'utf8')
   let boot
   try {
     boot = await bootPlugin({ home: env.home, persistence: { list: async () => [] } })
     const { status, body } = await boot.call('/api/dsh-sync/tombstones', {})
-    assert.equal(status, 200)
-    assert.equal(body.count, 4)
-    const byId = new Map(body.sessions.map((row) => [row.id, row]))
-
-    const parentRow = byId.get(parent)
-    assert.equal(parentRow.groupId, parent)
-    assert.equal(parentRow.childrenCount, 1)
-    assert.equal(parentRow.children.length, 1)
-    assert.equal(parentRow.groupSize, 3, 'удалена вся семья: родитель + двое')
-    assert.equal(parentRow.parentSession, '')
-    assert.equal(parentRow.orphan, false)
-
-    const childRow = byId.get(child)
-    assert.equal(childRow.groupId, parent, 'ребёнок относится к группе родителя')
-    assert.equal(childRow.parentSession, parent)
-    assert.equal(childRow.childrenCount, 1)
-
-    const grandchildRow = byId.get(grandchild)
-    assert.equal(grandchildRow.groupId, parent)
-    assert.equal(grandchildRow.groupSize, 3)
-
-    const orphanRow = byId.get(orphan)
-    assert.equal(orphanRow.orphan, true, 'родителя нет в списке удалённых')
-    assert.equal(orphanRow.groupId, orphan)
-    assert.equal(orphanRow.groupSize, 1)
+    assert.equal(status, 410, 'старый список удалённых больше не отдаётся')
+    assert.equal(body.ok, false)
+    assert.equal(body.code, 'restore/removed')
+    assert.match(body.message, /безвозвратно/)
   } finally {
     boot?.dispose()
     boot?.restoreHome()
@@ -370,7 +334,7 @@ async function writeTombstoneGroup(env, ids) {
   }
 }
 
-test('restore по id ребёнка возвращает всю группу и идемпотентен', async () => {
+test('restore отключён: /api/dsh-sync/restore отвечает 410 и ничего не восстанавливает', async () => {
   const env = await makeEnvironment()
   const ids = {
     parent: `session-${randomUUID()}`,
@@ -382,28 +346,14 @@ test('restore по id ребёнка возвращает всю группу и
   try {
     boot = await bootPlugin({ home: env.home, persistence: { list: async () => [] } })
     const restored = await boot.call('/api/dsh-sync/restore', { id: ids.child })
-    assert.equal(restored.status, 200)
-    assert.equal(restored.body.ok, true)
-    assert.equal(restored.body.restored, 3, 'вернулись родитель, ребёнок и внук')
-    assert.deepEqual([...restored.body.restoredIds].sort(), [ids.parent, ids.child, ids.grandchild].sort())
-    assert.ok(restored.body.restoredGroup, 'в отчёте есть restoredGroup')
-    assert.equal(restored.body.restoredGroup.root, ids.parent, 'корень восстановленной группы')
-    assert.equal(restored.body.restoredGroup.size, 3)
-    assert.equal(restored.body.restoredGroup.children, 2)
-    assert.equal(restored.body.restoredGroup.group, true)
-    assert.equal(restored.body.restoredGroup.requested[0], ids.child, 'начали с ребёнка')
-    assert.match(restored.body.message, /вся группа/)
+    assert.equal(restored.status, 410, 'восстановление удалено')
+    assert.equal(restored.body.ok, false)
+    assert.equal(restored.body.code, 'restore/removed')
+    assert.match(restored.body.message, /безвозвратно/)
     for (const id of Object.values(ids)) {
-      assert.equal(existsSync(join(env.repoDir, 'sessions', PROJECT, id, LOG_NAME)), true, `в зеркале снова есть ${id}`)
-      assert.equal(existsSync(localSessionDir(env.home, PROJECT_PATH, id)), true, `локально появилась ${id}`)
+      assert.equal(existsSync(join(env.repoDir, 'sessions', PROJECT, id, LOG_NAME)), false, `в зеркале не появилась ${id}`)
+      assert.equal(existsSync(localSessionDir(env.home, PROJECT_PATH, id)), false, `локально не появилась ${id}`)
     }
-
-    // Повторный вызов ничего не ломает: метки уже сняты, группа на месте.
-    const again = await boot.call('/api/dsh-sync/restore', { id: ids.child })
-    assert.equal(again.status, 200)
-    assert.equal(again.body.ok, true)
-    assert.equal(again.body.restored, 0, 'идемпотентно: восстанавливать больше нечего')
-    assert.match(again.body.message, /нечего/)
   } finally {
     boot?.dispose()
     boot?.restoreHome()
@@ -715,29 +665,16 @@ test('UI: бейдж «сирота» с подсказкой у субаген�
   assert.equal(nodes.filter((node) => node.props?.className === 'dshs-orphan-badge').length, 1)
 })
 
-test('UI: «Удалённые» — восстановление группы одной кнопкой', () => {
+test('UI: «Удалённые» и восстановление группы удалены из клиента', () => {
   const { exported, main } = renderClient()
-  const at = new Date().toISOString()
-  exported.__test.setTombstones({
-    ok: true,
-    count: 3,
-    sessions: [
-      { id: 'session-p', title: 'Родитель группы', reason: 'manual', by: 'owner', at, canRestore: true, quarantined: true, remainingDays: 30, groupId: 'session-p', parentSession: '', children: ['session-c'], childrenCount: 1, groupSize: 2, orphan: false },
-      { id: 'session-c', title: 'Субагент', reason: 'children', by: 'owner', at, canRestore: true, quarantined: true, remainingDays: 30, groupId: 'session-p', parentSession: 'session-p', children: [], childrenCount: 0, groupSize: 2, orphan: false },
-      { id: 'session-o', title: 'Сирота', reason: 'children', by: 'owner', at, canRestore: true, quarantined: true, remainingDays: 30, groupId: 'session-o', parentSession: 'session-missing', children: [], childrenCount: 0, groupSize: 1, orphan: true },
-    ],
-  })
+  assert.equal(exported.__test.setTombstones, undefined, 'крючка списка удалённых больше нет')
   const tree = resolveNode(main.component({}))
   const nodes = walk(tree)
   const buttons = nodes.filter((node) => node.type === 'button').map((node) => textOf(node).trim())
-  assert.ok(buttons.some((text) => /^Восстановить группу/.test(text)), 'кнопка восстановления группы')
-  assert.ok(nodes.some((node) => node.props?.className === 'dshs-group-badge' && textOf(node).includes('+1')), 'бейдж «+N» у удалённого родителя')
-  const orphanBadge = nodes.find((node) => node.props?.className === 'dshs-orphan-badge')
-  assert.ok(orphanBadge, 'удалённая сирота помечена')
-  const rows = nodes.filter((node) => node.props?.className === 'dshs-deleted-row')
-  assert.equal(rows.length, 3)
-  const parentRow = rows.find((row) => textOf(row).includes('Родитель группы'))
-  assert.match(textOf(parentRow), /вместе с 1 субагентом/, 'в строке удалённого родителя — сколько детей ушло с ним')
+  assert.equal(buttons.some((text) => /^Восстановить/.test(text)), false, 'кнопок восстановления нет')
+  assert.equal(nodes.some((node) => node.props?.className === 'dshs-deleted-row'), false, 'строк «Удалённые» нет')
+  assert.equal(nodes.some((node) => node.props?.className === 'dshs-danger-warning'), true, 'предупреждение о необратимости на месте')
+  assert.ok(nodes.some((node) => node.type === 'h2' && textOf(node).trim() === 'Удалить сессии по плану'), 'карточки безвозвратного удаления на месте')
 })
 
 test('UI: подтверждение удаления показывает, что уйдут субагенты', () => {

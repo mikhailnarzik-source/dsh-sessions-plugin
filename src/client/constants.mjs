@@ -15,10 +15,10 @@ export const RUN_PATH = '/api/dsh-sync/run';
     // «Хранить вложения в облаке (дней)»: 0 — не хранить, максимум 3650.
 export const ATTACHMENTS_RETENTION_DEFAULT_DAYS = 30;
 export const ATTACHMENTS_RETENTION_MAX_DAYS = 3650;
-    // Пустые сессии: через сколько часов авто-карантин, 0 — выключено.
+    // Пустые сессии: через сколько часов автоудаление, 0 — выключено.
 export const BLANK_QUARANTINE_DEFAULT_HOURS = 24;
 export const BLANK_QUARANTINE_MAX_HOURS = 24 * 365;
-    // «Убрать пустые сейчас»: без confirm — план, с confirm — карантин.
+    // «Убрать пустые сейчас»: без confirm — план, с confirm — безвозвратное удаление.
 export const BLANK_QUARANTINE_PATH = '/api/dsh-sync/blank-quarantine';
     // План «Проверить»: только чтение.
 export const PLAN_PATH = '/api/dsh-sync/plan';
@@ -35,11 +35,9 @@ export const LOCAL_ONLY_MIGRATION_PATH = '/api/dsh-sync/local-only-migration';
 export const PROFILE_PATH = '/api/dsh-sync/profile';
 export const PROFILE_APPLY_PATH = '/api/dsh-sync/profile/apply';
 export const BROWSER_SETTINGS_PATH = '/api/dsh-sync/browser-settings';
-export const TOMBSTONES_PATH = '/api/dsh-sync/tombstones';
-export const RESTORE_PATH = '/api/dsh-sync/restore';
     // «Найти дубли»: только чтение — группы копий и канонический id.
 export const DUPLICATES_PATH = '/api/dsh-sync/duplicates';
-    // «Убрать дубли в карантин»: подтверждённое действие (канонические не трогаем).
+    // «Удалить дубли навсегда»: подтверждённое удаление лишних копий (основные не трогаем).
 export const DUPLICATES_QUARANTINE_PATH = '/api/dsh-sync/duplicates/quarantine';
 export const SECONDARY_INIT_PATH = '/api/dsh-sync/secondary-init';
     // Отмена полной сверки резерва. Прогресс приходит в /state полем
@@ -57,6 +55,6 @@ export const SESSION_RULES_PATH = '/api/dsh-sync/session-rules';
 export const SESSION_RULES_VERIFY_PATH = '/api/dsh-sync/session-rules/verify';
     // P1-2C: «Назначить владельцев» — без confirm план, с confirm:true миграция.
 export const OWNER_RULES_PATH = '/api/dsh-sync/rules/owners';
-    // P2-GC: старые бэкапы и карантин. Без confirm — план, с confirm:true —
+    // P2-GC: старые бэкапы и безопасные кэши. Без confirm — план, с confirm:true —
     // удаление после записи манифеста (сессии и зеркало не трогаются).
 export const GC_PATH = '/api/dsh-sync/gc';

@@ -185,47 +185,6 @@ test('M7: воскрешение защищает всю группу «роди
 
 // --- 3. массовый предохранитель --------------------------------------------
 
-test('M7: 5 независимых меток при maxAutoRemove=3 — ничего не удалено, deletionsBlocked=mass', async () => {
-  const env = await makeEnvironment()
-  try {
-    const ids = []
-    for (let index = 0; index < 5; index += 1) {
-      const id = `session-${randomUUID()}`
-      ids.push(id)
-      await writeSession(env.homeA, env.pathA, id, makeLog(headerFor(env.pathA, id), [{ seq: 0 }]))
-    }
-    await push({ home: env.homeA, config: env.configA })
-    await pull({ home: env.homeB, config: env.configB })
-    // Панельное удаление на A: метки есть, копии в зеркале живы (карантина нет).
-    await writeMarks(env.configA, Object.fromEntries(ids.map(id => [id, { at: Date.now() }])))
-
-    const blocked = await pull({ home: env.homeB, config: env.configB })
-    assert.equal(blocked.deleted ?? 0, 0, 'ни одна копия не удалена')
-    assert.ok(blocked.deletionsBlocked, 'предохранитель сработал')
-    assert.equal(blocked.deletionsBlocked.reason, 'mass')
-    assert.equal(blocked.deletionsBlocked.count, 5)
-    assert.deepEqual([...blocked.deletionsBlocked.ids].sort(), ids.slice().sort())
-    assert.equal(blocked.deletionsBlocked.details.maxAutoRemove, 3)
-    assert.equal(blocked.deletionsBlocked.details.rootsCount, 5, 'пять независимых удалений')
-    assert.equal(blocked.pendingDeletions.count, 5, 'ждёт подтверждения')
-    assert.match(blocked.warning ?? '', /автоудаление остановлено: 5 меток — проверьте „Удаления“/)
-    for (const id of ids) {
-      assert.equal(existsSync(localPath(env.homeB, env.pathB, id)), true, `копия ${id} осталась на месте`)
-    }
-
-    // «Применить удаления» обходит массовый предохранитель.
-    const confirmed = await applyDeletions({ home: env.homeB, config: env.configB, confirm: true })
-    assert.equal(confirmed.removed, 5, 'подтверждённое удаление выполнено')
-    assert.equal(confirmed.guard.bypassed, true)
-    assert.equal(confirmed.guard.wouldBlock.reason, 'mass')
-    for (const id of ids) {
-      assert.equal(existsSync(mirrorPath(env.configB, id)), false, 'живой копии в зеркале нет')
-      assert.equal(existsSync(quarantinePath(env.configB, id)), true, 'копия в карантине зеркала')
-    }
-  } finally {
-    await rm(env.root, { recursive: true, force: true })
-  }
-})
 
 test('M7: пачка из 4 сессий одной группы — одна операция, предохранитель массы не срабатывает', async () => {
   const env = await makeEnvironment()
@@ -355,29 +314,6 @@ test('M7: остановленную пачку pull не дожимает ав�
 
 // --- 4. подтверждённое удаление не обходит restored -------------------------
 
-test('M7: applyDeletions(confirm) не удаляет сессию со снятой меткой restored', async () => {
-  const env = await makeEnvironment()
-  try {
-    const id = `session-${randomUUID()}`
-    await writeSession(env.homeA, env.pathA, id, makeLog(headerFor(env.pathA, id), [{ seq: 0 }]))
-    await push({ home: env.homeA, config: env.configA })
-    await rm(localSessionDir(env.homeA, env.pathA, id), { recursive: true, force: true })
-    // Пользователь удалил, а затем восстановил сессию: метка — исторический след.
-    const data = await readTombstones(env.configA.repoDir)
-    addTombstone(data, id, 'device-a', { reason: 'manual', by: 'owner' })
-    markRestored(data, id, { by: 'owner', at: Date.now() })
-    await writeTombstones(env.configA.repoDir, data)
-
-    const confirmed = await applyDeletions({ home: env.homeA, config: env.configA, confirm: true })
-    assert.equal(confirmed.removed, 0, 'восстановленную сессию не удаляем')
-    assert.equal(confirmed.restoredSkipped, 1, 'снятая метка учтена в отчёте')
-    assert.deepEqual(confirmed.restoredSkippedIds, [id])
-    assert.equal(existsSync(mirrorPath(env.configA, id)), true, 'копия в зеркале осталась')
-    assert.equal(existsSync(quarantinePath(env.configA, id)), false, 'в карантин не попала')
-  } finally {
-    await rm(env.root, { recursive: true, force: true })
-  }
-})
 
 // --- 5. pendingDeletions в плане -------------------------------------------
 

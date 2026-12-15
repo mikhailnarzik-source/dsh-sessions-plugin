@@ -14,6 +14,7 @@ import { ATTACHMENTS_RETENTION_DEFAULT_DAYS, ATTACHMENTS_RETENTION_MAX_DAYS, BLA
 import { post, explain } from './api.mjs';
 import { formatBytesShort, shortSha, shortSessionId } from './format.mjs';
 import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summarizePlan, skipReasonsOf, skipReasonsText, SYNC_REASON_HINT } from './sync-summary.mjs';
+import { normalizeDeletionResult, deletionOutcomeTitle, layerStatusLabel } from './deletion-result.mjs';
 
     /** Вкладки страницы: порядок и подписи. «Опасная зона» — красная. */
     export const TABS = [
@@ -90,13 +91,6 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
         const tone = syncResultTone(result);
         const automation = state.data?.automation;
         const automationOn = automation !== null && automation !== undefined && automation.enabled !== false;
-        // P1-4: пустые сессии — сколько их, через сколько часов авто-карантин.
-        const blank = state.data?.status?.blank ?? null;
-        const blankCount = Number(blank?.count ?? 0) || 0;
-        const blankHours = Number(blank?.hours ?? BLANK_QUARANTINE_DEFAULT_HOURS);
-        const [blankConfirm, setBlankConfirm] = useState(false);
-        const [blankBusy, setBlankBusy] = useState(false);
-        const [blankNote, setBlankNote] = useState('');
         const trigger = (action) => {
           if (busy) return;
           if (action === 'plan') void runPlan();
@@ -106,38 +100,6 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
           if (busy || result === null || result === undefined) return;
           if (result.action === 'plan') void runPlan();
           else if (typeof result.action === 'string' && result.action !== '') void run(result.action);
-        };
-        /**
-         * «Убрать пустые сейчас»: два шага. Первый клик показывает
-         * подтверждение (ничего не меняет), второй — отправляет confirm:true.
-         * Только пустые, не защищённые явным правилом и не активные сессии;
-         * привязка к workspace снимается вместе с пустым черновиком. Host-часть
-         * перепроверяет это на своей стороне.
-         */
-        const removeBlanks = async () => {
-          if (busy || blankBusy) return;
-          if (!blankConfirm) {
-            setBlankConfirm(true);
-            setBlankNote('');
-            return;
-          }
-          setBlankBusy(true);
-          setBlankNote('Убираю пустые в карантин…');
-          try {
-            const payload = await post(BLANK_QUARANTINE_PATH, { confirm: true, manual: true });
-            if (payload?.ok === false) {
-              setBlankNote(payload?.message ?? 'Не удалось убрать пустые сессии');
-            } else if ((payload?.quarantined ?? 0) > 0) {
-              setBlankNote(`Убрано в карантин: ${payload.quarantined}${payload?.workspace?.backup ? '; workspace.json сохранён с бэкапом' : ''}.`);
-            } else {
-              setBlankNote('Пустых сессий для удаления нет.');
-            }
-          } catch (error) {
-            setBlankNote(`Не удалось убрать пустые: ${explain(error)}`);
-          } finally {
-            setBlankBusy(false);
-            setBlankConfirm(false);
-          }
         };
         const spinner = () => h('span', { className: 'dshs-sync-spinner', 'aria-hidden': 'true' });
         const button = ({ key, label, busyText, hint, primary }) => h(
@@ -201,52 +163,6 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
             button({ key: 'pull', label: 'Принять', busyText: 'Принимаю…', hint: 'Забрать изменения с сервера' }),
             button({ key: 'plan', label: 'Проверить', busyText: 'Проверяю…', hint: 'Проверить, что есть в хранилище: только сравнить локальные сессии с зеркалом, ничего не менять' }),
           ),
-          // P1-4: пустые сессии — строка статуса и кнопка «Убрать пустые
-          // сейчас» с подтверждением. Видна, когда пустые есть или когда
-          // авто-карантин выключен (0): иначе строка была бы шумом.
-          blank !== null && (blankCount > 0 || blankHours === 0)
-            ? h(
-                'div',
-                {
-                  className: 'dshs-blank-line',
-                  'data-blank-count': String(blankCount),
-                  style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, minWidth: 0, fontSize: 12 },
-                },
-                h(
-                  'span',
-                  { style: { minWidth: 0, textAlign: 'justify', hyphens: 'auto' } },
-                  blankCount > 0
-                    ? `Пустых: ${blankCount}, будут убраны через ${blankHours} ч`
-                    : `Пустых сессий нет${blankHours === 0 ? '; авто-карантин выключен' : ''}`,
-                  blankCount > 0 && blankHours === 0 ? ' — авто-карантин выключен' : '',
-                ),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dshs-btn-small',
-                    style: S.buttonSmall,
-                    disabled: busy || blankBusy || blankCount === 0,
-                    title: 'Убрать пустые сессии в карантин. Потребует подтверждения; непустые, активные и явно защищённые не трогаются. Запись убирается и из workspace.',
-                    'data-action': 'blank-quarantine',
-                    onClick: () => void removeBlanks(),
-                  },
-                  blankBusy ? 'Убираю…' : 'Убрать пустые сейчас',
-                ),
-                blankConfirm
-                  ? h(
-                      'span',
-                      { style: { ...S.note, display: 'inline-flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }, 'aria-live': 'polite' },
-                      `Убрать ${blankCount} пустых сессий в карантин?`,
-                      h('button', { type: 'button', style: S.buttonSmall, disabled: blankBusy, onClick: () => void removeBlanks() }, 'Да, убрать'),
-                      h('button', { type: 'button', style: S.buttonSmall, disabled: blankBusy, onClick: () => setBlankConfirm(false) }, 'Отмена'),
-                    )
-                  : null,
-                blankNote !== ''
-                  ? h('span', { style: S.note, 'aria-live': 'polite' }, blankNote)
-                  : null,
-              )
-            : null,
           result === null || result === undefined
             ? null
             : h(
@@ -406,7 +322,7 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
     }
 
     /**
-     * Автоматизация и вложения: срок хранения вложений, авто-карантин пустых
+     * Автоматизация и вложения: срок хранения вложений, автоудаление пустых
      * и уведомления об ошибках. Своя группа «грязных» полей — бейдж только
      * на карточке «Автоматизация и вложения».
      */
@@ -546,7 +462,7 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
  * Зависимости apply(ctx) (t/publish/refresh/run/save и действия онбординга) и
  * компоненты страницы приходят аргументами, поэтому поведение остаётся прежним.
  */
-export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, refreshTombstones, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, DeletedSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, ConflictsSection, t, publish, refresh, run, runPlan, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
+export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, ConflictsSection, t, publish, refresh, run, runPlan, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
       // Верхний блок «Ручная синхронизация»: три шага и итог последнего запуска.
       const ManualSyncCard = makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan, useState: React.useState });
       /**
@@ -941,6 +857,71 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         );
       }
 
+      /**
+       * Подтверждение безвозвратного удаления: role=alertdialog,
+       * aria-modal, фокус входит в блок, Tab зациклен, Escape — отмена,
+       * фокус возвращается на кнопку, открывшую подтверждение.
+       */
+      function DangerConfirm({ label, onCancel, className, children }) {
+        const ref = React.useRef(null);
+        React.useEffect(() => {
+          const node = ref.current;
+          const previous = typeof document !== 'undefined' ? document.activeElement : null;
+          const selector = 'button:not(:disabled), input:not(:disabled), [href], [tabindex="0"]';
+          try {
+            const first = node && typeof node.querySelector === 'function' ? node.querySelector(selector) : null;
+            (first ?? node)?.focus?.({ preventScroll: true });
+          } catch { /* фокус — улучшение */ }
+          const onKeyDown = (event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault?.();
+              if (typeof onCancel === 'function') onCancel();
+              return;
+            }
+            if (event.key !== 'Tab' || !node || typeof node.querySelectorAll !== 'function') return;
+            const items = [...node.querySelectorAll(selector)].filter((el) => !el.closest?.('[hidden]'));
+            if (items.length === 0) {
+              event.preventDefault?.();
+              node.focus?.();
+              return;
+            }
+            const first = items[0];
+            const last = items[items.length - 1];
+            const active = document.activeElement;
+            if (event.shiftKey && (active === first || active === node)) {
+              event.preventDefault?.();
+              last.focus?.();
+            } else if (!event.shiftKey && active === last) {
+              event.preventDefault?.();
+              first.focus?.();
+            }
+          };
+          document.addEventListener('keydown', onKeyDown, true);
+          return () => {
+            document.removeEventListener('keydown', onKeyDown, true);
+            try {
+              if (previous && previous.isConnected !== false && typeof previous.focus === 'function') {
+                previous.focus({ preventScroll: true });
+              }
+            } catch { /* не критично */ }
+          };
+        }, []);
+        return h(
+          'div',
+          {
+            ref,
+            className: `dshs-danger-confirm${typeof className === 'string' && className !== '' ? ` ${className}` : ''}`,
+            role: 'alertdialog',
+            'aria-modal': 'true',
+            'aria-label': label,
+            'aria-live': 'assertive',
+            tabIndex: -1,
+            style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, outline: 'none' },
+          },
+          children,
+        );
+      }
+
       function SyncCard(props) {
         const view = props?.view;
         const state = useSnapshot();
@@ -956,11 +937,6 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         const [secondaryProbe, setSecondaryProbe] = React.useState(null);
         const [draft, setDraft] = React.useState(() => ({ backend: 'git', branch: 'main', remote: '', repoDir: '', yandexToken: '', yandexPath: 'dsh-sync', webdavLogin: '', webdavPassword: '', webdavPath: 'dsh-sync', secondaryBackend: 'none', secondaryRemote: '', secondaryLogin: '', secondaryPassword: '', secondaryPath: 'dsh-sync', secondaryFolder: '', projectPath: '', projectId: '', pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, blankQuarantineHours: BLANK_QUARANTINE_DEFAULT_HOURS, alertsNotify: true, autoUpdate: false, useExternal: true, ...(cardHooks.draft() ?? {}) }));
         const [touched, setTouched] = React.useState(cardHooks.touched());
-        // P2-GC: уборка старых бэкапов/карантина — подтверждение, занятость и
-        // итог последнего действия (рядом с полем «Хранилище»).
-        const [gcConfirm, setGcConfirm] = React.useState(false);
-        const [gcBusy, setGcBusy] = React.useState(false);
-        const [gcNote, setGcNote] = React.useState('');
 
         React.useEffect(() => {
           let alive = true;
@@ -1213,45 +1189,130 @@ if (result?.ok === true) {
           return () => clearInterval(timer);
         }, [state.busy]);
 
-        // Подтверждение удалений — второй клик в карточке «План и синхронизация».
+        // Подтверждение безвозвратного удаления — второй клик в «Опасной зоне».
         const [confirmDeletions, setConfirmDeletions] = React.useState(false);
-        // Подтверждение карантина дублей — второй клик, как у удалений.
         const [confirmDuplicates, setConfirmDuplicates] = React.useState(false);
+        const [confirmBlanks, setConfirmBlanks] = React.useState(false);
+        const [confirmGc, setConfirmGc] = React.useState(false);
 
         /**
          * «Проверить»: сравнить локальные сессии с зеркалом по id и хвостам
          * логов. Только чтение: ничего не отправляется, не принимается и не
-         * удаляется — даже карантин не чистится. Логика шага живёт в runtime
-         * (runPlan): её же запускает кнопка «Проверить» из подвала панели.
+         * удаляется. Логика шага живёт в runtime (runPlan).
          */
         const checkPlan = async () => {
           await runPlan();
         };
 
+        /** id сессий из плана, которые удаляем безвозвратно. */
+        const planDeletionIds = () => (Array.isArray(plan?.deletions) ? plan.deletions : [])
+          .map((item) => (typeof item?.id === 'string' ? item.id : ''))
+          .filter((id) => id !== '');
+
         /**
-         * «Применить удаления (N)»: подтверждённое удаление из зеркала в
-         * карантин на 30 дней. После успеха обновляем план и список «Удалённые».
+         * Единый сценарий безвозвратного удаления для «Опасной зоны»:
+         * план/prune, дубли, пустые и GC. Все четыре маршрута возвращают
+         * layers/overall/jobId; partial показывает, что удаление не завершено
+         * везде, и даёт «Повторить» тем же вызовом (с теми же ids и jobId).
+         */
+        const runDeletion = async (kind, options = {}) => {
+          const configs = {
+            plan: { busy: 'prune', path: PRUNE_PATH, error: 'Не удалось удалить сессии' },
+            duplicates: { busy: 'duplicates-quarantine', path: DUPLICATES_QUARANTINE_PATH, error: 'Не удалось удалить дубли' },
+            blank: { busy: 'blank-quarantine', path: BLANK_QUARANTINE_PATH, error: 'Не удалось удалить пустые сессии' },
+            gc: { busy: 'gc', path: GC_PATH, error: 'Не удалось убрать старые бэкапы' },
+          };
+          const cfg = configs[kind];
+          if (cfg === undefined) return;
+          const ids = Array.isArray(options.ids) ? options.ids.filter((id) => typeof id === 'string' && id !== '') : [];
+          const jobId = typeof options.jobId === 'string' ? options.jobId : '';
+          const body = { confirm: true, ...(jobId !== '' ? { jobId } : {}) };
+          if (kind === 'plan' || kind === 'duplicates') {
+            if (ids.length > 0) body.ids = ids;
+          }
+          if (kind === 'blank') body.manual = true;
+          publish({
+            busy: cfg.busy,
+            planError: kind === 'plan' ? '' : state.planError,
+            planNote: '',
+            duplicatesError: kind === 'duplicates' ? '' : state.duplicatesError,
+            duplicatesNote: '',
+            deletionResult: null,
+            deletionError: '',
+            deletionKind: kind,
+            deletionIds: ids,
+            deletionJobId: jobId,
+          });
+          try {
+            const result = await post(cfg.path, body);
+            const normalized = normalizeDeletionResult(result);
+            if (result?.ok === false) {
+              publish({
+                busy: '',
+                deletionKind: kind,
+                deletionIds: ids,
+                deletionJobId: result?.jobId ?? jobId,
+                deletionResult: normalized,
+                deletionError: result?.message ?? cfg.error,
+                planError: kind === 'plan' ? (result?.message ?? cfg.error) : state.planError,
+                duplicatesError: kind === 'duplicates' ? (result?.message ?? cfg.error) : state.duplicatesError,
+              });
+              return;
+            }
+            const done = normalized.overall === 'done' || normalized.alreadyDeleted === true;
+            publish({
+              busy: '',
+              deletionKind: kind,
+              deletionIds: ids,
+              deletionJobId: result?.jobId ?? jobId,
+              deletionResult: normalized,
+              deletionError: '',
+              notice: done
+                ? (result?.message || (kind === 'gc' ? 'Старые бэкапы и кэши убраны' : kind === 'duplicates' ? 'Лишние копии удалены навсегда' : kind === 'blank' ? 'Пустые сессии удалены навсегда' : 'Сессии удалены навсегда'))
+                : '',
+              ...(kind === 'plan' && done ? { plan: null } : {}),
+              ...(kind === 'duplicates' && done ? { duplicates: null, duplicatesNote: result?.message ?? '' } : {}),
+              ...(kind === 'blank' && done ? { notice: result?.message || 'Пустые сессии удалены' } : {}),
+            });
+            await refresh();
+            if ((kind === 'plan' || kind === 'duplicates') && done) await checkPlan();
+          } catch (error) {
+            const message = `${cfg.error}: ${explain(error)}`;
+            publish({
+              busy: '',
+              deletionKind: kind,
+              deletionIds: ids,
+              deletionJobId: jobId,
+              deletionResult: null,
+              deletionError: message,
+              ...(kind === 'plan' ? { planError: message } : {}),
+              ...(kind === 'duplicates' ? { duplicatesError: message } : {}),
+            });
+          }
+        };
+
+        /** «Повторить» удаление: тот же вызов, те же ids и jobId. */
+        const retryDeletion = async () => {
+          const kind = state.deletionKind;
+          if (!['plan', 'duplicates', 'blank', 'gc'].includes(kind)) return;
+          await runDeletion(kind, {
+            ids: Array.isArray(state.deletionIds) ? state.deletionIds : [],
+            jobId: state.deletionJobId ?? '',
+          });
+        };
+
+        /**
+         * «Применить удаления (N)»: безвозвратное удаление сессий по плану.
+         * После завершения обновляем план; partial можно повторить.
          */
         const applyPlanDeletions = async () => {
           setConfirmDeletions(false);
-          publish({ busy: 'prune', planError: '', planNote: '' });
-          try {
-            const result = await post(PRUNE_PATH, { confirm: true });
-            if (result?.ok === true) {
-              publish({ busy: '', notice: result.message || 'Удаления применены', plan: null });
-              await refreshTombstones(true);
-              await checkPlan();
-            } else {
-              publish({ busy: '', planError: result?.message ?? 'Не удалось применить удаления' });
-            }
-          } catch (error) {
-            publish({ busy: '', planError: `Удаления не применены: ${explain(error)}` });
-          }
+          await runDeletion('plan', { ids: planDeletionIds() });
         };
 
         /**
          * «Найти дубли»: группы копий одной сессии с разными id (локально,
-         * зеркало, карантин). Только чтение — ничего не удаляет.
+         * зеркало). Только чтение — ничего не удаляет.
          */
         const findDuplicates = async () => {
           setConfirmDuplicates(false);
@@ -1268,7 +1329,7 @@ if (result?.ok === true) {
           }
         };
 
-        /** id лишних копий из отчёта — их и отправляем в карантин. */
+        /** id лишних копий из отчёта — их и удаляем безвозвратно. */
         const duplicateLoserIds = () => {
           const ids = [];
           for (const group of Array.isArray(state.duplicates?.groups) ? state.duplicates.groups : []) {
@@ -1279,33 +1340,16 @@ if (result?.ok === true) {
           return ids;
         };
 
-        /**
-         * «Убрать дубли в карантин»: лишние копии уходят в `_deleted` с причиной
-         * duplicate, канонические остаются. После успеха план и «Удалённые»
-         * обновляются, чтобы списки не расходились с диском.
-         */
+        /** «Удалить дубли навсегда»: лишние копии удаляются, основные остаются. */
         const applyDuplicateQuarantine = async () => {
           setConfirmDuplicates(false);
-          const ids = duplicateLoserIds();
-          publish({ busy: 'duplicates-quarantine', duplicatesError: '', duplicatesNote: '' });
-          try {
-            const result = await post(DUPLICATES_QUARANTINE_PATH, { confirm: true, ...(ids.length > 0 ? { ids } : {}) });
-            if (result?.ok === true) {
-              publish({
-                busy: '',
-                notice: result.message || 'Лишние копии убраны в карантин',
-                duplicates: null,
-                duplicatesNote: result.message ?? '',
-                plan: null,
-              });
-              await refreshTombstones(true);
-              await checkPlan();
-            } else {
-              publish({ busy: '', duplicatesError: result?.message ?? 'Не удалось убрать дубли в карантин' });
-            }
-          } catch (error) {
-            publish({ busy: '', duplicatesError: `Дубли не убраны: ${explain(error)}` });
-          }
+          await runDeletion('duplicates', { ids: duplicateLoserIds() });
+        };
+
+        /** «Убрать пустые сейчас»: подтверждённое безвозвратное удаление пустых. */
+        const removeBlanks = async () => {
+          setConfirmBlanks(false);
+          await runDeletion('blank', {});
         };
 
         const checks = data?.checks ?? [];
@@ -1324,12 +1368,15 @@ if (result?.ok === true) {
         const gcMinDays = gcActiveDays.length === 0 ? 0 : Math.min(...gcActiveDays);
         const gcSize = formatBytesShort(gcBytes);
         const gcText = !gcEnabled
-          ? 'Уборка старых бэкапов выключена (gc.enabled: false в настройках синхронизации).'
+          ? 'Уборка старых бэкапов и кэшей выключена (gc.enabled: false в настройках синхронизации).'
           : gc === null
             ? 'Сколько старых бэкапов можно убрать — пока неизвестно: обновите состояние.'
             : gcCount > 0
               ? `К уборке: ${gcCount} каталог(ов), ${gcSize || '0 Б'}${gcMinDays > 0 ? `; старше ${gcMinDays} дн.` : ''}`
-              : 'Старых бэкапов и карантина нет.';
+              : 'Старых бэкапов и безопасных кэшей нет.';
+        const blankInfo = data?.status?.blank ?? null;
+        const blankCount = Number(blankInfo?.count ?? 0) || 0;
+        const blankHours = Number(blankInfo?.hours ?? BLANK_QUARANTINE_DEFAULT_HOURS);
         const plan = state.plan;
         // Задача 45: понятные числа плана. `summarizePlan` считает «к отправке»
         // по writable-проектам и отдельно — вклад pull-only; `syncProjectLines`
@@ -1455,33 +1502,19 @@ if (result?.ok === true) {
          * не меняет), второй — confirm:true: host пишет манифест и удаляет
          * каталоги старше срока. Сессии, зеркало и важные json не трогаются.
          */
+        /**
+         * «Убрать старые бэкапы»: два шага. Первый клик — подтверждение
+         * (ничего не меняет), второй — confirm:true: host удаляет безопасные
+         * старые бэкапы и кэши. Сессии, зеркало и важные json не трогаются.
+         */
         const cleanupBackups = async () => {
-          if (busy || gcBusy) return;
-          if (!gcConfirm) {
-            setGcConfirm(true);
-            setGcNote('');
+          if (busy) return;
+          if (!confirmGc) {
+            setConfirmGc(true);
             return;
           }
-          setGcBusy(true);
-          setGcNote('Убираю старые бэкапы и карантин…');
-          try {
-            const payload = await post(GC_PATH, { confirm: true });
-            const errors = Number(payload?.errors?.length ?? 0) || 0;
-            if (payload?.ok === false) {
-              setGcNote(payload?.message ?? 'Не удалось убрать старые бэкапы');
-            } else if ((payload?.removed ?? 0) > 0 || errors > 0) {
-              const freed = formatBytesShort(payload?.freedBytes);
-              setGcNote(`Удалено каталогов: ${payload?.removed ?? 0}${freed ? `, освобождено ${freed}` : ''}${errors > 0 ? `; ошибок: ${errors}` : ''}.`);
-            } else {
-              setGcNote(payload?.message ?? 'Убирать нечего.');
-            }
-            await refresh();
-          } catch (error) {
-            setGcNote(`Не удалось убрать старые бэкапы: ${explain(error)}`);
-          } finally {
-            setGcBusy(false);
-            setGcConfirm(false);
-          }
+          setConfirmGc(false);
+          await runDeletion('gc', {});
         };
 
         // Вкладки «Обзор / Синхронизация / Сессии / Ещё / Опасная зона»: все
@@ -1553,7 +1586,7 @@ if (result?.ok === true) {
           attention.push({ key: 'onboarding', text: `Новое устройство: осталось шагов — ${Number(data.onboarding.count)}.`, tab: 'sessions', action: 'Открыть «Сессии»' });
         }
         if (gcEnabled && gcCount > 0) {
-          attention.push({ key: 'gc', text: `Можно убрать старые бэкапы: ${gcCount} каталог(ов), ${gcSize || '0 Б'}.`, tab: 'sync', action: 'Открыть «Синхронизацию»' });
+          attention.push({ key: 'gc', text: `Можно убрать старые бэкапы и кэши: ${gcCount} каталог(ов), ${gcSize || '0 Б'}.`, tab: 'danger', action: 'Открыть «Опасную зону»' });
         }
 
         return h(
@@ -2196,9 +2229,9 @@ if (result?.ok === true) {
                   { style: S.hint },
                   `Сессий локально: ${status.local}, в зеркале: ${status.mirror}. Только локально: ${status.onlyLocal}, только в зеркале: ${status.onlyMirror}.`
                   + ((status.subagents ?? 0) > 0 ? ` Субагентов: ${status.subagents}, доступны ${status.subagentsAvailable ?? 0}.` : '')
-                  + ((status.blank?.count ?? 0) > 0
+                    + ((status.blank?.count ?? 0) > 0
                     ? ` Пустых: ${status.blank.count} — в облако не отправляются`
-                      + ((status.blank.hours ?? 24) > 0 ? `, карантин через ${status.blank.hours} ч.` : '; авто-карантин выключен.')
+                      + ((status.blank.hours ?? 24) > 0 ? `, автоудаление через ${status.blank.hours} ч.` : '; автоудаление выключено.')
                     : ''),
                 )
               : h('span', { style: S.hint }, state.loading ? 'Читаем состояние…' : 'Состояние пока неизвестно — обновите страницу.'),
@@ -2244,7 +2277,7 @@ if (result?.ok === true) {
               ? h('span', { style: S.note }, lastError)
               : null,
             (last?.childrenQuarantined ?? 0) > 0
-              ? h('span', { style: S.note }, `Вместе с родителями ушли в карантин субагентов: ${last.childrenQuarantined}.`)
+              ? h('span', { style: S.note }, `Вместе с родителями удалено субагентов: ${last.childrenQuarantined}.`)
               : null,
             (Array.isArray(last?.childrenMissing) ? last.childrenMissing.length : 0) > 0
               ? h('span', { style: S.note }, `Субагентов нет локально: ${last.childrenMissing.length} — их копии в зеркале защищены от удаления.`)
@@ -2320,7 +2353,7 @@ if (result?.ok === true) {
                     type: 'button',
                     style: S.button,
                     disabled: busy,
-                    title: 'Найти копии одной сессии с разными id: локально, в зеркале и в карантине',
+                    title: 'Найти копии одной сессии с разными id: локально и в зеркале',
                     onClick: () => void findDuplicates(),
                   },
                   state.busy === 'duplicates' ? 'Ищу дубли…' : 'Найти дубли',
@@ -2412,7 +2445,7 @@ if (result?.ok === true) {
                                 ...(group.sessions ?? []).filter(session => session.canonical !== true).map(session => h(
                                   'span',
                                   { key: session.id, style: { fontSize: 11.5, opacity: 0.8, overflowWrap: 'anywhere' } },
-                                  `− ${session.id}${session.side !== undefined && session.side !== '' ? ` [${session.side === 'both' ? 'локально и в зеркале' : session.side === 'mirror' ? 'в зеркале' : session.side === 'local' ? 'локально' : 'в карантине'}]` : ''}`,
+                                  `− ${session.id}${session.side !== undefined && session.side !== '' ? ` [${session.side === 'both' ? 'локально и в зеркале' : session.side === 'mirror' ? 'в зеркале' : session.side === 'local' ? 'локально' : 'удалена'}]` : ''}`,
                                 )),
                               )),
                               (plan.duplicates?.groups?.length ?? 0) > 20
@@ -2456,7 +2489,7 @@ if (result?.ok === true) {
                                     : null,
                                 )
                               : null,
-                            h('span', { style: S.hint }, 'Убрать лишние копии в карантин можно в «Опасной зоне»: каноническая копия каждой группы останется.'),
+                            h('span', { style: S.hint }, 'Удалить лишние копии навсегда можно в «Опасной зоне»: основная копия каждой группы останется.'),
                           )
                         : null,
                       (plan.localSkipped ?? 0) > 0
@@ -2506,10 +2539,10 @@ if (result?.ok === true) {
               ),
             ),
             // P1-4: пустые сессии (только заголовок, без названия) не уходят в
-            // облако; локальная копия через N часов убирается в карантин.
+            // облако; локальная копия через N часов удаляется безвозвратно.
             h(
               'label',
-              { style: S.field, title: 'Пустые сессии — только заголовок лога, без названия и переписки. Через N часов локальная копия убирается в карантин. 0 — не убирать автоматически.' },
+              { style: S.field, title: 'Пустые сессии — только заголовок лога, без названия и переписки. Через N часов локальная копия удаляется безвозвратно. 0 — не удалять автоматически.' },
               h('span', { style: S.label }, 'Убирать пустые сессии через (часов)'),
               h('input', {
                 style: { ...S.input, maxWidth: 160, colorScheme: themeScheme() },
@@ -2518,14 +2551,14 @@ if (result?.ok === true) {
                 min: 0,
                 max: BLANK_QUARANTINE_MAX_HOURS,
                 step: 1,
-                title: 'От 0 до 8760 часов. 0 — авто-карантин пустых сессий выключен, 24 — значение по умолчанию.',
+                title: 'От 0 до 8760 часов. 0 — автоудаление пустых сессий выключено, 24 — значение по умолчанию.',
                 value: draft.blankQuarantineHours,
                 onChange: (event) => set({ blankQuarantineHours: clampBlankQuarantineHours(event.target.value) }),
               }),
               h(
                 'span',
                 { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
-                'Пустые в облако не отправляются; 0 — не убирать автоматически. Кнопка «Убрать пустые сейчас» работает всегда.',
+                'Пустые в облако не отправляются; 0 — не удалять автоматически. Кнопка «Убрать пустые сейчас» в «Опасной зоне» работает всегда.',
               ),
             ),
             // A4: записанный алерт синхронизации дублируется в общий канал
@@ -2547,42 +2580,6 @@ if (result?.ok === true) {
               'span',
               { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
               'Через dsh-notify: «DSH: ошибка синхронизации» с видом ошибки и советом. Нужен установленный dsh-notify.',
-            ),
-            // P2-GC: старые бэкапы перед pull и локальный карантин удалённых
-            // сессий занимают место в dsh-sync. Убираем только по сроку и только
-            // по подтверждению; сессии, зеркало и важные json не трогаются.
-            h(
-              'div',
-              { style: { ...S.field, gap: 6 } },
-              h('span', { style: S.label }, 'Старые бэкапы и карантин'),
-              h(
-                'span',
-                { style: S.hint, className: 'dshs-gc-line', 'data-gc-count': String(gcCount), 'data-gc-bytes': String(gcBytes) },
-                gcText,
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  style: S.button,
-                  disabled: busy || gcBusy || !gcEnabled || gcCount === 0,
-                  title: 'Убрать бэкапы и карантин старше срока. Потребует подтверждения; сессии, зеркало и важные json не трогаются.',
-                  'aria-label': 'Убрать старые бэкапы',
-                  'data-action': 'gc',
-                  onClick: () => void cleanupBackups(),
-                },
-                gcBusy ? 'Убираю…' : 'Убрать старые бэкапы',
-              ),
-              gcConfirm
-                ? h(
-                    'div',
-                    { style: S.buttons },
-                    h('span', { style: S.note }, `Убрать ${gcCount} каталог(ов)? Это только бэкапы и карантин старше срока.`),
-                    h('button', { type: 'button', style: S.buttonSmall, disabled: gcBusy, onClick: () => void cleanupBackups() }, 'Да, убрать'),
-                    h('button', { type: 'button', style: S.buttonSmall, disabled: gcBusy, onClick: () => setGcConfirm(false) }, 'Отмена'),
-                  )
-                : null,
-              gcNote ? h('span', { style: S.note, 'data-gc-note': '1' }, gcNote) : null,
             ),
             h(
               'div',
@@ -2762,121 +2759,339 @@ if (result?.ok === true) {
             : null,
           ),
 
-          // --- 5. «Опасная зона»: красная вкладка; всё только по подтверждению ---
+          // --- 5. «Опасная зона»: только безвозвратное удаление ----------------
           h(
             'div',
             { ...panelProps('danger'), className: 'dshs-tabpanel dshs-tabpanel-danger dshs-danger-panel' },
             h(
-            Card,
-            {
-              title: t('sectionDeleted'),
-              hint: t('deletedHint'),
-            },
-            h(DeletedSection, { t }),
-          ),
-            plan !== null && plan !== undefined && (plan.deletionCount ?? 0) > 0
-              ? h(
-                  'div',
-                  { className: 'dshs-danger-block' },
-                  h('span', { style: S.error }, `Было бы удалено из зеркала: ${plan.deletionCount}. Это только список — нажмите «Применить удаления», чтобы перенести их в карантин на 30 дней.`),
-                  (plan.requireConfirmation?.subagents ?? 0) > 0
-                    ? h('span', { style: S.note }, `Вместе с родителем уйдут субагенты: ${plan.requireConfirmation.subagents} — их тоже можно будет восстановить.`)
-                    : null,
-                  plan.requireConfirmation?.overCount === true
-                    ? h('span', { style: S.note }, `Больше ${plan.requireConfirmation.maxCount ?? 5} сессий: убедитесь, что это не сбой доступа к диску.`)
-                    : null,
-                  h(
-                    CollapsedItem,
+              'div',
+              {
+                className: 'dshs-danger-warning',
+                role: 'note',
+                style: { ...S.card, gap: 8, borderColor: 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #d1242f) 40%, transparent)' },
+              },
+              h('div', { style: S.cardHead }, h('span', { style: S.accent }), h('h2', { style: S.cardTitle }, 'Удаление безвозвратное')),
+              h(
+                'span',
+                { style: { ...S.hint, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } },
+                'Отменить удаление или восстановить сессии нельзя. Сессия удаляется сразу и навсегда — на этом устройстве, в зеркале, резервном канале и вложениях. В истории Git могут остаться старые коммиты с прежними версиями, но в рабочей ветке и на устройствах сессии исчезнут.',
+              ),
+            ),
+            state.deletionResult !== null && state.deletionResult !== undefined || state.deletionError
+              ? (() => {
+                  const outcome = state.deletionResult ?? null;
+                  const layers = Array.isArray(outcome?.layers) ? outcome.layers : [];
+                  const overall = outcome?.overall ?? 'failed';
+                  const color = overall === 'done'
+                    ? 'var(--dsw-alias-state-success-primary, #2f9e44)'
+                    : overall === 'failed'
+                      ? 'var(--dsw-alias-state-error-primary, #d1242f)'
+                      : 'var(--dsw-alias-state-warn-primary, #e8590c)';
+                  return h(
+                    'section',
                     {
-                      title: 'Удаления',
-                      summary: `${plan.deletionCount} · в карантин на 30 дней`,
-                      badge: String(plan.deletionCount),
+                      className: 'dshs-deletion-result',
+                      'data-overall': overall,
+                      role: 'status',
+                      'aria-live': 'polite',
+                      'aria-label': 'Итог удаления',
+                      style: { ...S.card, gap: 8, borderColor: color },
                     },
                     h(
                       'div',
-                      { style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, maxHeight: 200, overflowY: 'auto', overscrollBehavior: 'contain' } },
-                      ...(plan.deletions ?? []).slice(0, 50).map((item) => h(
-                        'span',
-                        {
-                          key: item.id,
-                          title: String(item.shortId ?? shortSessionId(item.id)),
-                          style: { fontSize: 11.5, overflowWrap: 'anywhere' },
-                        },
-                        `${item.title !== undefined && item.title !== '' ? item.title : 'Без названия'} (${item.humanReason ?? item.reason})`,
-                      )),
-                      (plan.deletions?.length ?? 0) > 50
-                        ? h('span', { style: { fontSize: 11, opacity: 0.6 } }, `… ещё ${plan.deletions.length - 50}`)
-                        : null,
+                      { style: S.cardHead },
+                      h('span', { style: { ...S.accent, background: color } }),
+                      h('h2', { style: { ...S.cardTitle, margin: 0 } }, outcome !== null ? deletionOutcomeTitle(outcome) : 'Удаление не удалось'),
                     ),
-                  ),
-                  confirmDeletions
-                    ? h(
-                        'div',
-                        { style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 } },
-                        h('span', { style: S.hint }, `Подтвердите: ${plan.deletionCount} сессий уйдут из зеркала в карантин на 30 дней. Локальные сессии не изменятся.`),
-                        h(
+                    state.deletionError ? h('span', { style: S.error, role: 'alert' }, state.deletionError) : null,
+                    outcome?.alreadyDeleted === true
+                      ? h('span', { style: S.hint }, 'Эти сессии уже удалены — повторять нечего.')
+                      : null,
+                    outcome?.overall === 'partial'
+                      ? h('span', { style: S.note }, 'Удаление не завершено на всех слоях. Нажмите «Повторить» — будет продолжено с того же места.')
+                      : null,
+                    outcome?.jobId
+                      ? h('span', { style: S.meta }, `Задание: ${outcome.jobId}`)
+                      : null,
+                    ...layers.map((layer) => h(
+                      'div',
+                      {
+                        key: layer.key,
+                        className: 'dshs-deletion-layer',
+                        'data-layer': layer.key,
+                        'data-status': layer.status,
+                        style: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', minWidth: 0, fontSize: 12 },
+                      },
+                      h('span', { 'aria-hidden': 'true', style: { fontWeight: 700 } }, layer.tone === 'ok' ? '✓' : layer.tone === 'error' ? '✕' : layer.tone === 'warn' ? '!' : '–'),
+                      h('span', { style: { fontWeight: 600, minWidth: 0 } }, layer.label),
+                      h(
+                        'span',
+                        { style: S.meta },
+                        `${layer.statusLabel !== '' ? layer.statusLabel : layerStatusLabel(layer.status)}${layer.count > 0 ? ` · ${layer.count}` : ''}${layer.pending.length > 0 ? ` · ещё ${layer.pending.length}` : ''}`,
+                      ),
+                      layer.error !== '' ? h('span', { style: { ...S.error, minWidth: 0, overflowWrap: 'anywhere' } }, layer.error) : null,
+                    )),
+                    overall !== 'done' || state.deletionError
+                      ? h(
                           'div',
                           { style: S.buttons },
                           h(
                             'button',
-                            { type: 'button', style: S.danger, disabled: busy, onClick: () => void applyPlanDeletions() },
-                            state.busy === 'prune' ? 'Применяю…' : `Подтвердить удаление (${plan.deletionCount})`,
+                            {
+                              type: 'button',
+                              style: S.danger,
+                              disabled: busy,
+                              title: 'Повторить удаление тем же вызовом с теми же сессиями',
+                              onClick: () => void retryDeletion(),
+                            },
+                            busy ? 'Повторяю…' : 'Повторить',
                           ),
-                          h('button', { type: 'button', style: S.button, disabled: busy, onClick: () => setConfirmDeletions(false) }, 'Отмена'),
+                        )
+                      : null,
+                  );
+                })()
+              : null,
+            h(
+              Card,
+              {
+                title: 'Удалить сессии по плану',
+                hint: 'Безвозвратное удаление сессий, которые план предлагает убрать из зеркала. Сначала постройте план кнопкой «Проверить» на вкладке «Синхронизация».',
+                meta: plan !== null && plan !== undefined && (plan.deletionCount ?? 0) > 0
+                  ? h('span', { style: { ...S.badge, background: 'rgba(209,36,47,0.16)' } }, String(plan.deletionCount))
+                  : null,
+              },
+              plan === null || plan === undefined
+                ? h('span', { style: S.hint }, 'План ещё не построен: нажмите «Проверить» на вкладке «Синхронизация», затем вернитесь сюда.')
+                : (plan.deletionCount ?? 0) <= 0
+                  ? h('span', { style: { fontSize: 12, opacity: 0.75 } }, 'Удалять нечего: в плане нет сессий к удалению.')
+                  : h(
+                      'div',
+                      { className: 'dshs-danger-block' },
+                      h('span', { style: S.note }, `Было бы удалено из зеркала: ${plan.deletionCount}. Это только список — до подтверждения ничего не удаляется.`),
+                      (plan.requireConfirmation?.subagents ?? 0) > 0
+                        ? h('span', { style: S.note }, `Вместе с родителем будут удалены субагенты: ${plan.requireConfirmation.subagents}. Восстановить их будет нельзя.`)
+                        : null,
+                      plan.requireConfirmation?.overCount === true
+                        ? h('span', { style: S.note }, `Больше ${plan.requireConfirmation.maxCount ?? 5} сессий: убедитесь, что это не сбой доступа к диску.`)
+                        : null,
+                      h(
+                        CollapsedItem,
+                        {
+                          title: 'Удаления',
+                          summary: `${plan.deletionCount} · безвозвратно`,
+                          badge: String(plan.deletionCount),
+                        },
+                        h(
+                          'div',
+                          { style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, maxHeight: 200, overflowY: 'auto', overscrollBehavior: 'contain' } },
+                          ...(plan.deletions ?? []).slice(0, 50).map((item) => h(
+                            'span',
+                            {
+                              key: item.id,
+                              title: String(item.shortId ?? shortSessionId(item.id)),
+                              style: { fontSize: 11.5, overflowWrap: 'anywhere' },
+                            },
+                            `${item.title !== undefined && item.title !== '' ? item.title : 'Без названия'} (${item.humanReason ?? item.reason})`,
+                          )),
+                          (plan.deletions?.length ?? 0) > 50
+                            ? h('span', { style: { fontSize: 11, opacity: 0.6 } }, `… ещё ${plan.deletions.length - 50}`)
+                            : null,
                         ),
-                      )
-                    : h(
+                      ),
+                      confirmDeletions
+                        ? h(
+                            DangerConfirm,
+                            { label: 'Подтверждение безвозвратного удаления', onCancel: () => setConfirmDeletions(false) },
+                            h('span', { style: S.error }, `Удалить ${plan.deletionCount} сессий навсегда? Сессии исчезнут на этом устройстве, в зеркале, резервном канале и вложениях. Восстановить их будет нельзя.`),
+                            h('span', { style: S.hint }, 'В истории Git могут остаться старые коммиты с прежними версиями, но из рабочей ветки они исчезнут.'),
+                            h(
+                              'div',
+                              { style: S.buttons },
+                              h(
+                                'button',
+                                { type: 'button', style: S.danger, disabled: busy || planDeletionIds().length === 0, 'data-action': 'prune-confirm', onClick: () => void applyPlanDeletions() },
+                                state.busy === 'prune' ? 'Удаляю…' : `Удалить навсегда (${plan.deletionCount})`,
+                              ),
+                              h('button', { type: 'button', style: S.button, disabled: busy, onClick: () => setConfirmDeletions(false) }, 'Отмена'),
+                            ),
+                          )
+                        : h(
+                            'div',
+                            { style: S.buttons },
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                style: S.danger,
+                                disabled: busy || planDeletionIds().length === 0,
+                                'data-action': 'prune',
+                                title: 'Удалить эти сессии из зеркала и всех копий безвозвратно; восстановить их будет нельзя',
+                                onClick: () => setConfirmDeletions(true),
+                              },
+                              `Применить удаления (${plan.deletionCount})`,
+                            ),
+                          ),
+                    ),
+            ),
+            h(
+              Card,
+              {
+                title: 'Удалить дубли',
+                hint: 'Лишние копии одной и той же сессии с разными id. Основная копия каждой группы остаётся; лишние копии удаляются безвозвратно.',
+                meta: duplicateGroups.length > 0
+                  ? h('span', { style: { ...S.badge, background: 'rgba(209,36,47,0.16)' } }, String(duplicates.duplicates ?? duplicateLoserIds().length))
+                  : null,
+              },
+              duplicateGroups.length === 0
+                ? h('span', { style: S.hint }, 'Дублей не найдено. Нажмите «Найти дубли» на вкладке «Синхронизация».')
+                : (confirmDuplicates
+                  ? h(
+                      DangerConfirm,
+                      { label: 'Подтверждение удаления дублей', onCancel: () => setConfirmDuplicates(false), className: 'dshs-duplicates-actions' },
+                      h('span', { style: S.error }, `Удалить ${duplicates.duplicates ?? duplicateLoserIds().length} лишних копий навсегда? Основные копии останутся. Восстановить лишние копии будет нельзя.`),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          style: S.danger,
+                          disabled: busy,
+                          'data-action': 'duplicates-confirm',
+                          onClick: () => void applyDuplicateQuarantine(),
+                        },
+                        state.busy === 'duplicates-quarantine' ? 'Удаляю…' : `Удалить дубли навсегда (${duplicates.duplicates ?? duplicateLoserIds().length})`,
+                      ),
+                      h('button', { type: 'button', style: S.button, disabled: busy, onClick: () => setConfirmDuplicates(false) }, 'Отмена'),
+                    )
+                  : h(
+                      'div',
+                      { className: 'dshs-duplicates-actions' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          style: S.danger,
+                          disabled: busy || duplicateLoserIds().length === 0,
+                          'data-action': 'duplicates',
+                          title: 'Удалить лишние копии навсегда; основные копии останутся',
+                          onClick: () => setConfirmDuplicates(true),
+                        },
+                        `Удалить дубли навсегда (${duplicates.duplicates ?? duplicateLoserIds().length})`,
+                      ),
+                      h('span', { style: S.hint }, 'Будут удалены только лишние копии: основная копия каждой группы останется. Отменить удаление будет нельзя.'),
+                    )),
+            ),
+            h(
+              Card,
+              {
+                title: 'Удалить пустые сессии',
+                hint: 'Пустые сессии — только заголовок лога, без названия и переписки. Удаляются безвозвратно; непустые, активные и защищённые правилами не трогаются.',
+                meta: blankCount > 0
+                  ? h('span', { style: { ...S.badge, background: 'rgba(209,36,47,0.16)' } }, String(blankCount))
+                  : null,
+              },
+              h(
+                'div',
+                {
+                  className: 'dshs-blank-line',
+                  'data-blank-count': String(blankCount),
+                  style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, fontSize: 12 },
+                },
+                h(
+                  'span',
+                  { style: { minWidth: 0, textAlign: 'justify', hyphens: 'auto' } },
+                  blankInfo === null
+                    ? 'Сколько пустых сессий — пока неизвестно: обновите состояние.'
+                    : blankCount > 0
+                      ? `Пустых сессий: ${blankCount}${blankHours > 0 ? `; автоудаление через ${blankHours} ч` : ' — автоудаление выключено'}`
+                      : `Пустых сессий нет${blankHours === 0 ? ' — автоудаление выключено' : ''}`,
+                ),
+                confirmBlanks
+                  ? h(
+                      DangerConfirm,
+                      { label: 'Подтверждение удаления пустых сессий', onCancel: () => setConfirmBlanks(false) },
+                      h('span', { style: S.error }, `Удалить ${blankCount} пустых сессий навсегда? Восстановить их будет нельзя.`),
+                      h(
                         'div',
                         { style: S.buttons },
                         h(
                           'button',
-                          {
-                            type: 'button',
-                            style: S.danger,
-                            disabled: busy,
-                            title: 'Перенести эти сессии из зеркала в карантин на 30 дней',
-                            onClick: () => setConfirmDeletions(true),
-                          },
-                          `Применить удаления (${plan.deletionCount})`,
+                          { type: 'button', style: S.danger, disabled: busy || blankCount === 0, 'data-action': 'blank-quarantine-confirm', onClick: () => void removeBlanks() },
+                          state.busy === 'blank-quarantine' ? 'Удаляю…' : `Да, удалить навсегда (${blankCount})`,
                         ),
+                        h('button', { type: 'button', style: S.button, disabled: busy, onClick: () => setConfirmBlanks(false) }, 'Отмена'),
                       ),
-                )
-              : h('span', { style: { fontSize: 12, opacity: 0.75 } }, 'Удалений нет: удалять из зеркала нечего.'),
-            duplicateGroups.length > 0
-              ? (confirmDuplicates
-                ? h(
-                    'div',
-                    { className: 'dshs-duplicates-actions' },
-                    h('span', { style: S.hint }, `Подтвердите: ${duplicates.duplicates ?? duplicateLoserIds().length} лишних копий уйдут в карантин на 30 дней. Канонические копии останутся.`),
-                    h(
-                      'button',
-                      {
-                        type: 'button',
-                        style: S.danger,
-                        disabled: busy,
-                        onClick: () => void applyDuplicateQuarantine(),
-                      },
-                      state.busy === 'duplicates-quarantine' ? 'Убираю…' : `Подтвердить карантин (${duplicates.duplicates ?? duplicateLoserIds().length})`,
+                    )
+                  : h(
+                      'div',
+                      { style: S.buttons },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          style: S.danger,
+                          className: 'dshs-btn-small',
+                          disabled: busy || blankCount === 0,
+                          title: 'Удалить пустые сессии безвозвратно. Потребует подтверждения; непустые, активные и явно защищённые не трогаются. Запись убирается и из workspace.',
+                          'data-action': 'blank-quarantine',
+                          onClick: () => setConfirmBlanks(true),
+                        },
+                        `Убрать пустые сейчас`,
+                      ),
                     ),
-                    h('button', { type: 'button', style: S.button, disabled: busy, onClick: () => setConfirmDuplicates(false) }, 'Отмена'),
-                  )
-                : h(
-                    'div',
-                    { className: 'dshs-duplicates-actions' },
-                    h(
-                      'button',
-                      {
-                        type: 'button',
-                        style: S.danger,
-                        disabled: busy,
-                        title: 'Перенести лишние копии в карантин на 30 дней; канонические останутся',
-                        onClick: () => setConfirmDuplicates(true),
-                      },
-                      `Убрать дубли в карантин (${duplicates.duplicates ?? duplicateLoserIds().length})`,
+              ),
+            ),
+            h(
+              Card,
+              {
+                title: 'Убрать старые бэкапы и кэши',
+                hint: 'Удаляет только безопасные старые бэкапы и кэши старше срока. Сессии, зеркало, настройки и вложения не трогаются.',
+                meta: gcCount > 0
+                  ? h('span', { style: { ...S.badge, background: 'rgba(209,36,47,0.16)' } }, String(gcCount))
+                  : null,
+              },
+              h(
+                'div',
+                { style: { ...S.field, gap: 6 } },
+                h(
+                  'span',
+                  { style: S.hint, className: 'dshs-gc-line', 'data-gc-count': String(gcCount), 'data-gc-bytes': String(gcBytes) },
+                  gcText,
+                ),
+                confirmGc
+                  ? h(
+                      DangerConfirm,
+                      { label: 'Подтверждение уборки старых бэкапов', onCancel: () => setConfirmGc(false) },
+                      h('span', { style: S.note }, `Убрать ${gcCount} каталог(ов) старых бэкапов и кэшей? Сессии и зеркало не пострадают.`),
+                      h(
+                        'div',
+                        { style: S.buttons },
+                        h(
+                          'button',
+                          { type: 'button', style: S.danger, disabled: busy || gcCount === 0, 'data-action': 'gc-confirm', onClick: () => void cleanupBackups() },
+                          state.busy === 'gc' ? 'Убираю…' : 'Да, убрать',
+                        ),
+                        h('button', { type: 'button', style: S.button, disabled: busy, onClick: () => setConfirmGc(false) }, 'Отмена'),
+                      ),
+                    )
+                  : h(
+                      'div',
+                      { style: S.buttons },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          style: S.button,
+                          disabled: busy || !gcEnabled || gcCount === 0,
+                          title: 'Убрать безопасные старые бэкапы и кэши старше срока. Потребует подтверждения; сессии, зеркало и важные json не трогаются.',
+                          'aria-label': 'Убрать старые бэкапы',
+                          'data-action': 'gc',
+                          onClick: () => void cleanupBackups(),
+                        },
+                        state.busy === 'gc' ? 'Убираю…' : 'Убрать старые бэкапы',
+                      ),
                     ),
-                    h('span', { style: S.hint }, 'Копии не удаляются безвозвратно: их можно вернуть в карточке «Удалённые».'),
-                  ))
-              : null,
+              ),
+            ),
           ),
         );
 

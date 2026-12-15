@@ -327,7 +327,7 @@ test('контракт WebDAV: методы, capabilities, таймауты — 
   assert.equal(normalized.supports('lightProbe'), true)
 })
 
-test('контракт Яндекс.Диска: sync/commit без заявленных capabilities', async () => {
+test('контракт Яндекс.Диска: sync/commit/remove (permanently=true)', async () => {
   const backend = yandexModule.createYandexBackend({
     backend: 'yandex',
     repoDir: join(tmpdir(), 'dsh-contract-yandex'),
@@ -337,23 +337,19 @@ test('контракт Яндекс.Диска: sync/commit без заявле�
   assert.equal(backend.kind, 'yandex')
   assert.equal(typeof backend.sync, 'function')
   assert.equal(typeof backend.commit, 'function')
+  assert.equal(typeof backend.remove, 'function')
+  assert.equal(typeof backend.purgeTrash, 'function')
   assert.equal(backend.capabilities, undefined)
   assert.deepEqual(webdavModule.backendCapabilities(backend), {
     list: false,
     sync: true,
     commit: true,
-    remove: false,
+    remove: true,
     lightProbe: false,
   })
-  // Неподдерживаемая операция — понятная ошибка reserve/unsupported, не TypeError.
   const normalized = webdavModule.normalizeBackend(backend)
   assert.equal(normalized.supports('sync'), true)
-  assert.equal(normalized.supports('remove'), false)
-  await assert.rejects(() => normalized.remove('x'), (error) => {
-    assert.equal(error.code, webdavModule.RESERVE_CODES.unsupported)
-    assert.match(error.message, /не поддерживает операцию «remove»/)
-    return true
-  })
+  assert.equal(normalized.supports('remove'), true)
 })
 
 test('контракт папки-облака: sync/commit/compare, capabilities выводятся', async () => {
@@ -365,12 +361,13 @@ test('контракт папки-облака: sync/commit/compare, capabilitie
   assert.equal(typeof backend.sync, 'function')
   assert.equal(typeof backend.commit, 'function')
   assert.equal(typeof backend.compare, 'function')
+  assert.equal(typeof backend.remove, 'function')
   assert.equal(backend.capabilities, undefined)
   assert.deepEqual(webdavModule.backendCapabilities(backend), {
     list: false,
     sync: true,
     commit: true,
-    remove: false,
+    remove: true,
     lightProbe: false,
   })
 })

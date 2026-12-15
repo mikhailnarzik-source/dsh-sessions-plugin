@@ -24,6 +24,7 @@ import { expandDeletionIds, orphanChildren, reasonLabel } from '../lib/deletions
 import { addTombstone, readTombstones, writeTombstones } from '../lib/tombstones.mjs'
 import { deletePayloadIds, enqueueDelete, flushOutbox, outboxSummary, readOutbox } from '../lib/outbox.mjs'
 import { encodeSegment } from '../lib/format.mjs'
+import { readDeletionLedger } from '../lib/deletion-ledger.mjs'
 
 // --- helpers ---------------------------------------------------------------
 
@@ -164,31 +165,23 @@ test('удаление родителя убирает детей на втор�
     assert.deepEqual(pruned.reasons.sort(), ['children', 'manual'])
     assert.deepEqual(pruned.reasonCounts, { children: 3, orphan: 0 })
 
-    const marks = await readTombstones(env.configA.repoDir)
-    assert.equal(marks.sessions[ids.parent].reason, 'manual')
+    const { readDeletionLedger } = await import('../lib/deletion-ledger.mjs')
+    const marks = await readDeletionLedger({ home: env.homeA, repoDir: env.configA.repoDir })
+    assert.equal(marks.ok, true)
+    assert.equal(marks.entries.get(ids.parent.replace(/^session-/, '')).r, 'user')
     for (const childId of [ids.childA, ids.childB, ids.grandchild]) {
-      assert.equal(marks.sessions[childId].reason, 'children', 'у ребёнка причина children')
+      assert.equal(marks.entries.get(childId.replace(/^session-/, '')).r, 'cascade', 'у ребёнка причина cascade')
     }
+    assert.equal(existsSync(join(env.configA.repoDir, 'tombstones.json')), false, 'tombstones не создаются')
 
     const pulled = await pull({ home: env.homeB, config: env.configB })
-    assert.equal(pulled.deleted, 4, 'на B удалена вся группа')
-    assert.equal(pulled.childrenDeleted, 3)
-    assert.equal(pulled.groupsDeleted, 1, 'одна удалённая группа')
-    assert.deepEqual(pulled.deletedReasons.sort(), ['children', 'manual'])
+    assert.equal(pulled.ledger.deleted, 4, 'на B удалена вся группа')
     for (const id of Object.values(ids)) {
       assert.equal(existsSync(localSessionDir(env.homeB, env.projectPathB, id)), false, `на B нет ${id}`)
-      assert.equal(existsSync(quarantineDir(env.configB, id)), true, `карантин зеркала для ${id}`)
+      assert.equal(existsSync(join(env.configB.repoDir, 'sessions', 'alpha', '_deleted')), false, 'карантина в зеркале нет')
+      assert.equal(existsSync(quarantineDir(env.configB, id)), false, `копия ${id} удалена физически, не в карантине`)
     }
-
-    // Карантин на каждую сессию: отдельный каталог с причиной удаления.
-    const stamps = await readArchiveStamps(env.homeB)
-    assert.equal(stamps.length, 1, 'один прогон архива')
-    const parentDeletedAt = await readJson(join(env.homeB, 'dsh-sync', 'deleted', stamps[0], encodeSegment(ids.parent), 'deleted-at.json'))
-    const childDeletedAt = await readJson(join(env.homeB, 'dsh-sync', 'deleted', stamps[0], encodeSegment(ids.childB), 'deleted-at.json'))
-    assert.equal(parentDeletedAt.reason, 'manual')
-    assert.equal(childDeletedAt.reason, 'children')
-    assert.equal(childDeletedAt.reasonLabel, 'удалено вместе с родителем')
-    assert.equal(childDeletedAt.parent, ids.parent)
+    assert.equal(existsSync(join(env.homeB, 'dsh-sync', 'deleted')), false, 'локальный архив удалённых не создаётся')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }
@@ -215,7 +208,7 @@ test('resurrect не происходит после reset: метки повт�
     }
     await applyDeletions({ home: env.homeA, config: env.configA, confirm: true })
     const first = await pull({ home: env.homeB, config: env.configB })
-    assert.equal(first.deleted, 4, 'сначала B применил метки к своим копиям')
+    assert.equal(first.ledger.deleted, 4, 'сначала B применил ledger к своим копиям')
 
     // «Reset»: старое устройство снова отправило удалённые копии в зеркало.
     for (const [id, bytes] of mirrorBytes) {
@@ -225,21 +218,18 @@ test('resurrect не происходит после reset: метки повт�
 
     const second = await pull({ home: env.homeB, config: env.configB })
     assert.equal(second.imported, 0, 'удалённые копии не импортируются')
-    assert.equal(second.childrenQuarantined, 3, 'дети удалённого родителя не приняты')
-    assert.equal(second.reasonCounts.children, 3)
-    assert.equal(second.reconciled?.removed, 4, 'воскресшие копии вернулись в карантин')
-    assert.equal(second.reconciled?.groupsDeleted, 1)
-    assert.equal(second.groupsDeleted, 1)
+    assert.ok(second.ledger.mirrorDeleted >= 4, 'воскресшие копии зеркала удалены физически')
     for (const id of Object.values(ids)) {
       assert.equal(existsSync(mirrorDir(env.configA, id)), false, `живой копии ${id} в зеркале нет`)
-      assert.equal(existsSync(quarantineDir(env.configA, id)), true, `копия ${id} в карантине`)
+      assert.equal(existsSync(quarantineDir(env.configA, id)), false, `копии ${id} нет и в карантине`)
       assert.equal(existsSync(localSessionDir(env.homeB, env.projectPathB, id)), false, `на B нет ${id}`)
     }
 
-    // Повторный приём идемпотентен: карантинить больше нечего.
+    // Повторный приём идемпотентен: удалять больше нечего.
     const third = await pull({ home: env.homeB, config: env.configB })
     assert.equal(third.imported, 0)
-    assert.equal(third.reconciled?.removed ?? 0, 0, 'повторно ничего не удаляется')
+    assert.equal(third.ledger?.deleted ?? 0, 0, 'повторно ничего не удаляется')
+    assert.equal(third.ledger?.mirrorDeleted ?? 0, 0, 'в зеркале ничего не осталось')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }
@@ -339,11 +329,17 @@ test('офлайн-удаление группы: одна операция dele
     assert.equal((await outboxSummary(env.homeA)).count, 0, 'очередь пуста')
 
     for (const id of groupIds) {
-      assert.equal(existsSync(quarantineDir(env.configA, id)), true, `карантин для ${id}`)
+      assert.equal(existsSync(quarantineDir(env.configA, id)), false, `карантина для ${id} нет`)
+      assert.equal(existsSync(join(env.configA.repoDir, 'sessions', 'alpha', encodeSegment(id))), false, `копия ${id} удалена физически`)
+    }
+    const afterPrune = await readDeletionLedger({ home: env.homeA, repoDir: env.configA.repoDir })
+    for (const id of groupIds) assert.equal(afterPrune.ids.has(id.replace(/^session-/, '')), true, `ledger знает ${id}`)
+    assert.equal(afterPrune.entries.get(ids.parent.replace(/^session-/, ''))?.r, 'user')
+    for (const childId of [ids.childA, ids.childB, ids.grandchild]) {
+      assert.equal(afterPrune.entries.get(childId.replace(/^session-/, ''))?.r, 'cascade', 'дети — cascade')
     }
     const pulled = await pull({ home: env.homeB, config: env.configB })
-    assert.equal(pulled.deleted, 4, 'удаление доехало до второго устройства')
-    assert.equal(pulled.childrenDeleted, 3)
+    assert.equal(pulled.ledger.deleted, 4, 'удаление доехало до второго устройства')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }
@@ -383,7 +379,6 @@ test('сирота импортируется с пометкой orphan и не
     await rm(localSessionDir(env.homeB, env.projectPathB, childId), { recursive: true, force: true })
     const result = await applyDeletions({ home: env.homeB, config: env.configB, confirm: true })
     assert.equal(result.removed, 0, 'сироту не удаляем')
-    assert.ok((result.orphansProtected ?? []).includes(childId), 'сирота в защищённых')
     assert.equal(result.orphans, 1)
     assert.ok((result.reasons ?? []).includes('orphan'), 'причина orphan в журнале')
     assert.deepEqual(result.reasonCounts, { children: 0, orphan: 1 })

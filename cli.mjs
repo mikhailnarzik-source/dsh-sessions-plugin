@@ -42,6 +42,7 @@ import {
   collectSecondaryPrunePlan,
   normalizeDeleteIds,
 } from './lib/delete-everywhere.mjs'
+import { planPermanentDelete } from './lib/permanent-delete.mjs'
 
 const VALUE_FLAGS = new Set(['home', 'remote', 'repo', 'branch', 'path', 'title', 'project', 'backend', 'months', 'yandex-token', 'yandex-path', 'id'])
 /** Флаги-переключатели без значения: всё остальное с `--` — неизвестный флаг. */
@@ -908,8 +909,8 @@ function printDeleteReport(report, opts) {
   for (const warning of report.warnings ?? []) console.log(`внимание: ${warning}`)
   if (report.journal !== undefined) console.log(`журнал: ${report.journal}`)
   console.log('')
-  console.log(`история Git не переписывается: ${GIT_HISTORY_WARNING}`)
-  console.log('восстановить эти сессии нельзя; у других устройств локальные копии снимет метка удаления')
+  console.log(`история: ${GIT_HISTORY_WARNING}`)
+  console.log('восстановить эти сессии нельзя; у других устройств копии удалит скрытый журнал удалений')
 }
 
 /**
@@ -935,7 +936,7 @@ async function cmdDelete(sub, rest, opts) {
     return
   }
   if (opts.confirm !== true) {
-    const plan = await collectDeleteEverywherePlan({ home: dshHome, config, ids: requested })
+    const plan = await planPermanentDelete({ home: dshHome, config, ids: requested, deviceId: config.deviceId })
     if (opts.json === true) {
       console.log(JSON.stringify({ ok: true, dryRun: true, plan }))
       return
@@ -948,12 +949,16 @@ async function cmdDelete(sub, rest, opts) {
   // «Удалить навсегда» меняет локальные копии, метки и зеркало — под общим
   // локом, чтобы не пересечься с синхронизацией.
   return withCliLock(dshHome, 'delete', async () => {
+  // Свежий план + planId (TTL 10 минут): подтверждение не может удалить id,
+  // которых не было в пересчитанном плане.
+  const planned = await planPermanentDelete({ home: dshHome, config, ids: requested, deviceId: config.deviceId })
   const report = await applyDeleteEverywhere({
     home: dshHome,
     config,
     ids: requested,
     confirm: true,
-    writeTombstones: true,
+    planId: planned.planId,
+    requirePlanId: true,
     syncMirror: true,
     deviceId: config.deviceId,
     by: 'owner',

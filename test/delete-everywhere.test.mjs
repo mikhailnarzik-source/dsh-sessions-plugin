@@ -25,6 +25,7 @@ import { defaultConfig, saveConfig } from '../lib/config.mjs'
 import { LOG_NAME, listLocalSessions, localSessionDir } from '../lib/store.mjs'
 import { withMirrorLock } from '../lib/mirror-write.mjs'
 import { readTombstones } from '../lib/tombstones.mjs'
+import { isDeleted, readDeletionLedger } from '../lib/deletion-ledger.mjs'
 import {
   GIT_HISTORY_WARNING,
   applyDeleteEverywhere,
@@ -385,7 +386,7 @@ test('T2b: занятое зеркало — действие не начина�
   }
 })
 
-test('D8-хвост: метки удаления ставятся CLI-режимом (родитель manual, дети children)', async () => {
+test('D8-хвост: ledger пишется CLI-режимом (родитель user, дети cascade), tombstones не создаются', async () => {
   const env = await makeEnvironment()
   try {
     const parent = `session-${randomUUID()}`
@@ -400,11 +401,13 @@ test('D8-хвост: метки удаления ставятся CLI-режим
       deviceId: 'device-cli',
     })
     assert.equal(report.ok, true)
-    const tombstones = await readTombstones(env.mirror)
-    assert.equal(tombstones.sessions[parent].reason, 'manual')
-    assert.equal(tombstones.sessions[parent].by, 'owner')
-    assert.equal(tombstones.sessions[child].reason, 'children')
-    assert.equal(tombstones.sessions[child].parent, parent)
+    const ledger = await readDeletionLedger({ home: env.home, repoDir: env.mirror })
+    assert.equal(ledger.ok, true)
+    assert.equal(isDeleted(ledger, parent), true)
+    assert.equal(isDeleted(ledger, child), true)
+    assert.equal(ledger.entries.get(parent.replace(/^session-/, '')).r, 'user')
+    assert.equal(ledger.entries.get(child.replace(/^session-/, '')).r, 'cascade')
+    assert.equal(existsSync(join(env.mirror, 'tombstones.json')), false, 'tombstones больше не пишутся')
   } finally {
     await dropEnvironment(env)
   }
@@ -569,9 +572,11 @@ test('безопасность: открытая сессия (session.lock) н�
     await writeFile(join(localDir, 'session.lock'), '{}')
     const mirrorDir = await writeCopy(join(env.mirror, 'sessions', 'alpha', id), logBytes(env.projectDir, id))
     const report = await applyDeleteEverywhere({ home: env.home, config: env.config, ids: [id], confirm: true, deviceId: 'device-lock' })
-    assert.equal(report.ok, true)
+    assert.equal(report.ok, false, 'открытая копия не даёт «удалено везде»')
+    assert.equal(report.overall, 'partial')
     assert.equal(report.skippedLocked, 1)
     assert.equal(report.partial, true, 'открытая копия — не «полностью удалено»')
+    assert.equal(report.layers.local.status, 'failed')
     assert.ok(existsSync(localDir), 'каталог открытой сессии не тронут')
     assert.equal(existsSync(mirrorDir), false, 'остальные копии удалены')
     assert.ok(report.warnings.some(text => /открыта/.test(text)))

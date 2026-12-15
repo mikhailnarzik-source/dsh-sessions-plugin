@@ -818,7 +818,7 @@ test('UI: чип режима и меню с объяснением и подт�
   // Подтверждение один раз: «Убрать копию из облака».
   const confirmMenu = walk(resolveNode(exported.__test.SessionModeMenu({ mode: 'cloud', confirm: true })))
   const confirmText = confirmMenu.map(textOf).join('\n')
-  assert.match(confirmText, /карантин/)
+  assert.match(confirmText, /безвозвратно/)
   assert.ok(buttonsIn(confirmMenu[0] ?? confirmMenu).some(button => textOf(button).includes('Убрать копию из облака')))
   assert.ok(buttonsIn(confirmMenu[0] ?? confirmMenu).some(button => textOf(button).includes('Отмена')))
 })

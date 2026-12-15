@@ -196,7 +196,7 @@ test('push без адреса репозитория говорит об это
   }
 })
 
-test('push удаления не выполняет, а подтверждённое «Применить удаления» переносит в карантин', async () => {
+test('push удаления не выполняет, а подтверждённое «Применить удаления» удаляет копию безвозвратно', async () => {
   const env = await makeEnvironment()
   try {
     const keep = `session-${randomUUID()}`
@@ -218,11 +218,10 @@ test('push удаления не выполняет, а подтверждённ
     const result = await applyDeletions({ home: env.homeA, config: env.configA, confirm: true })
     assert.equal(result.removed, 1)
     assert.deepEqual(result.removedIds, [drop])
-    assert.equal(result.removedReason, 'удалено локально')
-    // Живая копия исчезла, карантин на 30 дней — на месте.
+    // Живая копия исчезла, карантина и теневых копий нет.
     assert.equal(existsSync(join(env.configA.repoDir, 'sessions', 'alpha', drop, 'session.v4.jsonl.zstd')), false)
-    assert.equal(existsSync(join(env.configA.repoDir, 'sessions', 'alpha', '_deleted', drop, 'session.v4.jsonl.zstd')), true)
-    assert.equal(existsSync(join(env.configA.repoDir, 'sessions', 'alpha', '_deleted', drop, 'deleted-at.json')), true)
+    assert.equal(existsSync(join(env.configA.repoDir, 'sessions', 'alpha', '_deleted', drop, 'session.v4.jsonl.zstd')), false)
+    assert.equal(existsSync(join(env.configA.repoDir, 'sessions', 'alpha', '_deleted', drop, 'deleted-at.json')), false)
     assert.equal(existsSync(join(env.configA.repoDir, 'sessions', 'alpha', keep, 'session.v4.jsonl.zstd')), true)
   } finally {
     await rm(env.root, { recursive: true, force: true })

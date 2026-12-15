@@ -300,7 +300,17 @@ test('страница настроек: пять вкладок с role=tablist
     assert.ok(moreTitles.includes(title), `карточка «${title}» — во вкладке «Ещё»`)
   }
   const dangerPanel = panelOf(tree, 'danger')
-  assert.ok(walk(dangerPanel).some((node) => node.type === 'h2' && textOf(node).trim() === 'Удалённые'), '«Удалённые» — в «Опасной зоне»')
+  const dangerTitles = walk(dangerPanel).filter((node) => node.type === 'h2').map((node) => textOf(node).trim())
+  assert.deepEqual(
+    dangerTitles,
+    ['Удаление безвозвратное', 'Удалить сессии по плану', 'Удалить дубли', 'Удалить пустые сессии', 'Убрать старые бэкапы и кэши'],
+    'в «Опасной зоне» — предупреждение и четыре карточки безвозвратного удаления',
+  )
+  assert.equal(dangerTitles.includes('Удалённые'), false, 'старой карточки «Удалённые» нет')
+  const dangerText = textOf(dangerPanel)
+  assert.match(dangerText, /Отменить удаление или восстановить сессии нельзя/)
+  assert.match(dangerText, /В истории Git могут остаться старые коммиты/)
+  assert.equal(walk(dangerPanel).some((node) => node.type === 'button' && /^Восстановить/.test(textOf(node).trim())), false, 'кнопок восстановления нет')
 })
 
 test('неактивные вкладки скрыты, но все поля остаются в DOM и доступны после переключения', () => {

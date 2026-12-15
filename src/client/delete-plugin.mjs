@@ -10,6 +10,7 @@
  */
 import { makeIcons } from './icons.mjs';
 import { makePrimitives } from './primitives.mjs';
+import { normalizeDeletionResult, deletionOutcomeTitle, layerStatusLabel } from './deletion-result.mjs';
 
 export function createDeletePlugin(require) {
     const React = require('react')
@@ -36,7 +37,7 @@ export function createDeletePlugin(require) {
       'menu.delete': 'Delete session',
       'dialog.title': 'Delete session?',
       'dialog.question': 'Are you sure you want to delete this session?',
-      'dialog.detail': 'The conversation history, its projection cache and its workspace entry are removed. Project files on disk are kept unless you choose to delete them in the next step.',
+      'dialog.detail': 'The conversation history, its projection cache and its workspace entry are removed permanently. Project files on disk are kept unless you choose to delete them in the next step.',
       'dialog.checking': 'Checking linked sessions and files…',
       'dialog.confirmTitle': 'Confirm deletion',
       'dialog.confirmDetail': 'Session "{title}" will be deleted permanently. This action cannot be undone.',
@@ -50,15 +51,15 @@ export function createDeletePlugin(require) {
       'related.title': 'Session is linked to other sessions',
       'related.desc': 'Linked sessions: {count}. Descendant sessions are deleted with this one.',
       'related.note': 'Review the linked sessions before continuing.',
-      'related.children': 'Subagent sessions deleted together with this one: {count}. They can be restored from Deleted.',
+      'related.children': 'Subagent sessions will be deleted together with this one: {count}. They cannot be restored.',
       'related.show': 'Show the list ({count})',
       'related.parent': 'parent session',
       'related.child': 'child session',
       'related.running': 'running',
       'related.untitled': 'Untitled session',
-      'files.checkbox': 'Also delete the files this session created ({count})',
+      'files.checkbox': 'Also delete the files this session created, without a copy ({count})',
       'files.show': 'Show the paths ({count})',
-      'files.risk': 'The created files will be removed from disk; a backup is kept in quarantine for 30 days.',
+      'files.risk': 'The created files will be deleted from disk without a copy and cannot be recovered.',
       'files.protected': 'Existing modified files ({count}) are left in place — they are project sources.',
       'session.liveNote': 'This session is open right now. It will be closed as part of the deletion.',
       'session.runningNote': 'This session is generating a reply. It will be stopped and closed as part of the deletion.',
@@ -67,17 +68,28 @@ export function createDeletePlugin(require) {
       'error.invalid': 'The request was rejected.',
       'error.network': 'The request failed. Nothing was deleted.',
       'error.generic': 'Operation failed: {message}',
-      'dialog.scopeTitle': 'Where to delete',
-      'dialog.scopeEverywhere': 'Delete on every device — the session disappears from the shared repository too.',
-      'dialog.scopeLocal': 'Only on this device — the session comes back on the next sync.',
-      'dialog.warning': 'Deletion is permanent and, by default, propagates to the other devices through synchronization.',
+      'dialog.warning': 'Deletion is permanent: the session disappears from this device, the shared repository and backups, and cannot be restored. Old commits may remain in Git history.',
+      'result.partial': 'The deletion was not completed everywhere. Check the layers below and press Retry — the remaining copies will be deleted.',
+      'result.failed': 'The deletion did not finish. Check the layers below and press Retry.',
+      'result.title.done': 'Deleted permanently',
+      'result.title.partial': 'Deletion not finished',
+      'result.title.failed': 'Deletion failed',
+      'result.title.already': 'Already deleted',
+      'result.retry': 'Retry',
+      'result.job': 'Job: {id}',
+      'result.layers': 'What happened',
+      'result.already': 'Already deleted',
+      'result.layerStatus.done': 'done',
+      'result.layerStatus.pending': 'not finished',
+      'result.layerStatus.failed': 'error',
+      'result.layerStatus.skipped': 'skipped',
 }
 
     const ru = {
       'menu.delete': 'Удалить сессию',
       'dialog.title': 'Удалить сессию?',
       'dialog.question': 'Вы точно хотите удалить данную сессию?',
-      'dialog.detail': 'История переписки, кэш проекций и запись в списке workspace будут удалены. Файлы проекта на диске останутся, если не отметить их удаление на следующем шаге.',
+      'dialog.detail': 'История переписки, кэш проекций и запись в списке workspace будут удалены безвозвратно. Файлы проекта на диске останутся, если не отметить их удаление на следующем шаге.',
       'dialog.checking': 'Проверка связанных сессий и файлов…',
       'dialog.confirmTitle': 'Подтверждение удаления',
       'dialog.confirmDetail': 'Сессия «{title}» будет удалена безвозвратно. Это действие нельзя отменить.',
@@ -91,15 +103,15 @@ export function createDeletePlugin(require) {
       'related.title': 'Сессия связана с другими',
       'related.desc': 'Связанных сессий: {count}. Дочерние сессии будут удалены вместе с этой.',
       'related.note': 'Проверьте список связанных сессий, прежде чем продолжать.',
-      'related.children': 'Вместе с этой сессией будут удалены субагенты: {count}. Это удаление навсегда — вернуть их из «Удалённых» уже нельзя.',
+      'related.children': 'Вместе с этой сессией будут удалены субагенты: {count}. Восстановить их будет нельзя.',
       'related.show': 'Показать список ({count})',
       'related.parent': 'родительская сессия',
       'related.child': 'дочерняя сессия',
       'related.running': 'активна',
       'related.untitled': 'Сессия без названия',
-      'files.checkbox': 'Также удалить файлы, созданные этой сессией ({count})',
+      'files.checkbox': 'Также удалить файлы, созданные этой сессией, без копии ({count})',
       'files.show': 'Показать пути ({count})',
-      'files.risk': 'Созданные файлы будут удалены с диска; копия сохранится в карантине (30 дней).',
+      'files.risk': 'Созданные файлы будут удалены с диска без копии — восстановить их будет нельзя.',
       'files.protected': 'Изменённые существующие файлы ({count}) не удаляются — это исходники проекта.',
       'session.liveNote': 'Сессия открыта прямо сейчас. При удалении она будет закрыта.',
       'session.runningNote': 'Сессия сейчас генерирует ответ. При удалении она будет остановлена и закрыта.',
@@ -108,10 +120,21 @@ export function createDeletePlugin(require) {
       'error.invalid': 'Запрос отклонён.',
       'error.network': 'Не удалось выполнить запрос. Ничего не удалено.',
       'error.generic': 'Не удалось выполнить: {message}',
-      'dialog.scopeTitle': 'Где удалять',
-      'dialog.scopeEverywhere': 'На всех устройствах — сессия исчезнет и из общего репозитория.',
-      'dialog.scopeLocal': 'Только на этом устройстве — при следующей синхронизации сессия вернётся.',
-      'dialog.warning': 'Удаление необратимо и по умолчанию распространяется на другие устройства через синхронизацию.',
+      'dialog.warning': 'Удаление необратимо: сессия исчезнет с этого устройства, из общего репозитория и из резервных копий, восстановить её будет нельзя. В истории Git могут остаться старые коммиты.',
+      'result.partial': 'Удаление выполнено не везде. Проверьте слои ниже и нажмите «Повторить» — оставшиеся копии будут удалены.',
+      'result.failed': 'Удаление не завершено. Проверьте слои ниже и нажмите «Повторить».',
+      'result.title.done': 'Удалено навсегда',
+      'result.title.partial': 'Удаление не завершено',
+      'result.title.failed': 'Удалить не удалось',
+      'result.title.already': 'Уже удалено',
+      'result.retry': 'Повторить',
+      'result.job': 'Задание: {id}',
+      'result.layers': 'Что произошло',
+      'result.already': 'Уже удалено',
+      'result.layerStatus.done': 'готово',
+      'result.layerStatus.pending': 'не завершено',
+      'result.layerStatus.failed': 'ошибка',
+      'result.layerStatus.skipped': 'пропущено',
 }
 
     const de = {
@@ -132,7 +155,7 @@ export function createDeletePlugin(require) {
       'related.title': 'Sitzung ist mit anderen Sitzungen verknüpft',
       'related.desc': 'Verknüpfte Sitzungen: {count}. Untergeordnete Sitzungen werden mit dieser gelöscht.',
       'related.note': 'Prüfen Sie die verknüpften Sitzungen, bevor Sie fortfahren.',
-      'related.children': 'Untergeordnete Sitzungen werden mit dieser gelöscht: {count}. Sie lassen sich unter „Gelöscht“ wiederherstellen.',
+      'related.children': 'Untergeordnete Sitzungen werden mit dieser gelöscht: {count}. Sie können nicht wiederhergestellt werden.',
       'related.show': 'Liste anzeigen ({count})',
       'related.parent': 'übergeordnete Sitzung',
       'related.child': 'untergeordnete Sitzung',
@@ -140,7 +163,7 @@ export function createDeletePlugin(require) {
       'related.untitled': 'Unbenannte Sitzung',
       'files.checkbox': 'Auch die von dieser Sitzung erstellten Dateien löschen ({count})',
       'files.show': 'Pfade anzeigen ({count})',
-      'files.risk': 'Die erstellten Dateien werden von der Festplatte entfernt; eine Sicherung bleibt 30 Tage im Quarantäneordner.',
+      'files.risk': 'Die erstellten Dateien werden ohne Sicherung von der Festplatte entfernt und können nicht wiederhergestellt werden.',
       'files.protected': 'Geänderte vorhandene Dateien ({count}) bleiben erhalten — es sind Projektquellen.',
       'session.liveNote': 'Diese Sitzung ist gerade geöffnet. Sie wird beim Löschen geschlossen.',
       'session.runningNote': 'Diese Sitzung erzeugt gerade eine Antwort. Sie wird beim Löschen beendet und geschlossen.',
@@ -169,7 +192,7 @@ export function createDeletePlugin(require) {
       'related.title': 'La sesión está vinculada a otras sesiones',
       'related.desc': 'Sesiones vinculadas: {count}. Las sesiones descendientes se eliminarán con esta.',
       'related.note': 'Revise las sesiones vinculadas antes de continuar.',
-      'related.children': 'Las sesiones secundarias se eliminarán junto con esta: {count}. Puede restaurarlas en «Eliminadas».',
+      'related.children': 'Las sesiones secundarias se eliminarán junto con esta: {count}. No se podrán recuperar.',
       'related.show': 'Mostrar la lista ({count})',
       'related.parent': 'sesión principal',
       'related.child': 'sesión secundaria',
@@ -177,7 +200,7 @@ export function createDeletePlugin(require) {
       'related.untitled': 'Sesión sin título',
       'files.checkbox': 'Eliminar también los archivos creados por esta sesión ({count})',
       'files.show': 'Mostrar las rutas ({count})',
-      'files.risk': 'Los archivos creados se eliminarán del disco; se guarda una copia en cuarentena durante 30 días.',
+      'files.risk': 'Los archivos creados se eliminarán del disco sin copia y no se podrán recuperar.',
       'files.protected': 'Los archivos existentes modificados ({count}) no se eliminan: son fuentes del proyecto.',
       'session.liveNote': 'Esta sesión está abierta ahora mismo. Se cerrará al eliminarla.',
       'session.runningNote': 'Esta sesión está generando una respuesta. Se detendrá y se cerrará al eliminarla.',
@@ -206,7 +229,7 @@ export function createDeletePlugin(require) {
       'related.title': 'La session est liée à d’autres sessions',
       'related.desc': 'Sessions liées : {count}. Les sessions descendantes seront supprimées avec celle-ci.',
       'related.note': 'Vérifiez les sessions liées avant de continuer.',
-      'related.children': 'Les sessions enfants seront supprimées avec celle-ci : {count}. Elles sont récupérables dans « Supprimées ».',
+      'related.children': 'Les sessions enfants seront supprimées avec celle-ci : {count}. Elles ne pourront pas être récupérées.',
       'related.show': 'Afficher la liste ({count})',
       'related.parent': 'session parente',
       'related.child': 'session enfant',
@@ -214,7 +237,7 @@ export function createDeletePlugin(require) {
       'related.untitled': 'Session sans titre',
       'files.checkbox': 'Supprimer aussi les fichiers créés par cette session ({count})',
       'files.show': 'Afficher les chemins ({count})',
-      'files.risk': 'Les fichiers créés seront supprimés du disque ; une copie reste en quarantaine pendant 30 jours.',
+      'files.risk': 'Les fichiers créés seront supprimés du disque sans copie et ne pourront pas être récupérés.',
       'files.protected': 'Les fichiers existants modifiés ({count}) ne sont pas supprimés : ce sont des sources du projet.',
       'session.liveNote': 'Cette session est actuellement ouverte. Elle sera fermée lors de la suppression.',
       'session.runningNote': 'Cette session génère une réponse. Elle sera arrêtée et fermée lors de la suppression.',
@@ -243,7 +266,7 @@ export function createDeletePlugin(require) {
       'related.title': 'セッションは他のセッションと関連しています',
       'related.desc': '関連するセッション: {count}。子セッションも一緒に削除されます。',
       'related.note': '続行する前に関連するセッションを確認してください。',
-      'related.children': 'このセッションと一緒に子セッションが削除されます: {count}。「削除済み」から復元できます。',
+      'related.children': 'このセッションと一緒に子セッションが削除されます: {count}。復元することはできません。',
       'related.show': '一覧を表示 ({count})',
       'related.parent': '親セッション',
       'related.child': '子セッション',
@@ -251,7 +274,7 @@ export function createDeletePlugin(require) {
       'related.untitled': '無題のセッション',
       'files.checkbox': 'このセッションが作成したファイルも削除する ({count})',
       'files.show': 'パスを表示 ({count})',
-      'files.risk': '作成されたファイルはディスクから削除されますが、30日間はカランタンにコピーが残ります。',
+      'files.risk': '作成されたファイルはコピーなしでディスクから削除され、復元できなくなります。',
       'files.protected': '変更された既存ファイル（{count}）は削除されません。プロジェクトのソースです。',
       'session.liveNote': 'このセッションは現在開かれています。削除時に閉じられます。',
       'session.runningNote': 'このセッションは応答を生成中です。削除時に停止して閉じます。',
@@ -280,7 +303,7 @@ export function createDeletePlugin(require) {
       'related.title': 'A sessão está vinculada a outras sessões',
       'related.desc': 'Sessões vinculadas: {count}. As sessões descendentes serão excluídas junto com esta.',
       'related.note': 'Revise as sessões vinculadas antes de continuar.',
-      'related.children': 'As sessões filhas serão excluídas junto com esta: {count}. É possível restaurá-las em «Excluídas».',
+      'related.children': 'As sessões filhas serão excluídas junto com esta: {count}. Não será possível restaurá-las.',
       'related.show': 'Mostrar a lista ({count})',
       'related.parent': 'sessão pai',
       'related.child': 'sessão filha',
@@ -288,7 +311,7 @@ export function createDeletePlugin(require) {
       'related.untitled': 'Sessão sem título',
       'files.checkbox': 'Excluir também os arquivos criados por esta sessão ({count})',
       'files.show': 'Mostrar os caminhos ({count})',
-      'files.risk': 'Os arquivos criados serão removidos do disco; uma cópia fica em quarentena por 30 dias.',
+      'files.risk': 'Os arquivos criados serão removidos do disco sem cópia e não poderão ser recuperados.',
       'files.protected': 'Os arquivos existentes modificados ({count}) não são removidos — são fontes do projeto.',
       'session.liveNote': 'Esta sessão está aberta agora. Ela será fechada ao ser excluída.',
       'session.runningNote': 'Esta sessão está gerando uma resposta. Ela será interrompida e fechada ao ser excluída.',
@@ -317,7 +340,7 @@ export function createDeletePlugin(require) {
       'related.title': '会话与其他会话相关联',
       'related.desc': '关联会话：{count}。子会话也将随之删除。',
       'related.note': '继续前请检查关联会话。',
-      'related.children': '将随此会话一起删除子会话: {count}。可在「已删除」中恢复。',
+      'related.children': '将随此会话一起删除子会话: {count}。无法恢复。',
       'related.show': '显示列表（{count}）',
       'related.parent': '父会话',
       'related.child': '子会话',
@@ -325,7 +348,7 @@ export function createDeletePlugin(require) {
       'related.untitled': '未命名会话',
       'files.checkbox': '同时删除此会话创建的文件（{count}）',
       'files.show': '显示路径（{count}）',
-      'files.risk': '创建的文件将从磁盘删除；备份将在隔离区保留 30 天。',
+      'files.risk': '创建的文件将从磁盘删除且不保留副本，无法恢复。',
       'files.protected': '已修改的现有文件（{count}）不会被删除——它们是项目源代码。',
       'session.liveNote': '此会话当前已打开，删除时会被关闭。',
       'session.runningNote': '此会话正在生成回复，删除时会被停止并关闭。',
@@ -337,6 +360,13 @@ export function createDeletePlugin(require) {
     }
 
     const dictionaries = { en, ru, de, es, fr, ja, pt, zh }
+    // Новые ключи итога удаления есть в en/ru; остальным языкам временно
+    // подставляем английские подписи, чтобы не показывать сырые ключи.
+    for (const dictionary of [de, es, fr, ja, pt, zh]) {
+      for (const key of Object.keys(en)) {
+        if (key.startsWith('result.') && dictionary[key] === undefined) dictionary[key] = en[key]
+      }
+    }
 
     const CSS = `
 .${P}-item-wrap{position:relative}
@@ -389,6 +419,15 @@ export function createDeletePlugin(require) {
 .${P}-check{display:flex;align-items:flex-start;gap:10px;margin-top:2px;color:var(--dsw-alias-label-primary,#16181d);font-size:14px;line-height:22px;cursor:pointer}
 .${P}-check input{flex:none;width:16px;height:16px;margin:3px 0 0;accent-color:var(--dsw-alias-button-primary-fill,#2a6df4);cursor:pointer}
 .${P}-check input:disabled{cursor:default}
+.${P}-layers{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--dsw-alias-bg-layer-1,#f6f7f9);font-size:12.5px;line-height:18px}
+.${P}-layer{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;min-width:0}
+.${P}-layer-icon{flex:none;font-weight:700}
+.${P}-layer[data-status="done"] .${P}-layer-icon{color:var(--dsw-alias-state-success-primary,#2f9e44)}
+.${P}-layer[data-status="failed"] .${P}-layer-icon{color:var(--dsw-alias-state-error-primary,#d92d20)}
+.${P}-layer[data-status="pending"] .${P}-layer-icon{color:var(--dsw-alias-state-warn-primary,#e8590c)}
+.${P}-layer-label{font-weight:600;min-width:0;color:var(--dsw-alias-label-primary,#16181d)}
+.${P}-layer-status{color:var(--dsw-alias-label-secondary,#5a6070);font-size:11.5px}
+.${P}-layer-error{flex:1 1 100%;min-width:0;color:var(--dsw-alias-state-error-primary,#d92d20);font-size:11.5px;overflow-wrap:anywhere}
 @media(hover:hover){
 .${P}-button-primary:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-brand-primary,#2a6df4) 28%,transparent)}
 .${P}-button-outline:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06))}
@@ -418,7 +457,7 @@ export function createDeletePlugin(require) {
       busy: false,
       error: null,
       deleteFiles: false,
-      localOnly: false,
+      result: null,
       relatedOpen: false,
       filesOpen: false,
     }
@@ -535,12 +574,16 @@ export function createDeletePlugin(require) {
           sessionId: target.sessionId,
           confirm: CONFIRM_WORD,
           deleteFiles: state.deleteFiles === true,
-          // Область удаления: по умолчанию расходится на другие устройства.
-          localOnly: state.localOnly === true,
         })
         if (response.ok && payload !== null && payload.ok === true) {
-          patch({ ...initialState })
           refreshSessions()
+          const outcome = normalizeDeletionResult(payload)
+          if (outcome.overall === 'done') {
+            patch({ ...initialState })
+            return
+          }
+          // partial/failed: показываем слои и даём «Повторить» тем же вызовом.
+          patch({ busy: false, step: 'result', result: payload, error: null })
           return
         }
         patch({ busy: false, error: describeFailure(payload, response.status) })
@@ -606,6 +649,9 @@ export function createDeletePlugin(require) {
       const protectedFiles = info !== null && Array.isArray(info.protectedFiles) ? info.protectedFiles : []
       const busy = current.busy === true
       const typed = current.draft.trim().toLowerCase() === CONFIRM_WORD
+      const outcome = current.result !== null && current.result !== undefined
+        ? normalizeDeletionResult(current.result)
+        : null
       const errorNode = current.error === null
         ? null
         : h('p', { key: 'error', className: `${P}-error`, role: 'alert' }, current.error)
@@ -644,6 +690,56 @@ export function createDeletePlugin(require) {
             disabled: busy,
             onClick: () => patch({ step: 'word', error: null }),
           }, t('dialog.yes')),
+        ]
+      } else if (current.step === 'result' && outcome !== null) {
+        title = outcome.alreadyDeleted === true
+          ? t('result.title.already')
+          : outcome.overall === 'failed'
+            ? t('result.title.failed')
+            : t('result.title.partial')
+        description = outcome.overall === 'failed' ? t('result.failed') : t('result.partial')
+        body = [
+          outcome.jobId !== ''
+            ? h('p', { key: 'job', className: `${P}-status`, 'data-job-id': outcome.jobId }, t('result.job', { id: outcome.jobId }))
+            : null,
+          h(
+            'div',
+            { key: 'layers', className: `${P}-layers`, 'data-overall': outcome.overall, 'aria-live': 'polite' },
+            h('p', { className: `${P}-status` }, t('result.layers')),
+            ...outcome.layers.map((layer) => h(
+              'div',
+              {
+                key: layer.key,
+                className: `${P}-layer`,
+                'data-layer': layer.key,
+                'data-status': layer.status,
+              },
+              [
+                h('span', { key: 'icon', className: `${P}-layer-icon`, 'aria-hidden': 'true' }, layer.tone === 'ok' ? '✓' : layer.tone === 'error' ? '✕' : layer.tone === 'warn' ? '!' : '–'),
+                h('span', { key: 'label', className: `${P}-layer-label` }, layer.label),
+                h(
+                  'span',
+                  { key: 'status', className: `${P}-layer-status` },
+                  `${t(`result.layerStatus.${layer.status}`) !== `result.layerStatus.${layer.status}` ? t(`result.layerStatus.${layer.status}`) : layer.statusLabel}${layer.count > 0 ? ` · ${layer.count}` : ''}${layer.pending.length > 0 ? ` · ещё ${layer.pending.length}` : ''}`,
+                ),
+                layer.error !== ''
+                  ? h('span', { key: 'error', className: `${P}-layer-error` }, layer.error)
+                  : null,
+              ],
+            )),
+          ),
+          errorNode,
+          busy ? h('p', { key: 'status', className: `${P}-status`, role: 'status' }, t('dialog.deleting')) : null,
+        ]
+        footer = [
+          h(Button, { key: 'no', variant: 'outline', disabled: busy, onClick: close }, t('dialog.no')),
+          h(Button, {
+            key: 'retry',
+            variant: 'outline',
+            danger: true,
+            disabled: busy,
+            onClick: () => { void confirmDelete() },
+          }, t('result.retry')),
         ]
       } else if (current.step === 'word') {
         const sessionTitle = info !== null && info.session !== undefined && typeof info.session.title === 'string'
@@ -689,32 +785,7 @@ export function createDeletePlugin(require) {
               ? t('session.runningNote')
               : t('session.liveNote'))
             : null,
-          h('div', { key: 'scope', className: `${P}-scope` }, [
-            h('p', { key: 'title', className: `${P}-status` }, t('dialog.scopeTitle')),
-            h('label', { key: 'everywhere', className: `${P}-check` }, [
-              h('input', {
-                key: 'radio',
-                type: 'radio',
-                name: 'dshsd-scope',
-                checked: current.localOnly !== true,
-                disabled: busy,
-                onChange: () => patch({ localOnly: false }),
-              }),
-              h('span', { key: 'text' }, t('dialog.scopeEverywhere')),
-            ]),
-            h('label', { key: 'local', className: `${P}-check` }, [
-              h('input', {
-                key: 'radio',
-                type: 'radio',
-                name: 'dshsd-scope',
-                checked: current.localOnly === true,
-                disabled: busy,
-                onChange: () => patch({ localOnly: true }),
-              }),
-              h('span', { key: 'text' }, t('dialog.scopeLocal')),
-            ]),
-            h('p', { key: 'warning', className: `${P}-error` }, t('dialog.warning')),
-          ]),
+          h('p', { key: 'warning', className: `${P}-error`, role: 'note' }, t('dialog.warning')),
           files.length > 0 ? h('label', { key: 'check', className: `${P}-check` }, [
             h('input', {
               key: 'box',
@@ -747,6 +818,14 @@ export function createDeletePlugin(require) {
         ]
         footer = [
           h(Button, { key: 'no', variant: 'outline', disabled: busy, onClick: close }, t('dialog.no')),
+          current.error !== null
+            ? h(Button, {
+                key: 'retry',
+                variant: 'outline',
+                disabled: busy || !typed,
+                onClick: () => { void confirmDelete() },
+              }, t('result.retry'))
+            : null,
           h(Button, {
             key: 'yes',
             variant: 'outline',
@@ -786,6 +865,8 @@ export function createDeletePlugin(require) {
         description,
         footer,
         busy,
+        // Диалог удаления — предупреждающий: role=alertdialog.
+        role: 'alertdialog',
       }, body)
     }
 
