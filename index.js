@@ -135,7 +135,7 @@ import {
   setSessionRule,
   writeRulesProfile,
 } from './lib/session-rules.mjs'
-import { autoAssignOwners, firstSeenProjects, migrateOwnerRules, planOwnerRules } from './lib/owner-rules.mjs'
+import { autoAssignOwners, firstSeenProjects, migrateOwnerRules, planOwnerRules, releaseLegacyAutoOwners } from './lib/owner-rules.mjs'
 import { WORKSPACE_STORE, clearWorkspacePending, planWorkspace, readLocalWorkspaces, readWorkspacePending, restoreWorkspaceSessionIds, snapshotWorkspaceStore, workspaceAttachedSessionIds } from './lib/workspace.mjs'
 import { PANEL_LOCAL_ONLY_NOTICE, applyPendingProfile, clearPendingBrowserSettings, discardProfilePlan, formatScheduleProtection, readJournal, readPendingBrowserSettings, readProfileStatus, refreshProfilePlan, writeBrowserSettings } from './lib/profile.mjs'
 import { QUARANTINE_DAYS, TOMBSTONES_FILE, isActiveTombstone, listTombstones, readTombstones, restoreTombstones, writeTombstones } from './lib/tombstones.mjs'
@@ -3145,6 +3145,18 @@ async function autoTick(ctx) {
     void persistAutomationState(home)
     return
   }
+  // 1.1.63: автоназначение владельца выключено. Один раз за процесс снимаем
+  // ownerDevice с унаследованных автоматических правил, чтобы старые записи
+  // не блокировали отправку изменений (ownerBlocked) после обновления.
+  if (config.rules?.autoOwner === false && automation.legacyOwnerRelease !== true) {
+    automation.legacyOwnerRelease = true
+    try {
+      const released = await releaseLegacyAutoOwners({ home, repoDir: config.repoDir })
+      automation.legacyOwnerReleased = Number(released?.released ?? 0)
+    } catch {
+      automation.legacyOwnerRelease = false
+    }
+  }
   // Пауза после ошибки pull/push (экспоненциальный backoff): такт пропускаем,
   // ручные действия маршрут /run не блокируются — они вызывают runSync напрямую.
   if (Number(automation.backoff.nextAt ?? 0) > Date.now()) {
@@ -4370,7 +4382,7 @@ async function ownerRulesAction(ctx, payload) {
   config.rules = config.rules !== null && typeof config.rules === 'object' && !Array.isArray(config.rules)
     ? config.rules
     : {}
-  if (typeof config.rules.autoOwner !== 'boolean') config.rules.autoOwner = true
+  if (typeof config.rules.autoOwner !== 'boolean') config.rules.autoOwner = false
   if (Object.keys(config.projects ?? {}).length === 0) {
     return { ok: false, message: 'Сначала настройте проект: dsh-sync project add <id> --path <путь>' }
   }

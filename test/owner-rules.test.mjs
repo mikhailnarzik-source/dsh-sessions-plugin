@@ -40,6 +40,7 @@ import {
   mirrorSidecarsById,
   normalizePathKey,
   planOwnerRules,
+  releaseLegacyAutoOwners,
 } from '../lib/owner-rules.mjs'
 
 const HOME_PATH = 'E:\\DeepSeek Harness'
@@ -49,7 +50,7 @@ const CLI = fileURLToPath(new URL('../cli.mjs', import.meta.url))
 // --- общие помощники --------------------------------------------------------
 
 /** Temp-окружение: home DSH, зеркало, конфиг «домашней» машины. */
-async function makeEnv({ deviceId = 'device-home', autoOwner } = {}) {
+async function makeEnv({ deviceId = 'device-home', autoOwner = true } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-owner-rules-'))
   const home = join(root, 'home')
   const mirror = join(root, 'mirror')
@@ -59,7 +60,7 @@ async function makeEnv({ deviceId = 'device-home', autoOwner } = {}) {
   config.deviceId = deviceId
   config.repoDir = mirror
   config.projects = { harness: { path: HOME_PATH, title: 'Harness' } }
-  if (autoOwner !== undefined) config.rules = { autoOwner }
+  config.rules = { autoOwner }
   await saveConfig(home, config)
   return {
     root,
@@ -380,20 +381,47 @@ test('autoAssignOwners: rules.autoOwner=false выключает автоназ�
   }
 })
 
-test('config: rules.autoOwner по умолчанию true, сохранённое false читается', async () => {
+test('config: rules.autoOwner по умолчанию false, старый true мигрирует', async () => {
   const env = await makeEnv()
   try {
-    assert.equal(defaultConfig(env.home).rules.autoOwner, true, 'defaultConfig: включено')
-    // Старый конфиг без блока rules получает значение в памяти.
+    assert.equal(defaultConfig(env.home).rules.autoOwner, false, 'defaultConfig: выключено')
+    // Старый конфиг без блока rules получает выключенное значение.
     const legacy = JSON.parse(await readFile(join(env.home, 'dsh-sync.json'), 'utf8'))
     delete legacy.rules
     await writeFile(join(env.home, 'dsh-sync.json'), JSON.stringify(legacy, null, 2), 'utf8')
-    assert.equal((await loadConfig(env.home)).rules.autoOwner, true, 'старый конфиг: по умолчанию включено')
+    assert.equal((await loadConfig(env.home)).rules.autoOwner, false, 'старый конфиг без rules: выключено')
 
+    // Старая версия записывала autoOwner:true как умолчание — мигрируем на false.
     const disabled = JSON.parse(await readFile(join(env.home, 'dsh-sync.json'), 'utf8'))
-    disabled.rules = { autoOwner: false }
+    disabled.rules = { autoOwner: true }
     await writeFile(join(env.home, 'dsh-sync.json'), JSON.stringify(disabled, null, 2), 'utf8')
-    assert.equal((await loadConfig(env.home)).rules.autoOwner, false, 'выключение сохраняется')
+    const migrated = await loadConfig(env.home)
+    assert.equal(migrated.rules.autoOwner, false, 'унаследованный true выключается')
+    assert.equal(migrated.rules.ownerBlockingMigration, 2)
+    await saveConfig(env.home, migrated)
+    const saved = JSON.parse(await readFile(join(env.home, 'dsh-sync.json'), 'utf8'))
+    assert.equal(saved.rules.autoOwner, false, 'после сохранения конфига миграция на диске')
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('releaseLegacyAutoOwners: авто-правило отпускает ownerDevice, явное правило остаётся', async () => {
+  const env = await makeEnv({ autoOwner: true })
+  try {
+    const rules = emptyRules()
+    const at = new Date().toISOString()
+    rules.sessions['session-auto'] = { protect: true, ownerDevice: 'device-home', updatedAt: at }
+    rules.sessions['session-explicit'] = { protect: true, ownerDevice: 'device-home', syncMode: 'local', updatedAt: at }
+    await writeSessionRules(env.home, rules)
+    const result = await releaseLegacyAutoOwners({ home: env.home, repoDir: env.mirror, now: '2026-12-15T08:30:00.000Z' })
+    assert.equal(result.released, 1)
+    const after = JSON.parse(await readFile(env.rulesPath, 'utf8'))
+    assert.equal(after.sessions['session-auto'].ownerDevice, undefined, 'авто-владелец снят')
+    assert.equal(after.sessions['session-auto'].protect, true, 'защита от автоудаления сохранена')
+    assert.equal(after.sessions['session-explicit'].ownerDevice, 'device-home', 'явное правило не тронуто')
+    const mirror = JSON.parse(await readFile(env.profilePath, 'utf8'))
+    assert.equal(mirror.sessions['session-auto'].ownerDevice, undefined, 'копия в зеркале обновлена')
   } finally {
     await env.cleanup()
   }
