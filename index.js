@@ -2134,6 +2134,13 @@ async function runSyncWithToken(ctx, action, options = {}, githubToken = '') {
   // повторно не сканируем; ручной push без автосинхронизации тоже получает
   // владельца. Импортированные сессии не трогаются.
   if (!automation.running && (action === 'push' || action === 'sync')) {
+    if (config.rules?.autoOwner === false) {
+      try {
+        await releaseLegacyAutoOwners({ home: dshHome(), repoDir: config.repoDir })
+      } catch {
+        // очистка правил не должна отменять саму отправку
+      }
+    }
     try {
       await autoAssignOwnersTick(ctx, dshHome(), config)
     } catch {
@@ -3145,18 +3152,6 @@ async function autoTick(ctx) {
     void persistAutomationState(home)
     return
   }
-  // 1.1.63: автоназначение владельца выключено. Один раз за процесс снимаем
-  // ownerDevice с унаследованных автоматических правил, чтобы старые записи
-  // не блокировали отправку изменений (ownerBlocked) после обновления.
-  if (config.rules?.autoOwner === false && automation.legacyOwnerRelease !== true) {
-    automation.legacyOwnerRelease = true
-    try {
-      const released = await releaseLegacyAutoOwners({ home, repoDir: config.repoDir })
-      automation.legacyOwnerReleased = Number(released?.released ?? 0)
-    } catch {
-      automation.legacyOwnerRelease = false
-    }
-  }
   // Пауза после ошибки pull/push (экспоненциальный backoff): такт пропускаем,
   // ручные действия маршрут /run не блокируются — они вызывают runSync напрямую.
   if (Number(automation.backoff.nextAt ?? 0) > Date.now()) {
@@ -3191,6 +3186,18 @@ async function autoTick(ctx) {
       }
     } else if (automation.lastPullAt === 0) {
       automation.lastPullAt = Date.now()
+    }
+
+    // 1.1.63: автоназначение владельца выключено. После каждого приёма снимаем
+    // ownerDevice с унаследованных автоматических правил (старые устройства
+    // могли снова прислать их в профиле), иначе они заблокируют push.
+    if (config.rules?.autoOwner === false) {
+      try {
+        const released = await releaseLegacyAutoOwners({ home, repoDir: config.repoDir })
+        if (released.released > 0) automation.legacyOwnerReleased = (Number(automation.legacyOwnerReleased) || 0) + released.released
+      } catch {
+        // очистка правил не должна отменять сам такт
+      }
     }
 
     // P1-2C: после приёма в зеркале уже есть sidecar'ы всех известных сессий,
