@@ -322,6 +322,37 @@ test('алерты: один сбой из малого числа запуск�
   }
 })
 
+test('алерты: успешный прогон снимает устаревший алерт об ошибках', async () => {
+  const env = await makeHome()
+  try {
+    await writeHistory(env.home, [
+      record({ ok: false, offset: -2 * HOUR, errorKind: 'network', message: 'fetch failed' }),
+      record({ ok: false, offset: -HOUR, errorKind: 'network', message: 'fetch failed' }),
+    ])
+    const raised = await evaluateAlerts(env.home, { now: NOW })
+    assert.equal(raised.written, true)
+    assert.ok(await readAlertFile(env.home), 'алерт записан после серии ошибок')
+
+    await writeHistory(env.home, [
+      record({ ok: false, offset: -2 * HOUR, errorKind: 'network', message: 'fetch failed' }),
+      record({ ok: false, offset: -HOUR, errorKind: 'network', message: 'fetch failed' }),
+      ...Array.from({ length: 10 }, (_, index) => record({ ok: true, offset: -(index + 1) * MINUTE })),
+    ])
+    const recovered = await evaluateAlerts(env.home, { now: NOW })
+    assert.equal(recovered.written, false)
+    assert.equal(recovered.cleared, true, 'прежний алерт снят после успеха')
+    assert.equal(recovered.alert, null)
+    assert.equal(await readAlertFile(env.home), undefined, 'alerts.json удалён')
+
+    const metrics = await readMetrics(env.home, { now: NOW })
+    const compact = compactMetrics(metrics, { now: NOW, alert: await readAlert(env.home), config: {} })
+    assert.equal(compact.alert, null, 'панель больше не показывает старую ошибку')
+    assert.equal(compact.pendingAlert, null, 'серия ошибок оборвана успехом')
+  } finally {
+    await env.cleanup()
+  }
+})
+
 test('алерты: старый алерт не считается актуальным для предупреждения', () => {
   const fresh = { at: new Date(NOW - HOUR).toISOString(), message: 'ошибка' }
   const old = { at: new Date(NOW - ALERT_ACTIVE_MS - MINUTE).toISOString(), message: 'ошибка' }
