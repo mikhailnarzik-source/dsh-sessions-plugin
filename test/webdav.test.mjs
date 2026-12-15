@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -235,6 +235,93 @@ test('WebDAV: листинг сообщает прогресс по катало
     assert.ok(listing.length >= 2, 'прогресс обновлялся во время обхода каталогов')
     assert.ok(listing.some(snapshot => snapshot.filesTotal === 0 && snapshot.directoriesDone > 0), 'видны проверенные папки до итогового filesTotal')
     assert.ok(snapshots.some(snapshot => snapshot.phase === 'download' && snapshot.filesTotal === 2), 'после листинга известны файлы')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    delete globalThis.fetch
+  }
+})
+
+test('WebDAV: прерванный листинг продолжается с сохранённого каталога, а готовый переиспользуется', async () => {
+  const disk = fakeWebdav()
+  const root = await mkdtemp(join(tmpdir(), 'dsh-webdav-resume-'))
+  const cache = join(root, 'replica-webdav')
+  const base = { backend: 'webdav', repoDir: cache, webdavLogin: 'user', webdavPassword: 'app-pass', webdavPath: 'dsh-sync' }
+  const options = { retryBaseMs: 1, rateLimitedGapMs: 1 }
+  const seen = []
+  let hangOnCall = 0
+  let listingCalls = 0
+  globalThis.fetch = async (url, init = {}) => {
+    const path = decodeURIComponent(new URL(url).pathname)
+    const method = String(init.method ?? 'GET').toUpperCase()
+    if (method === 'PROPFIND') {
+      listingCalls += 1
+      seen.push(path)
+      if (hangOnCall > 0 && listingCalls === hangOnCall) {
+        return new Promise((resolve, reject) => {
+          const signal = init.signal
+          if (signal?.aborted === true) return reject(signal.reason)
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+        })
+      }
+    }
+    return disk.handler(url, init)
+  }
+  try {
+    // В облаке три каталога с файлами — обход идёт в глубину: root, a, b, c.
+    for (const name of ['a', 'b', 'c']) {
+      await mkdir(join(root, 'cloud', name), { recursive: true })
+      await writeFile(join(root, 'cloud', name, `${name}.json`), `{"name":"${name}"}`)
+    }
+    const uploader = createWebdavBackend({ ...base, repoDir: join(root, 'cloud') }, options)
+    await uploader.commit()
+    disk.dirs.add('/dsh-sync/a')
+    disk.dirs.add('/dsh-sync/b')
+    disk.dirs.add('/dsh-sync/c')
+    for (const name of ['a', 'b', 'c']) {
+      const data = await readFile(join(root, 'cloud', name, `${name}.json`))
+      disk.files.set(`/dsh-sync/${name}/${name}.json`, data)
+    }
+    // commit тоже ходил в PROPFIND — считаем только запросы полной сверки.
+    listingCalls = 0
+    seen.length = 0
+
+    // Первый запуск: root и a пройдены, на b запрос зависает до таймаута.
+    hangOnCall = 3
+    const first = createWebdavBackend(base, options)
+    await assert.rejects(first.sync({ resumeListing: true, operationTimeoutMs: 180, fileTimeoutMs: 5_000 }), (error) => {
+      assert.equal(error.code, 'timeout')
+      return true
+    })
+    assert.deepEqual(seen, ['/dsh-sync/', '/dsh-sync/a/', '/dsh-sync/b/'])
+    assert.ok((await readdir(cache)).includes('.dsh-webdav-listing.json'), 'прогресс листинга сохранён в кеше')
+
+    // Второй запуск (новый экземпляр бэкенда): root и a уже не запрашиваются.
+    hangOnCall = 0
+    listingCalls = 0
+    seen.length = 0
+    const second = createWebdavBackend(base, options)
+    const result = await second.sync({ resumeListing: true, operationTimeoutMs: 10_000, fileTimeoutMs: 5_000 })
+    assert.equal(result.ok, true)
+    assert.equal(result.totals.files, 3)
+    assert.equal(result.totals.downloaded, 3)
+    assert.deepEqual(seen, ['/dsh-sync/b/', '/dsh-sync/c/'], 'повторный обход начинается с необработанного каталога')
+    assert.ok(result.progress.directoriesDone >= 4)
+
+    // Третий запуск: листинг уже завершён — ни одного PROPFIND, файлы пропущены.
+    listingCalls = 0
+    seen.length = 0
+    const third = createWebdavBackend(base, options)
+    const reused = await third.sync({ resumeListing: true, operationTimeoutMs: 10_000, fileTimeoutMs: 5_000 })
+    assert.equal(reused.ok, true)
+    assert.equal(reused.totals.skipped, 3)
+    assert.deepEqual(seen, [], 'завершённый листинг не перечитывается облако заново')
+
+    // Служебный файл листинга не уезжает в облако как файл зеркала.
+    const committed = await third.commit()
+    assert.equal(committed.uploaded, 0)
+    assert.equal(disk.files.has('/dsh-sync/.dsh-webdav-listing.json'), false)
+    await third.clearListingCheckpoint()
+    assert.equal((await readdir(cache)).includes('.dsh-webdav-listing.json'), false, 'после успешной сверки checkpoint очищается')
   } finally {
     await rm(root, { recursive: true, force: true })
     delete globalThis.fetch

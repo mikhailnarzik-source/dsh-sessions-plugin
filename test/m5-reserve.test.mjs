@@ -530,7 +530,7 @@ test('П6: полная сверка — живой прогресс, totals и 
       onFile: async (rel) => {
         if (rel === 'profile/b.json') await gate
       },
-    }, async () => {
+    }, async (cloud) => {
       const init = initializeSecondaryChannel({
         home: env.home,
         config: env.config,
@@ -570,6 +570,15 @@ test('П6: полная сверка — живой прогресс, totals и 
       assert.equal(result.totals.downloaded, 3)
       assert.equal(result.totals.failed, 0)
       assert.equal(result.progress.percent, 100)
+
+      // Полный листинг WebDAV выполняется один раз: pull после sync не
+      // запускает второй обход облака. Служебный checkpoint очищен.
+      const listingCalls = cloud.calls.filter(call =>
+        call.method === 'PROPFIND'
+        && String(call.headers.depth ?? call.headers.Depth ?? '') === '1'
+        && call.rel === 'profile')
+      assert.equal(listingCalls.length, 1, 'каталог profile при полной сверке листается один раз, без повторного sync в pull')
+      assert.equal(existsSync(join(env.secondary.repoDir, '.dsh-webdav-listing.json')), false, 'checkpoint листинга очищен после успешной сверки')
     })
 
     // Файлы лежат в каталоге кеша резерва (он создан сразу).
