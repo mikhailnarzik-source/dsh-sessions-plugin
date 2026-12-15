@@ -56,6 +56,14 @@ const FILE_WRITING_TOOLS = new Set([
 
 /** Upper bound on the file preview so one pathological log cannot flood the dialog. */
 const MAX_TRACKED_FILES = 2000
+/**
+ * Потолок размера сжатого лога для необязательного сканирования файлов,
+ * созданных сессией. `handle.read()` разворачивает весь лог в массив событий
+ * в heap host-процесса; на больших/повреждённых логах это уводило Electron
+ * host в OOM (~4 ГБ). Без сканирования удаление сессии работает как обычно,
+ * просто не предлагает удалять созданные ею файлы.
+ */
+export const MAX_FILE_SCAN_LOG_BYTES = 8 * 1024 * 1024
 
 /**
  * Mount both routes.
@@ -359,7 +367,10 @@ async function deleteEverywhere(ctx, requested, options) {
   for (const sessionId of candidateIds) {
     try {
       for (const hash of attachmentHashesOfEvents(await readLogEvents(ctx, sessionId))) attachmentCandidates.add(hash)
-    } catch {
+    } catch (error) {
+      if (error?.code === 'session-delete/log-too-large') {
+        console.warn(`[session-delete] attachment scan skipped for ${sessionId}: ${error.message}`)
+      }
       // лог мог быть уже закрыт/удалён — не мешает удалению
     }
   }
@@ -521,6 +532,7 @@ async function deleteEverywhere(ctx, requested, options) {
     title: first.title ?? '',
     projectFilesDeleted: first.projectFilesDeleted ?? 0,
     projectFilesProtected: first.projectFilesProtected ?? 0,
+    projectFilesScanSkipped: first.projectFilesScanSkipped === true,
     ...(first.projectFilesBackup !== undefined ? { projectFilesBackup: first.projectFilesBackup } : {}),
     projectFilesFailed: first.projectFilesFailed ?? 0,
     markedInMirror: marked > 0 || alreadyLocalIds.size > 0,
@@ -604,7 +616,7 @@ async function inspectSession(ctx, sessionId) {
   const related = await relatedSessions(ctx, sessionId)
   const files = cwd === undefined
     ? { created: [], protected: [] }
-    : await collectSessionFiles(ctx, sessionId, cwd)
+    : await collectSessionFiles(ctx, sessionId, cwd, snapshot)
   const remaining = workspace === undefined
     ? 0
     : workspace.sessionIds.filter((id) => id !== sessionId).length
@@ -628,6 +640,7 @@ async function inspectSession(ctx, sessionId) {
     // чтобы интерфейс честно сказал об этом.
     files: files.created.map((file) => ({ relative: file.relative })),
     protectedFiles: files.protected.map((file) => ({ relative: file.relative })),
+    filesScanSkipped: files.skipped === true,
   }
 }
 
@@ -669,7 +682,7 @@ async function deleteSession(ctx, sessionId, options) {
   /* Lineage and file candidates are read before the log disappears. */
   const descendants = await descendantIds(ctx, sessionId)
   const projectFiles = options.deleteFiles && cwd !== undefined
-    ? await collectSessionFiles(ctx, sessionId, cwd)
+    ? await collectSessionFiles(ctx, sessionId, cwd, refreshed)
     : { created: [], protected: [] }
 
   /* Pinning and archival are mutually exclusive; both setters tolerate an absent id. */
@@ -733,6 +746,7 @@ async function deleteSession(ctx, sessionId, options) {
     projectFilesFailed: projectFileResult.failed,
     // Изменённые существующие файлы не тронуты: это исходники проекта.
     projectFilesProtected: projectFiles.protected.length,
+    projectFilesScanSkipped: projectFiles.skipped === true,
   }
 }
 
@@ -779,12 +793,20 @@ async function removeSessionArtifacts(ctx, sessionId, snapshot, removedFiles, re
  * @param ctx - owning plugin context.
  * @param sessionId - exact Session identity.
  * @param cwd - the Session working directory every relative path resolves against.
- * @returns {{ created: Array<{absolute: string, relative: string}>, protected: Array<{absolute: string, relative: string}> }}
+ * @returns {{ created: Array<{absolute: string, relative: string}>, protected: Array<{absolute: string, relative: string}>, skipped?: boolean }}
  */
-async function collectSessionFiles(ctx, sessionId, cwd) {
+async function collectSessionFiles(ctx, sessionId, cwd, snapshot) {
+  const logBytes = Number(snapshot?.sizeBytes)
+  if (Number.isFinite(logBytes) && logBytes > MAX_FILE_SCAN_LOG_BYTES) {
+    console.warn(
+      `[session-delete] file-call scan skipped for ${sessionId}: log size ${logBytes} bytes exceeds ${MAX_FILE_SCAN_LOG_BYTES} bytes; ` +
+      'full log would be loaded into the host heap',
+    )
+    return { created: [], protected: [], skipped: true }
+  }
   let events
   try {
-    events = await readLogEvents(ctx, sessionId)
+    events = await readLogEvents(ctx, sessionId, snapshot)
   } catch (error) {
     console.warn(`[session-delete] reading the log of ${sessionId} failed:`, error)
     return { created: [], protected: [] }
@@ -872,7 +894,21 @@ function toolResultText(message) {
  * @param sessionId - exact Session identity.
  * @returns the event list.
  */
-async function readLogEvents(ctx, sessionId) {
+async function readLogEvents(ctx, sessionId, snapshot) {
+  let metadata = snapshot
+  if (metadata === undefined) {
+    try {
+      metadata = await ctx.sessionPersistence.stat(sessionId)
+    } catch {
+      // stat недоступен — ниже open/read сами дадут понятную ошибку
+    }
+  }
+  const logBytes = Number(metadata?.sizeBytes)
+  if (Number.isFinite(logBytes) && logBytes > MAX_FILE_SCAN_LOG_BYTES) {
+    const error = new Error(`log size ${logBytes} bytes exceeds ${MAX_FILE_SCAN_LOG_BYTES} bytes`)
+    error.code = 'session-delete/log-too-large'
+    throw error
+  }
   let handle
   try {
     handle = await ctx.sessionPersistence.open(sessionId, 'read')

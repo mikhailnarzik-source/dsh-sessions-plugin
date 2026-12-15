@@ -78,7 +78,7 @@ async function makeEnvironment(events = []) {
     projects: { alpha: { path: projectDir, title: 'alpha' } },
   }
   await saveConfig(home, config)
-  return { root, home, mirror, projectDir, sessionId, logDir, logPath, config, events }
+  return { root, home, mirror, projectDir, sessionId, logDir, logPath, config, events, sizeBytes: undefined, opened: 0 }
 }
 
 async function mountRoutes(env) {
@@ -91,12 +91,19 @@ async function mountRoutes(env) {
     connection: { fetch: { register: (route) => routes.set(route.path, route) } },
     sessionPersistence: {
       stat: async (id) => (id === env.sessionId
-        ? { header: { id, cwd: env.projectDir }, location: { path: env.logPath } }
+        ? {
+            header: { id, cwd: env.projectDir },
+            location: { path: env.logPath },
+            ...(Number.isFinite(env.sizeBytes) ? { sizeBytes: env.sizeBytes } : {}),
+          }
         : undefined),
-      open: async (id) => ({
-        read: async () => ({ events: id === env.sessionId ? env.events : [] }),
-        close: async () => {},
-      }),
+      open: async (id) => {
+        env.opened += 1
+        return {
+          read: async () => ({ events: id === env.sessionId ? env.events : [] }),
+          close: async () => {},
+        }
+      },
     },
     workspaceRegistry: {
       list: () => [],
@@ -296,6 +303,41 @@ test('deleteFiles: удаляются только созданные файлы
       assert.equal(deleted.body.projectFilesDeleted, 2)
       assert.equal(deleted.body.projectFilesProtected, 2)
       assert.equal(deleted.body.projectFilesBackup, undefined, 'резервная копия удалённых файлов не создаётся')
+    })
+  } finally {
+    await rm(env.root, { recursive: true, force: true })
+  }
+})
+
+test('deleteFiles: огромный лог не читается в heap host — сессия удаляется, созданные файлы не трогаются', async () => {
+  const env = await makeEnvironment([
+    toolCall('c1', 'write', { file_path: 'big-created.txt', content: 'created by giant session' }),
+    toolResult('c1', writeResult('created')),
+  ])
+  env.sizeBytes = 256 * 1024 * 1024
+  try {
+    await writeFile(join(env.projectDir, 'big-created.txt'), 'created by giant session', 'utf8')
+    await withRoutes(env, async ({ call }) => {
+      const inspected = await call('/api/session-delete/inspect', { sessionId: env.sessionId })
+      assert.equal(inspected.status, 200)
+      assert.equal(inspected.body.ok, true)
+      assert.equal(inspected.body.filesScanSkipped, true)
+      assert.deepEqual(inspected.body.files, [], 'тяжёлый лог не сканируется при открытии диалога')
+      assert.deepEqual(inspected.body.protectedFiles, [])
+      assert.equal(env.opened, 0, 'sessionPersistence.open не вызывается для огромного лога')
+
+      const deleted = await call('/api/session-delete/delete', {
+        sessionId: env.sessionId,
+        confirm: 'delete',
+        deleteFiles: true,
+      })
+      assert.equal(deleted.status, 200)
+      assert.equal(deleted.body.ok, true)
+      assert.equal(deleted.body.projectFilesScanSkipped, true)
+      assert.equal(deleted.body.projectFilesDeleted, 0)
+      assert.equal(env.opened, 0, 'подтверждение удаления тоже не читает огромный лог')
+      assert.equal(existsSync(env.logDir), false, 'сама сессия удалена')
+      assert.equal(existsSync(join(env.projectDir, 'big-created.txt')), true, 'файл без доказательства происхождения оставлен')
     })
   } finally {
     await rm(env.root, { recursive: true, force: true })
