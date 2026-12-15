@@ -60,7 +60,7 @@ async function writeAttachment(root, hash) {
  * Окружение «одна сессия везде» + монтирование маршрутов удаления.
  * ctx.sessionPersistence отвечает по карте сессий (родитель + субагент).
  */
-async function mountDeleteRoutes({ withExpenses = false, group = false } = {}) {
+async function mountDeleteRoutes({ withExpenses = false, group = false, secondaryBackend = 'folder' } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-delete-everywhere-host-'))
   const home = join(root, 'home')
   const mirror = join(root, 'mirror')
@@ -93,7 +93,10 @@ async function mountDeleteRoutes({ withExpenses = false, group = false } = {}) {
     profile: { enabled: false },
     workspace: { enabled: false },
     projects: { alpha: { path: project, title: 'alpha' } },
-    secondary: { enabled: true, backend: 'folder', repoDir: replica },
+    secondary: secondaryBackend === 'webdav'
+      // Пароль не хранится в файле настроек: без credentials-сервиса его нет.
+      ? { enabled: true, backend: 'webdav', repoDir: replica, webdavLogin: 'user', webdavPath: '/mirror' }
+      : { enabled: true, backend: 'folder', repoDir: replica },
   }
   await saveConfig(home, config)
   for (const session of sessions.values()) {
@@ -127,7 +130,8 @@ async function mountDeleteRoutes({ withExpenses = false, group = false } = {}) {
     sessionPersistence: {
       stat: async (id) => {
         const session = sessions.get(id)
-        if (session === undefined) return undefined
+        // Как настоящий sessionPersistence: после удаления каталога сессии нет.
+        if (session === undefined || !existsSync(session.dir)) return undefined
         return { header: { id, cwd: project }, location: { path: join(session.dir, LOG_NAME) } }
       },
       open: async (id) => ({
@@ -288,4 +292,83 @@ test('кнопка «удалить»: при занятом зеркале — 
     else process.env.DSH_SYNC_MIRROR_LOCK_WAIT_MS = previous
     await env.cleanup()
   }
+})
+
+test('409-регресс: недоступный резерв — 200 partial с message/слоями, повтор идемпотентен', async () => {
+  const previousPassword = process.env.DSH_SYNC_WEBDAV_PASSWORD
+  delete process.env.DSH_SYNC_WEBDAV_PASSWORD
+  const env = await mountDeleteRoutes({ secondaryBackend: 'webdav' })
+  try {
+    const first = await env.call('/api/session-delete/delete', { sessionId: env.parentId, confirm: 'delete' })
+    // Локально, зеркало и primary удалены; недоступный резерв — не голый 409:
+    // ответ — отчёт со слоями, понятным сообщением и кодом.
+    assert.equal(first.status, 200, JSON.stringify(first.body))
+    assert.equal(first.body.ok, false, 'не всё удалено подтверждено — честный ok:false')
+    assert.equal(first.body.overall, 'partial')
+    assert.equal(first.body.code, 'delete/partial')
+    // Локально сессию удаляет host до движка, поэтому слой local — skipped.
+    assert.equal(first.body.layers.local.status, 'skipped')
+    assert.equal(first.body.layers.mirror.status, 'done')
+    assert.equal(first.body.layers.primary.status, 'done')
+    assert.equal(first.body.layers.secondary.status, 'failed')
+    assert.match(String(first.body.layers.secondary.error), /логин и пароль|пароль приложения/i)
+    assert.match(String(first.body.message), /не завершено/i)
+    assert.match(String(first.body.message), /Резервный канал/)
+    assert.equal(existsSync(env.localParentDir), false, 'локальная сессия удалена')
+    assert.equal(existsSync(env.mirrorParent), false, 'копия зеркала удалена')
+    assert.equal(existsSync(env.replicaParent), false, 'кеш резерва очищен')
+
+    // Повтор после локального удаления: сессии уже нет в stat, но она есть в
+    // ledger удаления — очистка продолжается без session/not-found.
+    const retry = await env.call('/api/session-delete/delete', { sessionId: env.parentId, confirm: 'delete' })
+    assert.equal(retry.status, 200, JSON.stringify(retry.body))
+    assert.equal(retry.body.code, 'delete/partial')
+    assert.equal(retry.body.overall, 'partial')
+    assert.equal(retry.body.alreadyDeleted, true, 'повтор узнан по ledger')
+    assert.ok(retry.body.deletedIds.includes(env.parentId), 'id остаётся в отчёте')
+    assert.deepEqual(retry.body.failures, [], 'session/not-found больше не ошибка для ledger-записи')
+    assert.equal(retry.body.layers.secondary.status, 'failed')
+    assert.match(String(retry.body.message), /уже удалена/i)
+  } finally {
+    if (previousPassword === undefined) delete process.env.DSH_SYNC_WEBDAV_PASSWORD
+    else process.env.DSH_SYNC_WEBDAV_PASSWORD = previousPassword
+    await env.cleanup()
+  }
+})
+
+test('удаление: неизвестная сессия без ledger — понятный 409 session/not-found', async () => {
+  const env = await mountDeleteRoutes()
+  try {
+    const missing = `session-${randomUUID()}`
+    const deleted = await env.call('/api/session-delete/delete', { sessionId: missing, confirm: 'delete' })
+    assert.equal(deleted.status, 409)
+    assert.equal(deleted.body.ok, false)
+    assert.equal(deleted.body.code, 'session/not-found')
+    assert.ok(typeof deleted.body.message === 'string' && deleted.body.message !== '', 'message не пустой')
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('удаление: секрет WebDAV/Яндекс.Диска берётся из credential-сервиса, а не из файла настроек', async () => {
+  const { applyDeleteSecrets } = await import('../delete/index.js')
+  const seen = []
+  const ctx = {
+    get: (name) => name === 'credentials'
+      ? { resolve: async (key) => { seen.push(key); return { value: key === 'DSH_SYNC_WEBDAV_PASSWORD' ? 'app-password' : 'oauth-token' } } }
+      : undefined,
+  }
+  const config = {
+    backend: 'folder',
+    secondary: { enabled: true, backend: 'webdav', webdavLogin: 'user', passwordStored: true },
+  }
+  const applied = await applyDeleteSecrets(ctx, config)
+  assert.equal(applied.secondary.webdavPassword, 'app-password', 'пароль резерва подставлен')
+  assert.equal(applied.yandexToken, 'oauth-token', 'OAuth-токен Яндекс.Диска подставлен')
+  assert.equal(applied.secondary.webdavLogin, 'user')
+  assert.ok(seen.includes('DSH_SYNC_WEBDAV_PASSWORD') && seen.includes('DSH_SYNC_YANDEX_TOKEN'))
+  // Без credential-сервиса конфиг не меняется и не падает.
+  const bare = { backend: 'folder', secondary: { enabled: true, backend: 'webdav', webdavLogin: 'user' } }
+  const unchanged = await applyDeleteSecrets({ get: () => undefined }, bare)
+  assert.deepEqual(unchanged, bare)
 })

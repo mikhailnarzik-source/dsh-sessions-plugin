@@ -3,9 +3,10 @@
  *
  * L1–L7 проверяют то, что нельзя проверить синтаксисом:
  * - объявление в зеркале + карантин made-local, устойчивость к трём циклам;
+ * - новая модель: tombstone-файл не создаётся, достаточно local-only.json;
  * - чужой push не воскрешает сессию: pull не импортирует, копия снова в карантине;
  * - состояние переживает перезапуск, pull и reset зеркала (домашний реестр);
- * - «Сделать облачной» снимает объявление, метку и отправляет сессию;
+ * - «Сделать облачной» снимает объявление (legacy-метки нет) и отправляет сессию;
  * - офлайн: локальное действие выполнено, коммит — в очереди (outbox);
  * - после reset и pull сессия остаётся локальной;
  * - две сессии независимы: одна локальная навсегда, вторая синхронизируется.
@@ -210,9 +211,8 @@ test('L1: «убрать копию из облака» — объявление
       assert.equal(declarations.sessions[id].reason, 'owner')
       assert.equal(declarations.version, 1)
 
-      const tombstones = await readTombstones(env.repoDir)
-      assert.equal(tombstones.sessions[id].reason, MADE_LOCAL_REASON, 'метка made-local')
-      assert.equal(tombstones.sessions[id].by, 'owner')
+      // Новая модель: made-local фиксируется только объявлением local-only.json.
+      assert.equal(existsSync(join(env.repoDir, 'tombstones.json')), false, 'tombstones.json не создаётся')
 
       const modes = await readSessionModes(env.home)
       assert.equal(isLocalSession(modes, id), true, 'режим локальный')
@@ -246,10 +246,10 @@ test('L1: enforceLocalOnly идемпотентен — три прогона н
       assert.equal(again.tombstoneAdded, 0, 'метка не дублируется')
       assert.equal(again.declaredIds.length, 1)
     }
-    // Ровно одна запись в каждом реестре и одна метка.
+    // Ровно одна запись в каждом реестре; legacy-файла меток нет.
     assert.equal(Object.keys((await readLocalOnly(env.repoDir)).sessions).length, 1)
     assert.equal(Object.keys((await readLocalOnly(join(env.home, 'dsh-sync'))).sessions).length, 1)
-    assert.equal(Object.keys((await readTombstones(env.repoDir)).sessions).length, 1)
+    assert.equal(existsSync(join(env.repoDir, 'tombstones.json')), false, 'tombstones.json не создаётся')
   } finally {
     await removeTree(env.root)
   }
@@ -295,17 +295,17 @@ test('L2: чужой push не возвращает копию; даже поп�
     const declared = await makeSessionLocal({ home: env.home, config: env.config, sessionId: id, options: { declaredBy: 'device-a' } })
     assert.equal(declared.quarantined, true)
 
-    // Второе устройство: та же сессия, режим не локальный. Новый push видит
-    // метку made-local и не отправляет старую копию.
+    // Второе устройство: та же сессия, режим не локальный. Новый push обязан
+    // увидеть зеркальное объявление local-only.json и не отправлять копию.
     const other = await makeEnvironment({ deviceId: 'device-b', shared: env.repoDir })
     try {
       await writeLocalSession(other.home, id, bytes)
       const pushed = await push({ home: other.home, config: other.config })
       assert.equal(pushed.pushed, 0, 'чужое устройство не отправило локальную сессию')
-      assert.equal(pushed.tombstone.skipped, 1, 'сработала метка made-local')
       assert.equal(existsSync(cloudCopyPath(env.repoDir, PROJECT, id)), false, 'копии в зеркале нет')
-      const tombstones = await readTombstones(env.repoDir)
-      assert.equal(tombstones.sessions[id].reason, MADE_LOCAL_REASON, 'метка made-local не снята чужим push')
+      const declarations = await readLocalOnly(env.repoDir)
+      assert.equal(isDeclaredLocalOnly(declarations, id), true, 'объявление local-only не снято чужим push')
+      assert.equal(existsSync(join(env.repoDir, 'tombstones.json')), false, 'push не создаёт tombstones.json')
     } finally {
       await removeTree(other.root)
     }
@@ -315,7 +315,7 @@ test('L2: чужой push не возвращает копию; даже поп�
     await writeMirrorCopy(env.repoDir, id, bytes, { title: 'Личная' })
     assert.equal(existsSync(cloudCopyPath(env.repoDir, PROJECT, id)), true, 'устаревшая копия лежит в зеркале')
 
-    // Наше устройство: pull не импортирует сессию, пока метка made-local.
+    // Наше устройство: pull не импортирует сессию, пока объявление local-only.
     const localDir = localSessionDir(env.home, PROJECT_PATH, id)
     const pulled = await pull({ home: env.home, config: env.config })
     assert.equal(pulled.imported, 0, 'копия не импортирована')
@@ -362,7 +362,7 @@ test('L3: состояние переживает перезапуск, pull и 
     assert.equal(restored.ok, true)
     assert.equal(restored.declaredIds.includes(id), true, 'объявление восстановлено из домашнего реестра')
     assert.equal(isDeclaredLocalOnly(await readLocalOnly(env.repoDir), id), true, 'объявление снова в зеркале')
-    assert.equal((await readTombstones(env.repoDir)).sessions[id].reason, MADE_LOCAL_REASON, 'метка восстановлена')
+    assert.equal(existsSync(join(env.repoDir, 'tombstones.json')), false, 'tombstones.json не создаётся')
     assert.equal(restored.removed, 1, 'копия, приехавшая с reset, убрана в карантин')
     assert.equal(existsSync(cloudCopyPath(env.repoDir, PROJECT, id)), false)
   } finally {
@@ -372,7 +372,7 @@ test('L3: состояние переживает перезапуск, pull и 
 
 // --- L4: «сделать облачной» ------------------------------------------------
 
-test('L4: «сделать облачной» снимает объявление и метку, сессия снова отправляется', async () => {
+test('L4: «сделать облачной» снимает объявление (метки нет), сессия снова отправляется', async () => {
   const env = await makeEnvironment()
   try {
     const id = `session-${randomUUID()}`
@@ -385,18 +385,18 @@ test('L4: «сделать облачной» снимает объявлени�
     assert.equal(result.ok, true)
     assert.equal(result.mode, MODE_CLOUD)
     assert.equal(result.undeclared, true, 'объявление снято')
-    assert.equal(result.tombstoneDropped, true, 'метка made-local снята')
+    assert.equal(result.tombstoneDropped, false, 'legacy-метки made-local нет — снимать нечего')
 
     assert.equal(isDeclaredLocalOnly(await readLocalOnly(env.repoDir), id), false, 'в зеркале объявления нет')
     assert.equal(isDeclaredLocalOnly(await readLocalOnly(join(env.home, 'dsh-sync')), id), false, 'в домашнем реестре нет')
-    assert.equal((await readTombstones(env.repoDir)).sessions[id], undefined, 'метки удаления нет')
+    assert.equal(existsSync(join(env.repoDir, 'tombstones.json')), false, 'tombstones.json не создаётся')
     assert.equal(isLocalSession(await readSessionModes(env.home), id), false, 'режим облачный')
 
     // Сессия снова участвует в обмене: push кладёт копию в зеркало.
     const pushed = await push({ home: env.home, config: env.config })
     assert.equal(pushed.pushed, 1, 'сессия отправлена')
     assert.equal(existsSync(cloudCopyPath(env.repoDir, PROJECT, id)), true)
-    assert.equal((await readTombstones(env.repoDir)).sessions[id], undefined, 'push не создаёт метку made-local')
+    assert.equal(existsSync(join(env.repoDir, 'tombstones.json')), false, 'push не создаёт tombstones.json')
   } finally {
     await removeTree(env.root)
   }

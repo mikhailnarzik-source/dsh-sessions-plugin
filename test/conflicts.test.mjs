@@ -448,10 +448,11 @@ test('POST resolve local: локальная версия остаётся, ко
     assert.equal(result.body.ok, true)
     assert.equal(result.body.alreadyResolved, false)
     assert.equal(result.body.open, 0)
-    // Локальный файл не тронут, зеркало не перезаписано.
+    // Локальный файл не тронут, зеркало перезаписано локальной версией,
+    // старая зеркальная копия сохранена в бэкап.
     const localAfter = await readFile(join(localSessionDir(env.home, PROJECT_PATH, id), LOG_NAME))
     assert.deepEqual(localAfter, localBefore, 'локальная версия не изменена')
-    assert.equal((await backupChain(env.home, id)).length, 0, 'бэкап для local не нужен')
+    assert.ok((await backupChain(env.home, id)).length > 0, 'бэкап старой зеркальной копии сделан')
 
     const repeat = await boot.call('/api/dsh-sync/conflicts/resolve', { id, projectId: PROJECT, resolution: 'local' })
     assert.equal(repeat.status, 200)

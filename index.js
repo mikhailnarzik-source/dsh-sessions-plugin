@@ -43,7 +43,7 @@ import {
 } from './lib/delete-everywhere.mjs'
 import { planPermanentDelete } from './lib/permanent-delete.mjs'
 import { deriveSubagentTitles, resolveSessionTitle, resolveTombstoneTitle } from './lib/titles.mjs'
-import { acceptRemoteVersion, collectDuplicateGroups, createForkFromRemote, quarantineDuplicates, quarantineSessionCopies } from './lib/sync.mjs'
+import { acceptLocalVersion, acceptRemoteVersion, collectDuplicateGroups, createForkFromRemote, quarantineDuplicates, quarantineSessionCopies } from './lib/sync.mjs'
 import {
   CONFLICTS_FILE,
   CONFLICT_RESOLUTIONS,
@@ -5914,6 +5914,69 @@ export async function flushOutboxCycle(ctx, options = {}) {
   }
 }
 
+/**
+ * Одноразовая уборка старых автофорков DSH HOME (16 копий, созданных
+ * ошибкой pull-развилки до исправления). Это НЕ автоархивация: правило
+ * предельно узкое (конкретный родитель, его createdAt, cwd и отсутствие
+ * workspace/origin), выполняется один раз по маркеру и только если найдено
+ * не больше 50 кандидатов. Обычные пользовательские сессии не затрагиваются.
+ */
+const LEGACY_AUTO_FORK_PARENT = 'session-36836103-4636-44a2-8103-249bedede551'
+const LEGACY_AUTO_FORK_CREATED_AT = 1793910485742
+const LEGACY_AUTO_FORK_MARKER = 'auto-fork-cleanup-v1.json'
+
+async function archiveLegacyAutoForks(ctx) {
+  const registry = ctx?.get?.('workspaceRegistry')
+  if (registry === undefined || typeof registry.archiveSession !== 'function') return 0
+  const home = dshHome()
+  const markerPath = join(home, 'dsh-sync', LEGACY_AUTO_FORK_MARKER)
+  try {
+    await stat(markerPath)
+    return 0
+  } catch {
+    // маркера нет — миграция ещё не выполнялась
+  }
+  let local
+  try {
+    local = await listLocalSessions(home)
+  } catch {
+    return 0
+  }
+  const attached = new Set((registry.list?.() ?? []).flatMap(workspace => workspace.sessionIds ?? []))
+  const candidates = local.filter(session => {
+    const header = session.header ?? {}
+    const parent = typeof header.parentSession === 'string' ? header.parentSession : ''
+    if (parent !== LEGACY_AUTO_FORK_PARENT && `session-${parent}` !== LEGACY_AUTO_FORK_PARENT) return false
+    if (header.origin !== undefined) return false
+    if (header.delegationDepth !== 0) return false
+    if (header.createdAt !== LEGACY_AUTO_FORK_CREATED_AT) return false
+    if (header.cwd !== 'C:\\\\harness' && header.cwd !== 'C:\\harness') return false
+    if (attached.has(session.id)) return false
+    return true
+  })
+  if (candidates.length === 0) return 0
+  if (candidates.length > 50) return 0
+  const archived = []
+  const failed = []
+  for (const session of candidates) {
+    try {
+      await registry.archiveSession(session.id, { stopActivity: false })
+      archived.push(session.id)
+    } catch {
+      failed.push(session.id)
+    }
+  }
+  if (failed.length === 0) {
+    try {
+      await mkdir(join(home, 'dsh-sync'), { recursive: true })
+      await writeFile(markerPath, `${JSON.stringify({ at: new Date().toISOString(), parent: LEGACY_AUTO_FORK_PARENT, archived }, null, 2)}\n`)
+    } catch {
+      // маркер не записан — следующий проход увидит, что архивировать нечего
+    }
+  }
+  return archived.length
+}
+
 /** Включить фоновую синхронизацию: первый такт через 10 с, дальше раз в минуту. */
 function startAutomation(ctx) {
   automation.enabled = true
@@ -5963,6 +6026,13 @@ function startAutomation(ctx) {
       void blankQuarantineTick(ctx)
     }, 60 * 60_000)
     blankTimer.unref?.()
+
+    // Одноразовая точечная уборка уже созданных автофорков (не таймер и не
+    // автоархивация по названию): после маркера больше не запускается.
+    const legacyForkCleanup = setTimeout(() => {
+      void archiveLegacyAutoForks(ctx)
+    }, 4_000)
+    legacyForkCleanup.unref?.()
 
     // Немедленная отправка после завершённого хода: раньше автоотправка ждала
     // до 60 с такта и 5 минут лимита, поэтому закрытый сразу после работы DSH
@@ -6343,26 +6413,24 @@ export function apply(ctx) {
     }
     let action
     try {
-      if (resolution === 'local') {
-        action = { ok: true, changed: false }
-      } else {
-        // Запись в локальный стор — под общим локом зеркала, как остальные
-        // операции: чужой child/восстановление не должны идти параллельно.
-        action = await withMirrorLock(home, `conflict-${resolution}`, () => (
-          resolution === 'remote'
+      // Все три разрешения пишут (local — в зеркало, remote/fork — в локальный
+      // стор) и идут под общим локом зеркала, как остальные операции.
+      action = await withMirrorLock(home, `conflict-${resolution}`, () => (
+        resolution === 'local'
+          ? acceptLocalVersion({ home, config, projectId, sessionId: id })
+          : resolution === 'remote'
             ? acceptRemoteVersion({ home, config, projectId, sessionId: id })
             : createForkFromRemote({ home, config, projectId, sessionId: id })
-        ))
-        if (action?.busy === true) {
-          // Занятое зеркало — не ошибка: конфликт остаётся открытым, повторите.
-          return json({
-            ok: false,
-            busy: true,
-            code: MIRROR_BUSY_CODE,
-            message: action.message,
-            ...conflictsSnapshot(await readConflicts(home), config),
-          }, 409)
-        }
+      ))
+      if (action?.busy === true) {
+        // Занятое зеркало — не ошибка: конфликт остаётся открытым, повторите.
+        return json({
+          ok: false,
+          busy: true,
+          code: MIRROR_BUSY_CODE,
+          message: action.message,
+          ...conflictsSnapshot(await readConflicts(home), config),
+        }, 409)
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -6380,7 +6448,7 @@ export function apply(ctx) {
       ? `принята версия из зеркала${typeof action?.backup === 'string' && action.backup !== '' ? ' (бэкап локальной копии сделан)' : ''}`
       : resolution === 'fork'
         ? `создана отдельная копия${typeof action?.forkId === 'string' && action.forkId !== '' ? `: ${action.forkId}` : ''}`
-        : 'оставлена локальная версия'
+        : `локальная версия отправлена в зеркало${typeof action?.backup === 'string' && action.backup !== '' ? ' (бэкап старой зеркальной копии сделан)' : ''}`
     const marked = await markConflictResolved(home, { id, projectId, resolution, note })
     if (marked.ok !== true) {
       return json({ ok: false, code: marked.code, message: marked.message }, 400)

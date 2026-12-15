@@ -114,10 +114,10 @@ test('на не-владельце развилка: версия владель
     // Локально читатель дописывает своё, владелец — своё и отправляет.
     const localFile = join(localSessionDir(env.homeReader, env.pathReader, id), 'session.v4.jsonl.zstd')
     const localBefore = await readFile(localFile)
-    const localNext = Buffer.concat([localBefore, zstdCompressSync(Buffer.from(`${JSON.stringify({ type: 'text', seq: 10 })}\n`))])
+    const localNext = Buffer.concat([localBefore, zstdCompressSync(Buffer.from(`${JSON.stringify({ type: 'text', seq: 10, time: '2026-12-15T10:00:00.000Z', data: { text: 'reader branch' } })}\n`))])
     await writeFile(localFile, localNext)
     const ownerFile = join(localSessionDir(env.homeOwner, env.pathOwner, id), 'session.v4.jsonl.zstd')
-    const ownerNext = Buffer.concat([await readFile(ownerFile), zstdCompressSync(Buffer.from(`${JSON.stringify({ type: 'text', seq: 20 })}\n`))])
+    const ownerNext = Buffer.concat([await readFile(ownerFile), zstdCompressSync(Buffer.from(`${JSON.stringify({ type: 'text', seq: 20, time: '2026-12-15T10:00:00.000Z', data: { text: 'owner branch' } })}\n`))])
     await writeFile(ownerFile, ownerNext)
     const pushedOwner = await push({ home: env.homeOwner, config: env.configOwner })
     assert.equal(pushedOwner.pushed, 1, 'владелец отправил свою ветку')

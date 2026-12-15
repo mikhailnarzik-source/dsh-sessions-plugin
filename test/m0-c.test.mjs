@@ -19,7 +19,7 @@ import { recordRun, readHistory } from '../lib/history.mjs'
 import { encodeSegment, projectKey } from '../lib/format.mjs'
 import { localSessionDir, splitLog } from '../lib/store.mjs'
 import { addTombstone, readTombstones, writeTombstones } from '../lib/tombstones.mjs'
-import { setSessionMode } from '../lib/session-modes.mjs'
+import { isLocalSession, readSessionModes, setSessionMode } from '../lib/session-modes.mjs'
 import { titleOfLogBytes, resolveSessionTitle, shortSessionId, displayTitle, clearTitleCache, titleCacheSize, UNTITLED, TITLE_READ_BYTES } from '../lib/titles.mjs'
 import {
   OUTBOX_MAX_DELAY_MS,
@@ -499,9 +499,9 @@ test('H5: маршрут удаления облачной копии прохо
     assert.equal(deleted.body.action, 'cloud-copy-delete')
     assert.equal(deleted.body.reasons[0], 'manual')
     assert.equal(existsSync(copyDir), false, 'копия ушла из зеркала')
-    const tombstones = await readTombstones(repoDir)
-    assert.equal(tombstones.sessions[id].reason, 'manual')
-    assert.equal(tombstones.sessions[id].by, 'owner')
+    // Новая модель: удаление облачной копии не пишет tombstones.json.
+    assert.equal(existsSync(join(repoDir, 'tombstones.json')), false, 'tombstones.json не создаётся')
+    assert.equal(isLocalSession(await readSessionModes(home), id), true, 'режим сессии остался локальным')
   } finally {
     boot?.dispose(); boot?.restoreHome()
     await rm(root, { recursive: true, force: true })

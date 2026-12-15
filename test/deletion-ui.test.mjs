@@ -796,3 +796,78 @@ test('диалог удаления: deleteFiles — opt-in «без копии�
   assert.equal(body.sessionId, 'session-y')
   assert.equal(body.deleteFiles, false, 'без opt-in файлы не удаляются')
 })
+
+test('диалог удаления: HTTP 200 с ok:false/overall:partial показывает слои, message и «Повторить»', async () => {
+  let deleteCalls = 0
+  const { client, render, dialog } = dialogClient(async (call) => {
+    if (call.url === '/api/session-delete/delete') {
+      deleteCalls += 1
+      if (deleteCalls === 1) {
+        // Так host отвечает, когда локально/зеркало/primary удалены, а резерв недоступен.
+        return {
+          ok: false,
+          overall: 'partial',
+          code: 'delete/partial',
+          jobId: 'job-del-10',
+          message: 'удаление не завершено: Резервный канал: не заданы логин и пароль приложения Яндекс.Диска',
+          layers: {
+            ledger: { status: 'done', count: 1 },
+            local: { status: 'skipped', reason: 'skipLocal' },
+            mirror: { status: 'done', count: 1 },
+            primary: { status: 'done' },
+            secondary: { status: 'failed', error: 'не заданы логин и пароль приложения Яндекс.Диска' },
+            attachments: { status: 'done', count: 0 },
+            history: { status: 'skipped' },
+          },
+        }
+      }
+      return {
+        ok: true,
+        overall: 'partial',
+        alreadyDeleted: true,
+        code: 'delete/partial',
+        jobId: 'job-del-10',
+        message: 'сессия уже удалена — очистка резерва не подтверждена',
+        layers: {
+          local: { status: 'skipped' },
+          mirror: { status: 'done' },
+          primary: { status: 'done' },
+          secondary: { status: 'failed', error: 'нет связи' },
+        },
+      }
+    }
+    return undefined
+  })
+  dialog.setState({
+    open: true,
+    target: { sessionId: 'session-x', displayTitle: 'Приветствие' },
+    step: 'word',
+    draft: 'delete',
+    info: dialogInfo(),
+    error: null,
+    busy: false,
+  })
+  let tree = render()
+  const yesButton = () => walk(tree).find((node) => node.type === 'button' && textOf(node).trim() === 'Да')
+  yesButton().props.onClick()
+  await flushAsync()
+  tree = render()
+  const text = textOf(tree)
+  assert.match(text, /Удаление не завершено/, 'не голый HTTP 409, а экран результата')
+  assert.match(text, /Резервный канал.*ошибка.*логин и пароль/)
+  assert.match(text, /удаление не завершено: Резервный канал/, 'понятное message показано пользователю')
+  assert.equal(text.includes('HTTP 409'), false)
+  const layers = walk(tree).filter((node) => classNameOf(node) === 'dshsd-layer')
+  assert.deepEqual(layers.map((layer) => [layer.props['data-layer'], layer.props['data-status']]), [
+    ['local', 'skipped'], ['mirror', 'done'], ['primary', 'done'], ['secondary', 'failed'], ['attachments', 'done'], ['history', 'skipped'], ['ledger', 'done'],
+  ])
+  const retry = walk(tree).find((node) => node.type === 'button' && textOf(node).trim() === 'Повторить')
+  assert.ok(retry, '«Повторить» есть и при ok:false в 200-ответе')
+  retry.props.onClick()
+  await flushAsync()
+  tree = render()
+  assert.equal(postCalls(client, '/api/session-delete/delete').length, 2, 'повтор отправил второй POST')
+  assert.equal(deleteCalls, 2, 'повтор ушёл на host')
+  assert.match(textOf(tree), /Уже удалено/, 'повтор узнан по alreadyDeleted')
+  assert.match(textOf(tree), /нет связи/)
+})

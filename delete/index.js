@@ -22,7 +22,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { loadConfig, resolveDshHome } from '../lib/config.mjs'
 import { withMirrorLock } from '../lib/mirror-write.mjs'
-import { appendDeletion, readDeletionLedger } from '../lib/deletion-ledger.mjs'
+import { appendDeletion, isDeleted, readDeletionLedger } from '../lib/deletion-ledger.mjs'
+import { readSecret, WEBDAV_SECRET, YANDEX_TOKEN_SECRET } from '../lib/secrets.mjs'
 import {
   GIT_HISTORY_WARNING,
   applyDeleteEverywhere,
@@ -191,6 +192,12 @@ async function handleDelete(ctx, request) {
     if (outcome === null || typeof outcome !== 'object') {
       return json({ ok: false, code: 'delete/failed', message: 'удаление не выполнено' }, 500)
     }
+    // Полный отчёт со слоями — это результат операции, а не отказ запроса:
+    // даже partial/failed возвращаем 200, чтобы UI показал слои, message и
+    // «Повторить». Иначе частичное удаление выглядело как голый HTTP 409.
+    const hasReport = outcome.layers !== undefined && outcome.layers !== null
+      && typeof outcome.layers === 'object' && typeof outcome.overall === 'string'
+    if (hasReport) return json(outcome, 200)
     return json(outcome, outcome.ok === true ? 200 : (outcome.status ?? 409))
   } catch (error) {
     console.error(`[session-delete] deleting ${requested.join(', ')} failed:`, error)
@@ -238,6 +245,57 @@ async function deleteLocally(ctx, sessionId, options) {
   return { ...result, ...(title === '' ? {} : { title }), markedInMirror: false, markedDescendants: 0, localOnly: true }
 }
 
+/** Человеческие названия слоёв — для верхнеуровневого message ответа. */
+const DELETE_LAYER_LABELS = {
+  ledger: 'Журнал удалений',
+  local: 'Локальные сессии',
+  mirror: 'Git-зеркало',
+  primary: 'Основное хранилище',
+  secondary: 'Резервный канал',
+  attachments: 'Вложения',
+  history: 'История Git',
+}
+
+/**
+ * Подставить секреты из credential-сервиса DSH в объект config этого вызова.
+ * Файл настроек секретов не содержит: без этого шага удаление в резерв
+ * (WebDAV/Яндекс.Диск) падало с «не заданы логин и пароль приложения», хотя
+ * обычная синхронизация работает. Значение остаётся только в config и не
+ * печатается/не пишется в файлы.
+ *
+ * @param ctx - owning plugin context.
+ * @param config - результат loadConfig.
+ * @returns тот же config (мутируется) с подставленными секретами.
+ */
+export async function applyDeleteSecrets(ctx, config) {
+  if (config === null || typeof config !== 'object') return config
+  const stored = await readSecret(ctx, WEBDAV_SECRET)
+  if (stored !== undefined) {
+    if (config.secondary !== null && typeof config.secondary === 'object') {
+      config.secondary = { ...config.secondary, webdavPassword: stored }
+    }
+    if (config.backend === 'webdav') config.webdavPassword = stored
+  }
+  const token = await readSecret(ctx, YANDEX_TOKEN_SECRET)
+  if (token !== undefined) {
+    config.yandexToken = token
+    config.yandexTokenStored = true
+  }
+  return config
+}
+
+/** Перечислить незавершённые слои отчёта: «Название: причина». */
+function describeUnfinishedLayers(layers) {
+  if (layers === null || typeof layers !== 'object') return []
+  return Object.entries(layers)
+    .filter(([, info]) => info !== null && typeof info === 'object' && (info.status === 'failed' || info.status === 'pending'))
+    .map(([name, info]) => {
+      const label = DELETE_LAYER_LABELS[name] ?? name
+      const error = typeof info.error === 'string' && info.error !== '' ? info.error : ''
+      return `${label}: ${error !== '' ? error : (info.status === 'pending' ? 'не завершено' : 'ошибка')}`
+    })
+}
+
 /**
  * «Удалить навсегда» (задача 48): локально, метка в зеркале, затем очистка всех
  * оставшихся копий и вложений через lib/delete-everywhere.mjs.
@@ -256,7 +314,7 @@ async function deleteEverywhere(ctx, requested, options) {
   const home = resolveDshHome()
   let config
   try {
-    config = await loadConfig(home)
+    config = await applyDeleteSecrets(ctx, await loadConfig(home))
   } catch {
     config = undefined
   }
@@ -265,11 +323,26 @@ async function deleteEverywhere(ctx, requested, options) {
   const failures = []
   const roots = []
   const deleted = new Set()
+  // Уже удалённые локально, но известные ledger: повтор не ошибка, а
+  // продолжение очистки оставшихся слоёв (session/not-found не возвращаем).
+  const alreadyLocalIds = new Set()
+  const repoDirForLedger = typeof config?.repoDir === 'string' ? config.repoDir : ''
+  let ledger
+  try {
+    ledger = await readDeletionLedger({ home, repoDir: repoDirForLedger })
+  } catch {
+    ledger = { ok: false, ids: new Set(), entries: new Map(), errors: [] }
+  }
   // 1) Проверить сессии и собрать группы: родитель тянет субагентов.
   for (const sessionId of requested) {
     if (deleted.has(sessionId)) continue
     const snapshot = await ctx.sessionPersistence.stat(sessionId).catch(() => undefined)
     if (snapshot === undefined) {
+      if (ledger.ok === true && isDeleted(ledger, sessionId)) {
+        alreadyLocalIds.add(sessionId)
+        deleted.add(sessionId)
+        continue
+      }
       failures.push({ sessionId, code: 'session/not-found', message: 'The session does not exist.' })
       continue
     }
@@ -312,7 +385,7 @@ async function deleteEverywhere(ctx, requested, options) {
 
   // 4) Ledger-first: фиксируем намерение ДО удаления локальных копий.
   {
-    const ledgerCheck = await readDeletionLedger({ home, repoDir: typeof config?.repoDir === 'string' ? config.repoDir : '' })
+    const ledgerCheck = ledger ?? await readDeletionLedger({ home, repoDir: repoDirForLedger })
     if (ledgerCheck.ok !== true) {
       return {
         ok: false,
@@ -393,9 +466,45 @@ async function deleteEverywhere(ctx, requested, options) {
   const first = results[0] ?? {}
   const purgeFailed = Array.isArray(purge?.failed) ? purge.failed : []
   const ok = deleted.size > 0 && failures.length === 0 && (purge === undefined || purge.ok === true)
+  const purgeOverall = purge?.overall ?? (purge === undefined ? 'failed' : 'partial')
+  // Отказ по части запрошенных сессий не даёт overall=done, даже если очистка
+  // слоёв для остальных прошла: иначе UI закрыл бы диалог как полный успех.
+  const overall = failures.length > 0 && purgeOverall === 'done' ? 'partial' : purgeOverall
+  const alreadyDeleted = marked === 0 && (alreadyLocalIds.size > 0 || purge?.alreadyDeleted === true)
+  // Понятное сообщение верхнего уровня: UI не должен показывать голый HTTP 409
+  // или «HTTP 409» вместо причины. Для partial перечисляем незавершённые слои.
+  let message = ''
+  if (ok) {
+    message = alreadyDeleted
+      ? 'сессия уже была удалена — оставшиеся копии очищены'
+      : (deleted.size === 1 ? 'сессия удалена навсегда' : `сессии удалены навсегда: ${deleted.size}`)
+  } else if (failures.length > 0 && deleted.size === 0) {
+    const notFound = failures.every(item => item.code === 'session/not-found')
+    message = notFound
+      ? 'сессия не найдена: возможно, она уже удалена; запись об удалении в журнале отсутствует'
+      : `удаление не выполнено: ${failures.map(item => item.message || item.code || 'ошибка').join('; ')}`
+  } else {
+    const reasons = [
+      ...failures.map(item => item.message || item.code || 'ошибка'),
+      ...describeUnfinishedLayers(purge?.layers),
+    ]
+    message = `${alreadyDeleted ? 'сессия уже удалена локально, но ' : ''}удаление не завершено: ${reasons.join('; ') || 'часть слоёв не подтверждена'}`
+  }
+  // Код отказа: для «не найдена» сохраняем session/not-found (UI показывает
+  // «Сессия не найдена»), для частичного удаления — delete/partial.
+  let code
+  if (!ok) {
+    if (failures.length > 0 && deleted.size === 0) {
+      code = failures.length === 1 && typeof failures[0].code === 'string' ? failures[0].code : 'delete/failed'
+    } else {
+      code = 'delete/partial'
+    }
+  }
   return {
     ok,
-    partial: failures.length > 0 || purgeFailed.length > 0,
+    ...(code === undefined ? {} : { code }),
+    message,
+    partial: failures.length > 0 || purgeFailed.length > 0 || overall === 'partial' || overall === 'failed',
     sessionId: requested.length === 1 ? requested[0] : undefined,
     ids: [...deleted],
     deletedIds: [...deleted],
@@ -411,12 +520,12 @@ async function deleteEverywhere(ctx, requested, options) {
     projectFilesProtected: first.projectFilesProtected ?? 0,
     ...(first.projectFilesBackup !== undefined ? { projectFilesBackup: first.projectFilesBackup } : {}),
     projectFilesFailed: first.projectFilesFailed ?? 0,
-    markedInMirror: marked > 0,
+    markedInMirror: marked > 0 || alreadyLocalIds.size > 0,
     markedDescendants,
     layers: purge?.layers,
-    overall: purge?.overall ?? (purge === undefined ? 'failed' : 'partial'),
+    overall,
     jobId: purge?.jobId ?? '',
-    alreadyDeleted: purge?.alreadyDeleted === true,
+    alreadyDeleted,
     ...(tombstoneMessage === '' ? {} : { mirrorMessage: tombstoneMessage }),
     failures,
     localOnly: false,
@@ -445,7 +554,6 @@ async function deleteEverywhere(ctx, requested, options) {
       ...(purge?.warnings ?? [GIT_HISTORY_WARNING]),
       ...(expensesWarning === '' ? [] : [expensesWarning]),
     ],
-    ...(failures.length > 0 ? { code: 'delete/partial' } : {}),
   }
 }
 

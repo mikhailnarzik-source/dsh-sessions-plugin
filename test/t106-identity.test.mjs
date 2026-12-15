@@ -214,24 +214,27 @@ test('P0-2: makeSessionLocal на raw-id находит облачную коп�
     const quarantine = join(env.mirror, 'sessions', 'alpha', '_deleted', id)
     assert.equal(existsSync(quarantine), true, 'карантин raw-копии')
 
-    // Объявление и метка made-local записаны реальной (raw) формой.
+    // Объявление local-only записано реальной (raw) формой; legacy-файл меток
+    // в новой модели не создаётся.
     const declarations = JSON.parse(await readFile(join(env.mirror, 'local-only.json'), 'utf8'))
     assert.ok(declarations.sessions[id] !== undefined, 'declaration под raw-id')
-    const tombstones = await readTombstones(env.mirror)
-    assert.equal(tombstoneOf(tombstones, id)?.reason, 'made-local')
-    assert.ok(tombstones.sessions[id] !== undefined, 'метка под raw-id')
+    assert.equal(existsSync(join(env.mirror, 'tombstones.json')), false, 'tombstones.json не создаётся')
 
-    // Обратное действие снимает метку, даже если id пришёл в другой форме.
+    // Обратное действие снимает объявление, даже если id пришёл в другой форме.
     const cloud = await makeSessionCloud({ home: env.home, config: env.config, sessionId: `session-${id}` })
     assert.equal(cloud.ok, true)
-    assert.equal(cloud.tombstoneDropped, true, 'made-local снята по обеим формам')
-    assert.equal(tombstoneOf(await readTombstones(env.mirror), `session-${id}`), undefined)
+    assert.equal(cloud.undeclared, true, 'объявление снято по обеим формам')
+    assert.equal(cloud.tombstoneDropped, false, 'legacy-метки made-local нет — снимать нечего')
+    const after = JSON.parse(await readFile(join(env.mirror, 'local-only.json'), 'utf8'))
+    assert.equal(after.sessions[id], undefined, 'объявления под raw-id нет')
+    assert.equal(after.sessions[`session-${id}`], undefined, 'объявления под prefixed-id нет')
+    assert.equal(existsSync(join(env.mirror, 'tombstones.json')), false, 'tombstones.json не создаётся')
   } finally {
     await dropEnvironment(env)
   }
 })
 
-test('P0-2: deleteCloudCopy на raw-копии ставит метку в реальной форме', async () => {
+test('P0-2: deleteCloudCopy на raw-копии уносит копию в карантин без tombstones.json', async () => {
   const env = await makeEnvironment()
   try {
     const id = randomUUID()
@@ -239,12 +242,13 @@ test('P0-2: deleteCloudCopy на raw-копии ставит метку в ре�
     await writeRawLocal(env, id, bytes)
     await writeRawMirror(env, id, bytes, 'Копия')
     // Режим «локальная» ставим напрямую, чтобы проверить файловую часть.
-    const { setSessionMode } = await import('../lib/session-modes.mjs')
+    const { isLocalSession, readSessionModes, setSessionMode } = await import('../lib/session-modes.mjs')
     await setSessionMode(env.home, [id], 'local')
     const result = await deleteCloudCopy({ home: env.home, config: env.config, sessionId: id })
     assert.equal(result.ok, true, result.message)
     assert.equal(existsSync(join(env.mirror, 'sessions', 'alpha', '_deleted', id)), true, 'карантин под raw-id')
-    assert.equal(tombstoneOf(await readTombstones(env.mirror), `session-${id}`)?.reason, 'manual')
+    assert.equal(isLocalSession(await readSessionModes(env.home), id), true, 'режим остаётся локальным')
+    assert.equal(existsSync(join(env.mirror, 'tombstones.json')), false, 'tombstones.json не создаётся')
   } finally {
     await dropEnvironment(env)
   }

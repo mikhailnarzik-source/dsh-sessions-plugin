@@ -575,7 +575,12 @@ export function createDeletePlugin(require) {
           confirm: CONFIRM_WORD,
           deleteFiles: state.deleteFiles === true,
         })
-        if (response.ok && payload !== null && payload.ok === true) {
+        // Host отдаёт 200 и полный отчёт даже при ok:false/overall:partial
+        // (например, недоступен резерв): показываем слои и «Повторить», а не
+        // общую ошибку «HTTP 409».
+        const isReport = payload !== null && typeof payload === 'object'
+          && (payload.ok === true || (payload.layers !== undefined && payload.layers !== null && typeof payload.overall === 'string'))
+        if (response.ok && isReport) {
           refreshSessions()
           const outcome = normalizeDeletionResult(payload)
           if (outcome.overall === 'done') {
@@ -701,6 +706,9 @@ export function createDeletePlugin(require) {
         body = [
           outcome.jobId !== ''
             ? h('p', { key: 'job', className: `${P}-status`, 'data-job-id': outcome.jobId }, t('result.job', { id: outcome.jobId }))
+            : null,
+          outcome.message !== ''
+            ? h('p', { key: 'message', className: `${P}-status`, 'data-message': '' }, outcome.message)
             : null,
           h(
             'div',

@@ -7313,7 +7313,8 @@
           confirm: CONFIRM_WORD,
           deleteFiles: state.deleteFiles === true
         });
-        if (response.ok && payload !== null && payload.ok === true) {
+        const isReport = payload !== null && typeof payload === "object" && (payload.ok === true || payload.layers !== void 0 && payload.layers !== null && typeof payload.overall === "string");
+        if (response.ok && isReport) {
           refreshSessions();
           const outcome = normalizeDeletionResult(payload);
           if (outcome.overall === "done") {
@@ -7413,6 +7414,7 @@
         description = outcome.overall === "failed" ? t("result.failed") : t("result.partial");
         body = [
           outcome.jobId !== "" ? h("p", { key: "job", className: `${P}-status`, "data-job-id": outcome.jobId }, t("result.job", { id: outcome.jobId })) : null,
+          outcome.message !== "" ? h("p", { key: "message", className: `${P}-status`, "data-message": "" }, outcome.message) : null,
           h(
             "div",
             { key: "layers", className: `${P}-layers`, "data-overall": outcome.overall, "aria-live": "polite" },
