@@ -526,15 +526,22 @@ export function createDeletePlugin(require) {
       return translate('error.generic', { message })
     }
 
-    async function postJson(endpoint, body) {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const payload = await response.json().catch(() => null)
-      return { response, payload }
+    async function postJson(endpoint, body, timeoutMs = 120_000) {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), timeoutMs)
+      try {
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        })
+        const payload = await response.json().catch(() => null)
+        return { response, payload }
+      } finally {
+        clearTimeout(timer)
+      }
     }
 
     /** Step one: ask the Host what this deletion would touch. */
@@ -591,9 +598,14 @@ export function createDeletePlugin(require) {
           patch({ busy: false, step: 'result', result: payload, error: null })
           return
         }
+        // Даже при ошибке/частичном удалении хост мог уже убрать сессию из
+        // workspace и локального стора — перечитываем список, чтобы строка не
+        // осталась висеть в «Разгруппировано» как осиротевшая.
+        refreshSessions()
         patch({ busy: false, error: describeFailure(payload, response.status) })
       } catch (error) {
         console.error('[session-delete] delete request failed:', error)
+        refreshSessions()
         patch({ busy: false, error: translate('error.network') })
       }
     }

@@ -454,6 +454,9 @@ async function deleteEverywhere(ctx, requested, options) {
       deviceId,
       authToken,
       by: 'owner',
+      // Резерв не должен держать HTTP-удаление и лок зеркала минутами:
+      // локально/зеркало уже удалены, облако — pending для повтора.
+      secondaryTimeoutMs: 15_000,
     })
   } else if (deleted.size > 0) {
     purge = {
