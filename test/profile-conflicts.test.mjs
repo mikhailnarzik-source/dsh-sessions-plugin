@@ -10,6 +10,13 @@ test('активные конфликты считаются без разреш
   assert.equal(activeConflictCount([{ file: 'a' }, { file: 'b', resolution: 'локальная копия отправлена' }]), 1)
   assert.equal(activeConflictCount([{ file: 'a', resolution: 'ok' }, { file: 'b', resolution: 'ok' }]), 0)
   assert.equal(activeConflictCount([{ file: 'a', resolution: '' }]), 1)
+  // Слияние правил сессий детерминировано (побеждает более свежее правило):
+  // даже старые записи журнала без resolution не должны считаться активными.
+  assert.equal(activeConflictCount([{ file: 'profile/session-rules.json', kind: 'session-rules', winner: 'local' }]), 0)
+  assert.equal(activeConflictCount([
+    { file: 'profile/session-rules.json', kind: 'session-rules', winner: 'local' },
+    { file: 'profile/bundles.json', reason: 'обе копии изменились' },
+  ]), 1)
 })
 
 test('readProfileStatus: разрешённый конфликт — история, а не активный', async () => {

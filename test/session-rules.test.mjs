@@ -604,6 +604,33 @@ test('Q8 профиль: правила уезжают в зеркало и пр
   }
 })
 
+test('Q8b: конфликт правил при push закрывается применением, а не висит активным', async () => {
+  const env = await makeEnvironment({ profile: true })
+  try {
+    const id = `session-${randomUUID()}`
+    await setSessionRule({ home: env.homeA, id, preset: 'control', patch: { ownerDevice: 'device-a' } })
+    await push({ home: env.homeA, config: env.configA })
+
+    // B меняет то же правило более свежим updatedAt: при push побеждает B,
+    // а запись журнала должна быть помечена как уже разрешённая.
+    const newer = new Date(Date.now() + 60_000).toISOString()
+    const rulesB = await readSessionRules(env.homeB)
+    rulesB.sessions[id] = { preset: 'keep', protect: true, updatedAt: newer }
+    rulesB.updatedAt = newer
+    await writeSessionRules(env.homeB, rulesB)
+    const result = await push({ home: env.homeB, config: env.configB })
+    assert.equal(result.ruleConflictsJournal >= 1, true)
+
+    const journal = await readJson(join(env.shared, 'profile', 'conflicts.json'))
+    const entry = journal.entries.find(item => item.kind === 'session-rules' && item.id === id)
+    assert.ok(entry, 'запись о слиянии правила есть в журнале')
+    assert.equal(entry.winner, 'local')
+    assert.match(entry.resolution, /применено: победила более свежая локальная версия/)
+  } finally {
+    await rm(env.root, { recursive: true, force: true })
+  }
+})
+
 test('Q8 writeRulesProfile/readRulesProfile: копия в зеркале и обратная совместимость', async () => {
   const env = await makeEnvironment()
   try {
