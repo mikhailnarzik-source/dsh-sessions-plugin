@@ -5915,13 +5915,13 @@ export async function flushOutboxCycle(ctx, options = {}) {
 }
 
 /**
- * Скрыть из сайдбара завершённые субагентские сессии.
+ * Скрыть из сайдбара завершённые субагентские и безымянные сессии.
  *
- * DSH создаёт для каждого субагента отдельную сессию (`origin: subagent`);
- * они не входят в рабочее пространство и иначе копятся в «Разгруппировано»
- * как «Без названия». Архив DSH — штатный способ скрыть их, не удаляя логи.
- * Активные субагенты (archiveSession без stopActivity бросает ошибку) пока
- * остаются видимыми и будут заархивированы следующим проходом после завершения.
+ * DSH создаёт для каждого субагента отдельную сессию (`origin: subagent`) и
+ * показывает её в «Разгруппировано» как «Без названия». Туда же попадают
+ * старые пустые/безымянные пользовательские сессии. Архив DSH — штатный способ
+ * скрыть их, не удаляя логи. Активные сессии (archiveSession без stopActivity
+ * бросает ошибку) остаются видимыми и архивируются после завершения.
  */
 async function archiveFinishedSubagentSessions(ctx) {
   const registry = ctx?.get?.('workspaceRegistry')
@@ -5939,8 +5939,22 @@ async function archiveFinishedSubagentSessions(ctx) {
   let count = 0
   for (const session of local) {
     const header = session.header ?? {}
-    if (header.origin !== 'subagent' || typeof header.parentSession !== 'string' || header.parentSession === '') continue
+    const isSubagent = header.origin === 'subagent' && typeof header.parentSession === 'string' && header.parentSession !== ''
     if (archived.has(session.id)) continue
+    if (!isSubagent) {
+      // Безымянные пользовательские сессии (старые/осиротевшие) — только если
+      // в projection cache действительно нет названия. Сессии с реальным
+      // названием не трогаем.
+      let title = ''
+      try {
+        const raw = await readFile(join(home, 'storages', 'session_projcache', 'sessions', `${session.id}.json`), 'utf8')
+        const parsed = JSON.parse(raw)
+        title = String(parsed?.record?.rows?.[0]?.titleSnapshot?.val?.title ?? '').trim()
+      } catch {
+        title = ''
+      }
+      if (title !== '' && title !== 'Без названия') continue
+    }
     try {
       await registry.archiveSession(session.id, { stopActivity: false })
       archived.add(session.id)
