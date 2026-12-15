@@ -27,7 +27,7 @@ fs.writeFileSync(configPath, JSON.stringify({
     enabled: true,
     backend: 'webdav',
     repoDir: join(home, 'dsh-sync', 'webdav-cache'),
-    webdavLogin: 'narzik1989',
+    webdavLogin: 'pilot-user',
     webdavPassword: 'пароль-резерва',
     webdavPath: 'dsh-sync',
   },
@@ -52,9 +52,18 @@ const ctx = {
 
 const { apply } = await import('../index.js')
 apply(ctx)
-await new Promise((resolve) => setTimeout(resolve, 600))
-
-const saved = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+// Миграция секретов идёт в фоне при старте плагина: ждём результат, а не
+// фиксированные 600 мс (на загруженной машине этого не хватало).
+let saved = {}
+for (const deadline = Date.now() + 20_000; Date.now() < deadline;) {
+  try {
+    saved = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+    if (saved.webdavPassword === undefined && saved.secondary?.passwordStored === true) break
+  } catch {
+    // файл ещё переписывается
+  }
+  await new Promise((resolve) => setTimeout(resolve, 50))
+}
 const checks = []
 checks.push(['пароль основного хранилища убран из файла', saved.webdavPassword === undefined])
 checks.push(['пароль резерва убран из файла', saved.secondary?.webdavPassword === undefined])
@@ -67,7 +76,7 @@ const saveRoute = routes.get('/api/dsh-sync/config')
 const response = await saveRoute.fetch(new Request('http://local/api', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ secondaryBackend: 'webdav', secondaryLogin: 'narzik1989', secondaryPassword: 'новый-пароль', projectId: 'harness', projectPath: home }),
+  body: JSON.stringify({ secondaryBackend: 'webdav', secondaryLogin: 'pilot-user', secondaryPassword: 'новый-пароль', projectId: 'harness', projectPath: home }),
 }))
 const result = await response.json()
 const afterSave = JSON.parse(fs.readFileSync(configPath, 'utf8'))

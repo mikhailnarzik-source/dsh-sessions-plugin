@@ -150,7 +150,12 @@ test('CLI secondary prune: dry-run показывает лишние катал�
     assert.match(dry.stdout, new RegExp(extra))
     assert.ok(existsSync(extraDir), 'dry-run не удалил')
 
-    const applied = env.run(['secondary', 'prune', '--confirm', '--json'])
+    const refused = env.run(['secondary', 'prune', '--confirm', '--json'])
+    assert.equal(refused.status, 1)
+    assert.equal(JSON.parse(refused.stdout).code, 'only-replica-required', 'без явного флага единственная копия не удаляется')
+    assert.ok(existsSync(extraDir), 'единственная копия осталась')
+
+    const applied = env.run(['secondary', 'prune', '--confirm', '--allow-only-copy', '--json'])
     assert.equal(applied.status, 0, applied.stderr)
     const report = JSON.parse(applied.stdout)
     assert.equal(report.ok, true)

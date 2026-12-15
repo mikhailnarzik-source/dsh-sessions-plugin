@@ -313,6 +313,50 @@ export function makeStyles(themeScheme) {
       },
       actionsText: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 },
       statusRow: { display: 'flex', alignItems: 'center', gap: 10, fontSize: 14 },
+      // Вкладки страницы: 36 px, radius 10; активная — мягкая заливка brand,
+      // «Опасная зона» — красный акцент в любом состоянии.
+      tabs: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: 6,
+        flexWrap: 'wrap',
+        minWidth: 0,
+        padding: '2px 0',
+        borderBottom: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.22))',
+      },
+      tab: {
+        boxSizing: 'border-box',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: 36,
+        padding: '0 14px',
+        borderRadius: 10,
+        border: '1px solid transparent',
+        background: 'transparent',
+        color: 'var(--dsw-alias-label-secondary, inherit)',
+        font: 'inherit',
+        fontSize: 12.5,
+        fontWeight: 600,
+        lineHeight: 1,
+        whiteSpace: 'nowrap',
+        cursor: 'pointer',
+        maxWidth: '100%',
+      },
+      tabActive: {
+        color: 'var(--dsw-alias-label-primary, inherit)',
+        borderColor: 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4a7dcc) 55%, transparent)',
+        background: 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4a7dcc) 16%, transparent)',
+      },
+      tabDanger: {
+        color: 'var(--dsw-alias-state-error-primary, #d1242f)',
+        borderColor: 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #d1242f) 32%, transparent)',
+      },
+      tabDangerActive: {
+        color: 'var(--dsw-alias-state-error-primary, #d1242f)',
+        borderColor: 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #d1242f) 60%, transparent)',
+        background: 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #d1242f) 14%, transparent)',
+      },
     };
 }
 
@@ -638,4 +682,31 @@ export const BASE_CSS = [
             '.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-label{display:none}',
             '.dshs-footer-sync[data-wide="false"] .dshs-footer-sync-btn>svg{width:16px;height:16px}',
             '@media (prefers-reduced-motion:reduce){.dshs-sync-spinner,.dshs-footer-sync-spin{animation:none}}',
+            // --- вкладки страницы, доступность и адаптив строк ---------------
+            // Панель вкладок переносится на узком экране или прокручивается
+            // по горизонтали; активная вкладка видна не только цветом (рамка,
+            // заливка и aria-selected).
+            '.dshs-tabs{scrollbar-width:thin;overscroll-behavior-x:contain}',
+            '.dshs-tab{flex:0 0 auto}',
+            '.dshs-tab:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:2px}',
+            '.dshs-tab-danger:focus-visible{outline-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d1242f) 65%,transparent)}',
+            '.dshs-tabpanel{outline:none}',
+            '.dshs-tabpanel:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 45%,transparent);outline-offset:4px;border-radius:12px}',
+            '.dshs-danger-panel{display:flex;flex-direction:column;gap:16px;min-width:0;padding:12px;border-radius:14px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-error-primary,#d1242f) 34%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d1242f) 5%,transparent)}',
+            '@media (max-width:480px){.dshs-tabs{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:4px}.dshs-tab{height:34px;padding:0 10px;font-size:12px}}',
+            // Плашка состояния в шапке: видимый focus-visible и кликабельные чипы.
+            '.dshs-sync-badge{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.28));background:rgba(128,128,128,0.08);font:inherit;font-size:11.5px;color:inherit;white-space:nowrap;cursor:pointer;min-width:0;max-width:100%}',
+            '.dshs-sync-badge:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,0.16))}',
+            '.dshs-sync-badge:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 65%,transparent);outline-offset:2px}',
+            '.dshs-sync-popover{pointer-events:auto;box-sizing:border-box;width:min(280px,calc(100vw - 16px));max-width:calc(100vw - 16px)}',
+            '.dshs-chip-button{font:inherit;cursor:pointer}',
+            '.dshs-chip-button:hover{filter:brightness(1.08)}',
+            '.dshs-chip-button:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 65%,transparent);outline-offset:2px}',
+            '.dshs-sync-status:focus,.dshs-sync-status:focus-visible,#dshs-sync-conflicts:focus,#dshs-sync-conflicts:focus-visible,#dshs-sync-alert:focus,#dshs-sync-alert:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4a7dcc) 55%,transparent);outline-offset:3px;border-radius:12px}',
+            // Строки сессий и «Удалённых» переносятся на 480/360 px: текстовый
+            // блок занимает свободное место (flex:1 1 180px), кнопки — ниже.
+            '.dshs-modes-row{flex-wrap:wrap}',
+            '.dshs-deleted-row{flex-wrap:wrap}',
+            '.dshs-deleted-text{flex:1 1 180px}',
+            '@media (max-width:480px){.dshs-modes-row,.dshs-deleted-row{gap:8px}.dshs-deleted-row button{flex:1 1 auto}}',
 ].join('\n')

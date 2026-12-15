@@ -47,7 +47,7 @@ const VALUE_FLAGS = new Set(['home', 'remote', 'repo', 'branch', 'path', 'title'
 /** Флаги-переключатели без значения: всё остальное с `--` — неизвестный флаг. */
 const BOOLEAN_FLAGS = new Set([
   'dry-run', 'prune', 'no-prune', 'attachments', 'save', 'confirm', 'pull-only',
-  'all', 'json', 'apply', 'help', 'version',
+  'all', 'json', 'apply', 'help', 'version', 'allow-only-copy',
 ])
 /** Сколько ждём чужой лок в CLI, прежде чем честно отказать (мс). */
 const CLI_LOCK_WAIT_MS = (() => {
@@ -974,8 +974,9 @@ async function cmdDelete(sub, rest, opts) {
  */
 async function cmdSecondary(sub, rest, opts) {
   if (sub !== 'prune') {
-    console.log('использование: dsh-sync secondary prune [--confirm] [--json]')
+    console.log('использование: dsh-sync secondary prune [--confirm] [--allow-only-copy] [--json]')
     console.log('  без --confirm — только список лишних каталогов резерва, ничего не изменено')
+    console.log('  --allow-only-copy — разрешить удаление единственных копий (только осознанно)')
     process.exitCode = 2
     return
   }
@@ -1012,6 +1013,7 @@ async function cmdSecondary(sub, rest, opts) {
     }
     for (const warning of plan.warnings ?? []) console.log(`внимание: ${warning}`)
     console.log('\nприменить: dsh-sync secondary prune --confirm')
+    if ((plan.onlyReplica ?? 0) > 0) console.log('для единственных копий добавьте: --allow-only-copy')
     return
   }
   // Чистка резерва меняет каталоги и метаданные зеркала — под общим локом.
@@ -1021,6 +1023,7 @@ async function cmdSecondary(sub, rest, opts) {
     config,
     confirm: true,
     deviceId: config.deviceId,
+    allowOnlyCopy: opts['allow-only-copy'] === true,
   })
   if (opts.json === true) {
     console.log(JSON.stringify(report))
@@ -1029,8 +1032,9 @@ async function cmdSecondary(sub, rest, opts) {
       console.log(report.message ?? 'зеркало занято — повторите через минуту')
       return
     }
-    if (report.code === 'confirm-required') {
+    if (report.code === 'confirm-required' || report.code === 'only-replica-required' || report.code === 'prune/blocked') {
       console.log(report.message ?? 'нужно подтверждение')
+      process.exitCode = 1
       return
     }
     console.log(`резерв: удалено каталогов ${report.removed} (${bytesText(report.removedBytes)})`)
@@ -1181,4 +1185,3 @@ main().catch((error) => {
   console.error(`ошибка: ${error.message}`)
   process.exitCode = 1
 })
-

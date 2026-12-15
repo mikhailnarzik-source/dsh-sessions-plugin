@@ -31,6 +31,12 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
           h(
             'div',
             {
+              role: 'progressbar',
+              'aria-label': label,
+              'aria-valuemin': '0',
+              'aria-valuemax': '100',
+              'aria-valuenow': String(done ? 100 : value),
+              'aria-valuetext': done ? 'готово' : `${value}%`,
               style: {
                 height: 6,
                 borderRadius: 3,
@@ -136,23 +142,30 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
        * (настроено / проверка / не настроено, время последней синхронизации)
        * и кнопка «Обновить» — она перечитывает состояние с host-части.
        */
-      function SyncPageHeader({ data, loading }) {
+      function SyncPageHeader({ data, loading, onConflictClick, onAlertClick }) {
         const ready = data?.ready === true;
         const last = data?.lastRun;
-        const chipText = ready ? t('statusReady') : loading ? t('statusChecking') : t('statusOff');
+        // Честный чип: зелёный «настроено» только если ready и последняя
+        // синхронизация не с ошибкой; при ошибке — красный «ошибка синхронизации».
+        const lastFailed = last?.ok === false;
+        const chipText = lastFailed
+          ? 'ошибка синхронизации'
+          : ready ? t('statusReady') : loading ? t('statusChecking') : t('statusOff');
         // P2: предупреждение об алерте синхронизации (серия ошибок / низкий
         // success rate) — компактный чип в шапке, подробности — в панели.
         const metricsAlert = data?.metrics?.alert ?? data?.metrics?.pendingAlert ?? null;
         // Центр конфликтов: компактный чип в шапке, подробности и кнопки — в
         // блоке «Конфликты» панели. При 0 блок и чип скрыты.
         const conflictsOpen = Number(data?.conflicts?.open ?? 0) || 0;
-        const chipColor = ready
-          ? 'var(--dsw-alias-state-success-primary, #2f9e44)'
-          : loading
-            ? 'var(--dsw-alias-state-warn-primary, #e8590c)'
-            : 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))';
+        const chipColor = lastFailed
+          ? 'var(--dsw-alias-state-error-primary, #d1242f)'
+          : ready
+            ? 'var(--dsw-alias-state-success-primary, #2f9e44)'
+            : loading
+              ? 'var(--dsw-alias-state-warn-primary, #e8590c)'
+              : 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))';
         const lastText = last
-          ? `${t('statusLast')}: ${new Date(last.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`
+          ? `${t('statusLast')}: ${new Date(last.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} — ${lastFailed ? 'ошибка' : 'успешно'}`
           : t('statusNever');
         return h(
           'header',
@@ -173,29 +186,38 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
             { style: S.headerSide },
             h(
               'span',
-              { className: 'dshs-sync-chip', style: S.chip, title: lastText },
+              {
+                className: 'dshs-sync-chip',
+                'data-state': lastFailed ? 'error' : ready ? 'ready' : 'off',
+                style: S.chip,
+                title: last?.message ? `${lastText}: ${last.message}` : lastText,
+              },
               h('span', { style: { ...S.chipDot, background: chipColor } }),
               chipText,
             ),
             h('span', { style: S.meta }, lastText),
             metricsAlert
               ? h(
-                'span',
+                'button',
                 {
-                  className: 'dshs-sync-alert-chip',
+                  type: 'button',
+                  className: 'dshs-sync-alert-chip dshs-chip-button',
                   style: { ...S.badge, background: 'rgba(200,140,0,0.18)' },
                   title: `${metricsAlert.message}${metricsAlert.hint ? ` — ${metricsAlert.hint}` : ''}`,
+                  onClick: () => { if (typeof onAlertClick === 'function') onAlertClick(); },
                 },
                 t('metricsAlert'),
               )
               : null,
             conflictsOpen > 0
               ? h(
-                'span',
+                'button',
                 {
-                  className: 'dshs-conflicts-chip',
+                  type: 'button',
+                  className: 'dshs-conflicts-chip dshs-chip-button',
                   style: { ...S.badge, background: 'rgba(236,96,100,0.16)', color: 'var(--dsw-alias-state-error-primary, #d1242f)' },
                   title: 'Приём не стал склеивать версии: конфликты ждут решения в блоке «Конфликты»',
+                  onClick: () => { if (typeof onConflictClick === 'function') onConflictClick(); },
                 },
                 `конфликты: ${conflictsOpen}`,
               )

@@ -495,10 +495,13 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
     /** Черновик из текущего правила сессии: пресет, владелец, поля. */
     function draftFromRule(rule, deviceId) {
       if (rule === undefined || rule === null || rule.hasRule !== true) return emptyRuleDraft();
+      const ownerDevice = typeof rule.ownerDevice === 'string' ? rule.ownerDevice.trim() : '';
       return {
         preset: typeof rule.preset === 'string' ? rule.preset : '',
-        owner: typeof rule.ownerDevice === 'string' && rule.ownerDevice !== ''
-          && typeof deviceId === 'string' && rule.ownerDevice === deviceId,
+        // Владелец rules сохраняется как есть (в том числе чужой device):
+        // иначе сохранение правила молча снимало бы ownerDevice.
+        owner: ownerDevice !== '',
+        ownerDevice,
         protect: rule.protect === true,
         maxMb: Number.isFinite(rule.maxMb) ? String(rule.maxMb) : '',
         forbidFork: rule.forbidFork === true,
@@ -519,7 +522,13 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
         notifyForeignAppend: draft?.notify === true,
         syncMode: draft?.syncMode === 'local' ? 'local' : 'cloud',
       };
-      if (draft?.owner === true && typeof deviceId === 'string' && deviceId !== '') patch.ownerDevice = deviceId;
+      if (draft?.owner === true) {
+        // Явно переданный владелец (например, чужое устройство из правила)
+        // сохраняется; новый владелец по умолчанию — этот компьютер.
+        const explicit = typeof draft?.ownerDevice === 'string' ? draft.ownerDevice.trim() : '';
+        const target = explicit !== '' ? explicit : (typeof deviceId === 'string' ? deviceId : '');
+        if (target !== '') patch.ownerDevice = target;
+      }
       const maxText = String(draft?.maxMb ?? '').replace(',', '.').trim();
       if (maxText !== '') {
         const value = Number.parseFloat(maxText);
@@ -581,6 +590,7 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
         set({
           preset: name === 'none' ? '' : name,
           owner: typeof fields.ownerDevice === 'string' && fields.ownerDevice !== '',
+          ownerDevice: typeof fields.ownerDevice === 'string' ? fields.ownerDevice : '',
           protect: fields.protect === true,
           maxMb: Number.isFinite(fields.maxMb) ? String(fields.maxMb) : '',
           forbidFork: fields.forbidFork === true,
@@ -636,6 +646,11 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
       ));
 
       const verifyData = verify.data;
+      // Чужой владелец (другое устройство) показывается в правиле как есть:
+      // сохранение других полей не снимает ownerDevice.
+      const draftOwnerForeign = draft.owner === true
+        && typeof draft.ownerDevice === 'string' && draft.ownerDevice !== ''
+        && draft.ownerDevice !== deviceId;
       return portalToBody(h(
         'div',
         { className: 'dshs-rules-layer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Правила сессии' },
@@ -669,14 +684,32 @@ export function makeRules({ h, React, S, ShieldIcon, createPortal, getSessionSyn
               h('input', {
                 type: 'checkbox',
                 checked: draft.owner === true,
-                onChange: (event) => set({ owner: event.target.checked }),
+                onChange: (event) => set(event.target.checked
+                  ? { owner: true, ownerDevice: deviceId }
+                  : { owner: false, ownerDevice: '' }),
               }),
-              h('span', null, `Владелец — этот компьютер${deviceId !== '' ? ` (${deviceId})` : ''}: отправлять сессию может только он`),
+              h('span', null, draftOwnerForeign
+                ? `Владелец — другое устройство (${draft.ownerDevice})`
+                : `Владелец — этот компьютер${deviceId !== '' ? ` (${deviceId})` : ''}: отправлять сессию может только он`),
               draft.owner === true
-                ? h('span', { style: S.meta }, 'владелец: этот компьютер — push отсюда разрешён')
+                ? draftOwnerForeign
+                  ? h('span', { style: S.meta }, `владелец: другое устройство (${draft.ownerDevice}) — push пропустит; сохранение других полей его не изменит`)
+                  : h('span', { style: S.meta }, 'владелец: этот компьютер — push отсюда разрешён')
                 : ownerRule.owner && ownerRule.self === false
                   ? h('span', { style: S.meta }, `владелец: другое устройство (${String(rule?.ownerDevice ?? '')}) — push пропустит`)
                   : null,
+              draftOwnerForeign
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      style: S.buttonSmall,
+                      title: 'Сделать владельцем это устройство: только оно сможет отправлять сессию',
+                      onClick: () => set({ owner: true, ownerDevice: deviceId }),
+                    },
+                    'Назначить владельцем этот компьютер',
+                  )
+                : null,
             ),
             h(
               'label',

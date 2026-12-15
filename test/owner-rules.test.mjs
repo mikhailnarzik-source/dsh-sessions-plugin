@@ -303,6 +303,11 @@ test('migrateOwnerRules: apply делает бэкап, пишет правил�
     assert.equal(result.profileWritten, true)
     const profile = JSON.parse(await readFile(env.profilePath, 'utf8'))
     assert.equal(profile.sessions['session-local-a'].ownerDevice, 'device-home', 'правило уехало в профиль зеркала')
+    assert.equal(saved.sessions['session-local-a'].autoOwner, false, 'ручная миграция не помечается как авто')
+    const released = await releaseLegacyAutoOwners({ home: env.home })
+    assert.equal(released.released, 0, 'ручной владелец не снимается')
+    const afterRelease = await rulesOnDisk(env)
+    assert.equal(afterRelease.sessions['session-local-a'].ownerDevice, 'device-home', 'владелец сохранён после cleanup')
   } finally {
     await env.cleanup()
   }
@@ -406,22 +411,24 @@ test('config: rules.autoOwner по умолчанию false, старый true �
   }
 })
 
-test('releaseLegacyAutoOwners: авто-правило отпускает ownerDevice, явное правило остаётся', async () => {
+test('releaseLegacyAutoOwners: авто-правило удаляется целиком, явное и ручное правила остаются', async () => {
   const env = await makeEnv({ autoOwner: true })
   try {
     const rules = emptyRules()
     const at = new Date().toISOString()
     rules.sessions['session-auto'] = { protect: true, ownerDevice: 'device-home', updatedAt: at }
+    rules.sessions['session-auto-marked'] = { protect: true, ownerDevice: 'device-home', autoOwner: true, updatedAt: at }
     rules.sessions['session-explicit'] = { protect: true, ownerDevice: 'device-home', syncMode: 'local', updatedAt: at }
+    rules.sessions['session-manual'] = { protect: true, ownerDevice: 'device-home', autoOwner: false, updatedAt: at }
     await writeSessionRules(env.home, rules)
-    const result = await releaseLegacyAutoOwners({ home: env.home, repoDir: env.mirror, now: '2026-12-15T08:30:00.000Z' })
-    assert.equal(result.released, 1)
+    const result = await releaseLegacyAutoOwners({ home: env.home, now: '2026-12-15T08:30:00.000Z' })
+    assert.equal(result.released, 2)
     const after = JSON.parse(await readFile(env.rulesPath, 'utf8'))
-    assert.equal(after.sessions['session-auto'].ownerDevice, undefined, 'авто-владелец снят')
-    assert.equal(after.sessions['session-auto'].protect, true, 'защита от автоудаления сохранена')
+    assert.equal(after.sessions['session-auto'], undefined, 'унаследованное авто-правило удалено целиком')
+    assert.equal(after.sessions['session-auto-marked'], undefined, 'помеченное авто-правило удалено')
     assert.equal(after.sessions['session-explicit'].ownerDevice, 'device-home', 'явное правило не тронуто')
-    const mirror = JSON.parse(await readFile(env.profilePath, 'utf8'))
-    assert.equal(mirror.sessions['session-auto'].ownerDevice, undefined, 'копия в зеркале обновлена')
+    assert.equal(after.sessions['session-manual'].ownerDevice, 'device-home', 'ручное правило не тронуто')
+    assert.equal(existsSync(env.profilePath), false, 'очистка не пишет в зеркало в обход лока')
   } finally {
     await env.cleanup()
   }

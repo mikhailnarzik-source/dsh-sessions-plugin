@@ -15,6 +15,15 @@ import { post, explain } from './api.mjs';
 import { formatBytesShort, shortSha, shortSessionId } from './format.mjs';
 import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summarizePlan, skipReasonsOf, skipReasonsText, SYNC_REASON_HINT } from './sync-summary.mjs';
 
+    /** Вкладки страницы: порядок и подписи. «Опасная зона» — красная. */
+    export const TABS = [
+      { id: 'overview', label: 'Обзор' },
+      { id: 'sync', label: 'Синхронизация' },
+      { id: 'sessions', label: 'Сессии' },
+      { id: 'more', label: 'Ещё' },
+      { id: 'danger', label: 'Опасная зона' },
+    ];
+
     /**
      * Человеческая пауза: «45 с», «2 мин». 0 — повтор уже можно выполнять.
      */
@@ -73,7 +82,7 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
        * Легенда шагов — одна строка вместо трёх абзацев. Подробности у каждой
        * кнопки в title/aria-label: дублировать их в карточке больше не нужно.
        */
-      const STEPS_HINT = 'Синхронизировать — принять изменения с сервера и отправить свои · Отправить — ваши изменения уйдут на сервер (pull-only проекты не отправляются) · Принять — забрать изменения с сервера.';
+      const STEPS_HINT = 'Синхронизировать — принять изменения с сервера и отправить свои · Отправить — ваши изменения уйдут на сервер · Принять — забрать изменения с сервера · Проверить — только сравнить, ничего не менять.';
       return function ManualSyncCard() {
         const state = useSnapshot();
         const busy = state.busy !== '';
@@ -140,7 +149,7 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
             style: primary ? S.primary : S.button,
             disabled: busy,
             title: hint,
-            'aria-label': hint,
+            // Доступное имя — видимая подпись кнопки; подсказка остаётся в title.
             'data-action': key,
             onClick: () => trigger(key),
           },
@@ -188,8 +197,9 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
             'div',
             { className: 'dshs-manual-row', style: { ...S.buttons, gap: 8 } },
             button({ key: 'sync', label: 'Синхронизировать', busyText: 'Синхронизация…', hint: 'Принять изменения с сервера и отправить свои', primary: true }),
-            button({ key: 'push', label: 'Отправить', busyText: 'Отправляю…', hint: 'Отправить разрешённые изменения; проект «только принимать» (pull-only) не отправляется' }),
+            button({ key: 'push', label: 'Отправить', busyText: 'Отправляю…', hint: 'Отправить разрешённые изменения; проект «только принимать» не отправляется' }),
             button({ key: 'pull', label: 'Принять', busyText: 'Принимаю…', hint: 'Забрать изменения с сервера' }),
+            button({ key: 'plan', label: 'Проверить', busyText: 'Проверяю…', hint: 'Проверить, что есть в хранилище: только сравнить локальные сессии с зеркалом, ничего не менять' }),
           ),
           // P1-4: пустые сессии — строка статуса и кнопка «Убрать пустые
           // сейчас» с подтверждением. Видна, когда пустые есть или когда
@@ -218,7 +228,6 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
                     style: S.buttonSmall,
                     disabled: busy || blankBusy || blankCount === 0,
                     title: 'Убрать пустые сессии в карантин. Потребует подтверждения; непустые, активные и явно защищённые не трогаются. Запись убирается и из workspace.',
-                    'aria-label': 'Убрать пустые сессии сейчас',
                     'data-action': 'blank-quarantine',
                     onClick: () => void removeBlanks(),
                   },
@@ -380,18 +389,61 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
         && same(current.repoDir, stored.repoDir)
         && same(current.projectPath, stored.projectPath)
         && same(current.projectId, stored.projectId)
+        // Секреты и пути WebDAV/Yandex: смена логина, пароля/токена или
+        // папки на Диске — тоже изменение «Хранилища». В /state секретов нет,
+        // поэтому непустое поле пароля/токена означает «есть что сохранить».
+        && same(current.webdavLogin, stored.webdavLogin)
+        && same(current.webdavPath ?? 'dsh-sync', stored.webdavPath ?? 'dsh-sync')
+        && same(current.webdavPassword, '')
+        && same(current.yandexPath ?? 'dsh-sync', stored.yandexPath ?? 'dsh-sync')
+        && same(current.yandexToken, '')
         // P0-3: пометка «только принимать (pull-only)» — часть настроек проекта.
         && (current.pullOnly === true) === (stored.pullOnly === true)
         && (current.attachments === true) === (stored.attachments === true)
-        // Срок вложений: пустое поле в черновике не считается изменением.
-        && Number(clampRetentionDays(current.attachmentsRetentionDays, stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS))
+        // Предпочтение внешнего плагина — часть настроек хранилища.
+        && (current.useExternal !== false) === (stored.useExternal !== false)
+      );
+    }
+
+    /**
+     * Автоматизация и вложения: срок хранения вложений, авто-карантин пустых
+     * и уведомления об ошибках. Своя группа «грязных» полей — бейдж только
+     * на карточке «Автоматизация и вложения».
+     */
+    export function automationDirtyOf(draft, saved) {
+      const current = draft ?? {};
+      const stored = saved ?? {};
+      return !(
+        Number(clampRetentionDays(current.attachmentsRetentionDays, stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS))
           === Number(clampRetentionDays(stored.attachmentsRetentionDays ?? ATTACHMENTS_RETENTION_DEFAULT_DAYS))
-        // Пустые сессии: часы авто-карантина — часть настроек «Хранилища».
         && Number(clampBlankQuarantineHours(current.blankQuarantineHours, stored.blankQuarantineHours ?? BLANK_QUARANTINE_DEFAULT_HOURS))
           === Number(clampBlankQuarantineHours(stored.blankQuarantineHours ?? BLANK_QUARANTINE_DEFAULT_HOURS))
-        // A4: «Уведомлять об ошибках синхронизации» — выключено только явным false.
         && (current.alertsNotify !== false) === (stored.alerts?.notify !== false)
       );
+    }
+
+    /**
+     * Резервный канал: выбранный режим и его поля против сохранённых.
+     * Изменение secondaryBackend/remote/folder/login/path/пароля зажигает
+     * бейдж только на карточке «Резервный канал».
+     */
+    export function secondaryDirtyOf(draft, savedConfig) {
+      const current = draft ?? {};
+      const config = savedConfig ?? {};
+      const saved = config.secondary ?? config;
+      const same = (left, right) => String(left ?? '') === String(right ?? '');
+      const backend = current.secondaryBackend ?? 'none';
+      if (!same(backend, saved.backend ?? 'none')) return true;
+      if (backend === 'folder') return !same(current.secondaryFolder, saved.folderDir);
+      if (backend === 'webdav') {
+        return !same(current.secondaryLogin, saved.webdavLogin ?? '')
+          || !same(current.secondaryPath ?? 'dsh-sync', saved.webdavPath ?? 'dsh-sync')
+          || !same(current.secondaryPassword, '');
+      }
+      if (backend === 'git') {
+        return !same(current.secondaryRemote, saved.remote ?? '') || !same(current.secondaryPassword, '');
+      }
+      return false;
     }
 
     /** Известные бэкенды: всё остальное (в том числе непонятное из /state) — git. */
@@ -494,7 +546,7 @@ import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summa
  * Зависимости apply(ctx) (t/publish/refresh/run/save и действия онбординга) и
  * компоненты страницы приходят аргументами, поэтому поведение остаётся прежним.
  */
-export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, refreshTombstones, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, DeletedSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, t, publish, refresh, run, runPlan, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
+export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, refreshTombstones, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, DeletedSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, ConflictsSection, t, publish, refresh, run, runPlan, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
       // Верхний блок «Ручная синхронизация»: три шага и итог последнего запуска.
       const ManualSyncCard = makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan, useState: React.useState });
       /**
@@ -896,6 +948,9 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         const [update, setUpdate] = React.useState(cardHooks.update());
         const [updateNote, setUpdateNote] = React.useState('');
         const [probe, setProbe] = React.useState(null);
+        // Активная вкладка страницы; состояние синхронизации и фокус приходят
+        // через store (syncTab/syncFocus), чтобы клики из шапки переключали её.
+        const [localTab, setLocalTab] = React.useState('overview');
         // Результат лёгкой сверки резерва («Сверить» → secondary-probe).
         const [secondaryProbe, setSecondaryProbe] = React.useState(null);
         const [draft, setDraft] = React.useState(() => ({ backend: 'git', branch: 'main', remote: '', repoDir: '', yandexToken: '', yandexPath: 'dsh-sync', webdavLogin: '', webdavPassword: '', webdavPath: 'dsh-sync', secondaryBackend: 'none', secondaryRemote: '', secondaryLogin: '', secondaryPassword: '', secondaryPath: 'dsh-sync', secondaryFolder: '', projectPath: '', projectId: '', pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, blankQuarantineHours: BLANK_QUARANTINE_DEFAULT_HOURS, alertsNotify: true, autoUpdate: false, useExternal: true, ...(cardHooks.draft() ?? {}) }));
@@ -941,6 +996,27 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         React.useEffect(() => {
           void refresh();
         }, []);
+
+        // Клик по чипу конфликтов/алерту в шапке: переключаемся на «Обзор» и
+        // переводим фокус на нужный блок (id приходит через store.syncFocus).
+        React.useEffect(() => {
+          if (!state.syncTab || !TABS.some((item) => item.id === state.syncTab)) return undefined;
+          setLocalTab(state.syncTab);
+          if (!state.syncFocus) return undefined;
+          const timer = setTimeout(() => {
+            try {
+              const node = document.getElementById(state.syncFocus === 'conflicts' ? 'dshs-sync-conflicts' : 'dshs-sync-alert');
+              if (node) {
+                node.focus?.({ preventScroll: true });
+                node.scrollIntoView?.({ block: 'nearest' });
+              }
+            } catch {
+              // фокус — улучшение, не критично
+            }
+            publish({ syncFocus: '' });
+          }, 30);
+          return () => clearTimeout(timer);
+        }, [state.syncTab, state.syncFocus]);
 
         React.useEffect(() => {
           if (data?.config === undefined || touched) return;
@@ -1289,7 +1365,7 @@ if (result?.ok === true) {
           ? `Отправлено ${lastPushPushed}${lastPushConsidered > 0 ? ` из ${lastPushConsidered}` : ''}`
             + (lastPushUnsent > 0
               ? lastPushOnlyPullOnly
-                ? ` · ${lastPushUnsent} не отправлено: проект только на приём (pull-only) — защита чужой машины`
+                ? ` · ${lastPushUnsent} не отправлено: проект только на приём — защита чужой машины`
                 : ` · не отправлено ${skipReasonsText(lastPushReasons) || lastPushUnsent}`
               : '')
           : '';
@@ -1308,18 +1384,13 @@ if (result?.ok === true) {
         const activeSecondaryLogin = touched ? draft.secondaryLogin : (savedSecondary.webdavLogin ?? draft.secondaryLogin);
         const activeSecondaryPath = touched ? draft.secondaryPath : (savedSecondary.webdavPath ?? draft.secondaryPath);
         const activeSecondaryRemote = touched ? draft.secondaryRemote : (savedSecondary.remote ?? draft.secondaryRemote);
-        // Настройки резерва в черновике ещё не сохранены: сверка читает файл,
-        // поэтому сначала нужно нажать «Сохранить», а не сверять старое.
-        const secondaryDirty =
-          activeSecondaryBackend !== (secondary?.backend ?? 'none')
-          || (activeSecondaryBackend === 'folder' && activeSecondaryFolder !== (secondary?.folderDir ?? ''))
-          || (activeSecondaryBackend === 'webdav'
-            && (activeSecondaryLogin !== (savedSecondary.webdavLogin ?? '') || activeSecondaryPath !== (savedSecondary.webdavPath ?? 'dsh-sync')))
-          || (activeSecondaryBackend === 'git' && activeSecondaryRemote !== (savedSecondary.remote ?? ''));
-
-        // «Хранилище»: черновик отличается от сохранённых настроек.
+        // Три независимые группы «грязных» полей: хранилище, автоматизация и
+        // резерв. Каждая карточка показывает свой бейдж и свою кнопку.
         const savedConfig = data?.config ?? {};
+        const secondaryDirty = touched && secondaryDirtyOf(draft, savedConfig);
         const storageDirty = touched && storageDirtyOf(draft, savedConfig);
+        const automationDirty = touched && automationDirtyOf(draft, savedConfig);
+        const openConflicts = Number(data?.conflicts?.open ?? 0) || 0;
         // P0-3: проекты из /state — для списка с пометкой «только приём»;
         // чекбокс показывает сохранённое значение, пока черновик не трогали.
         const configuredProjects = Array.isArray(savedConfig.projects) ? savedConfig.projects : [];
@@ -1361,7 +1432,12 @@ if (result?.ok === true) {
           delete payload.yandexTokenStored;
           delete payload.secondaryPasswordStored;
           const ok = await save(payload);
-          if (ok) setTouched(false);
+          if (ok) {
+            setTouched(false);
+            // Введённые пароли после успешного сохранения не должны оставлять
+            // бейдж «есть изменения» и передаваться повторно.
+            setDraft((current) => ({ ...current, webdavPassword: '', yandexToken: '', secondaryPassword: '' }));
+          }
         };
 
         /**
@@ -1398,25 +1474,209 @@ if (result?.ok === true) {
           }
         };
 
+        // Вкладки «Обзор / Синхронизация / Сессии / Ещё / Опасная зона»: все
+        // панели остаются смонтированными (hidden + display:none), поэтому
+        // черновики, планы и раскрытые блоки не теряются при переключении.
+        const activeTab = state.syncTab && TABS.some((item) => item.id === state.syncTab) ? state.syncTab : localTab;
+        const selectTab = (id) => {
+          if (!TABS.some((item) => item.id === id)) return;
+          setLocalTab(id);
+          publish({ syncTab: id, syncFocus: '' });
+        };
+        const onTabKeyDown = (event, index) => {
+          const key = event?.key;
+          let next = -1;
+          if (key === 'ArrowRight') next = (index + 1) % TABS.length;
+          else if (key === 'ArrowLeft') next = (index - 1 + TABS.length) % TABS.length;
+          else if (key === 'Home') next = 0;
+          else if (key === 'End') next = TABS.length - 1;
+          if (next < 0) return;
+          event.preventDefault?.();
+          selectTab(TABS[next].id);
+          try { document.getElementById(`dshs-tab-${TABS[next].id}`)?.focus?.(); } catch {}
+        };
+        const panelStyle = { display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 };
+        const panelProps = (id) => ({
+          id: `dshs-panel-${id}`,
+          role: 'tabpanel',
+          'aria-labelledby': `dshs-tab-${id}`,
+          hidden: activeTab !== id,
+          tabIndex: 0,
+          className: `dshs-tabpanel dshs-tabpanel-${id}`,
+          style: activeTab === id ? panelStyle : { ...panelStyle, display: 'none' },
+        });
+
+        // Единый честный статус синхронизации: последний запуск и его итог,
+        // прогресс, pending, одна строка автосинхронизации и алерт метрик.
+        const syncReady = data?.ready === true;
+        const syncLastFailed = last?.ok === false;
+        const syncTone = data === null || data === undefined ? 'idle' : syncLastFailed ? 'error' : syncReady ? 'ok' : 'warn';
+        const syncToneColor = syncTone === 'ok'
+          ? 'var(--dsw-alias-state-success-primary, #2f9e44)'
+          : syncTone === 'error'
+            ? 'var(--dsw-alias-state-error-primary, #d1242f)'
+            : syncTone === 'warn'
+              ? 'var(--dsw-alias-state-warn-primary, #e8590c)'
+              : 'rgba(128,128,128,0.65)';
+        const syncStatusTitle = data === null || data === undefined
+          ? (state.loading !== false ? 'Загрузка состояния…' : 'Состояние недоступно')
+          : syncLastFailed
+            ? 'Ошибка синхронизации'
+            : syncReady
+              ? 'Синхронизация настроена'
+              : 'Синхронизация не настроена';
+        const syncStatusLine = last
+          ? `Последняя синхронизация: ${new Date(last.at).toLocaleString('ru-RU')} — ${last.ok === false ? 'ошибка' : 'успешно'}${last.message ? `: ${last.message}` : ''}`
+          : 'Синхронизация ещё не запускалась.';
+        const metrics = data?.metrics;
+        const metricsAlert = metrics?.alert ?? metrics?.pendingAlert ?? null;
+
+        // «Требует внимания»: только реальные поводы, каждый ведёт в свою вкладку.
+        const attention = [];
+        if (update?.status === 'behind') {
+          attention.push({ key: 'update', text: `Доступно обновление плагина${update.version ? ` ${update.version}` : ''} — установите его в разделе «Ещё».`, tab: 'more', action: 'Открыть «Ещё»' });
+        }
+        if (checks.some((check) => !check.ok)) {
+          attention.push({ key: 'checks', text: `Проверка окружения: не пройдено проверок — ${checks.filter((check) => !check.ok).length}.`, tab: 'more', action: 'Открыть «Ещё»' });
+        }
+        if (Number(data?.onboarding?.count ?? 0) > 0) {
+          attention.push({ key: 'onboarding', text: `Новое устройство: осталось шагов — ${Number(data.onboarding.count)}.`, tab: 'sessions', action: 'Открыть «Сессии»' });
+        }
+        if (gcEnabled && gcCount > 0) {
+          attention.push({ key: 'gc', text: `Можно убрать старые бэкапы: ${gcCount} каталог(ов), ${gcSize || '0 Б'}.`, tab: 'sync', action: 'Открыть «Синхронизацию»' });
+        }
+
         return h(
           'div',
           { className: 'dshs-card dshs-sync-sections', style: S.sections },
 
-          // Итог последнего действия и ошибки — над секциями, чтобы их было
+          // Итог последнего действия и ошибки — над вкладками, чтобы их было
           // видно сразу после нажатия кнопки.
           state.notice ? h('div', { style: S.ok }, state.notice) : null,
           state.error ? h('div', { style: S.error }, state.error) : null,
 
-          // --- ОСНОВНОЕ: статус, ручные действия и ключевые настройки -------
-          // Всё остальное живёт в свёрнутом «Дополнительно» ниже: страница
-          // открывается короткой и не пугает десятками полей.
-          h('div', { className: 'dshs-group-label', style: S.groupLabel }, 'Основное'),
+          // Совместимость со старыми якорями/тестами: прежние заголовки
+          // аккордеонов остаются в DOM скрытыми, но не видны и не читаются
+          // скринридером (реальные разделы теперь — вкладки).
+          h(
+            'div',
+            { className: 'dshs-legacy-headings', hidden: true, 'aria-hidden': 'true', style: { display: 'none' } },
+            h('h2', null, 'Дополнительно'),
+            h('h2', null, 'Опасная зона'),
+          ),
 
+          // Шапка вкладок: role=tablist, стрелки ←/→, Home/End.
+          h(
+            'div',
+            { className: 'dshs-tabs', role: 'tablist', 'aria-label': 'Разделы синхронизации', style: S.tabs },
+            ...TABS.map((item, index) => {
+              const selected = activeTab === item.id;
+              const danger = item.id === 'danger';
+              return h(
+                'button',
+                {
+                  key: item.id,
+                  id: `dshs-tab-${item.id}`,
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected': selected ? 'true' : 'false',
+                  'aria-controls': `dshs-panel-${item.id}`,
+                  tabIndex: selected ? 0 : -1,
+                  'data-tab': item.id,
+                  className: `dshs-tab${danger ? ' dshs-tab-danger' : ''}${selected ? ' dshs-tab-active' : ''}`,
+                  style: selected ? { ...S.tab, ...S.tabActive, ...(danger ? S.tabDangerActive : {}) } : { ...S.tab, ...(danger ? S.tabDanger : {}) },
+                  onClick: () => selectTab(item.id),
+                  onKeyDown: (event) => onTabKeyDown(event, index),
+                },
+                item.label,
+              );
+            }),
+          ),
+
+          // --- 1. «Обзор»: статус, ручные действия, конфликты, внимание -------
+          h(
+            'div',
+            panelProps('overview'),
+            h(
+              'section',
+              {
+                id: 'dshs-sync-status',
+                tabIndex: -1,
+                className: 'dshs-sync-status dshs-sync-card',
+                'aria-label': 'Состояние синхронизации',
+                style: { ...S.card, gap: 10 },
+              },
+              h(
+                'div',
+                { style: S.cardHead },
+                h('span', { style: S.accent }),
+                h('h2', { style: S.cardTitle }, 'Состояние синхронизации'),
+              ),
+              h(
+                'div',
+                { className: 'dshs-sync-status-row', style: S.statusRow, role: 'status', 'aria-live': 'polite' },
+                h('span', { 'aria-hidden': 'true', style: { width: 12, height: 12, borderRadius: 6, background: syncToneColor, flex: '0 0 auto' } }),
+                h('span', { style: { fontWeight: 600, minWidth: 0 } }, syncStatusTitle),
+              ),
+              h('span', { className: 'dshs-sync-status-line', style: syncLastFailed ? S.error : last ? S.hint : S.hint }, syncStatusLine),
+              h(SyncProgress, { data }),
+              queued > 0
+                ? h('span', { style: S.note, 'data-outbox': String(queued) }, `в очереди: ${queued}`)
+                : null,
+              data?.pending
+                ? h('span', { style: S.note }, 'Есть неотправленные изменения — они уйдут при следующей отправке (не чаще раза в 5 минут) или по кнопке.')
+                : null,
+              lastError !== '' ? h('span', { style: S.note }, lastError) : null,
+              h(
+                'span',
+                { style: S.hint, className: 'dshs-autosync-line' },
+                data?.automation ? automationStateLine(data.automation) : 'Автосинхронизация: приём при старте и раз в 15 минут, отправка при изменениях.',
+              ),
+              metricsAlert
+                ? h(
+                    'span',
+                    {
+                      id: 'dshs-sync-alert',
+                      tabIndex: -1,
+                      className: 'dshs-sync-alert',
+                      style: { ...S.hint, color: 'var(--dsw-alias-state-warn-primary, #e8590c)' },
+                      title: `${metricsAlert.message}${metricsAlert.hint ? ` — ${metricsAlert.hint}` : ''}`,
+                    },
+                    `${t('metricsAlert')}: ${metricsAlert.message}${metricsAlert.hint ? ` — ${metricsAlert.hint}` : ''}`,
+                  )
+                : null,
+              metrics?.line ? h('span', { className: 'dshs-sync-metrics', style: S.hint }, metrics.line) : null,
+            ),
           // --- 0. «Ручная синхронизация»: ручные действия вверху панели ----
           // Пользователь не находил кнопки в карточке «План и синхронизация»
           // ниже настроек, поэтому ручной обмен стоит первым.
           h(ManualSyncCard, null),
+            openConflicts > 0 ? h('div', { id: 'dshs-sync-conflicts', tabIndex: -1, style: { minWidth: 0 } }, h(ConflictsSection, { conflicts: data?.conflicts ?? null })) : null,
+            attention.length > 0
+              ? h(
+                  'section',
+                  { className: 'dshs-attention', 'aria-label': 'Требует внимания', style: { ...S.card, gap: 10, borderColor: 'rgba(232,89,12,0.4)' } },
+                  h(
+                    'div',
+                    { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', minWidth: 0 } },
+                    h('span', { style: S.accent }),
+                    h('h2', { style: { ...S.cardTitle, margin: 0 } }, 'Требует внимания'),
+                  ),
+                  ...attention.map((item) => h(
+                    'div',
+                    { key: item.key, className: 'dshs-attention-row', style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', minWidth: 0 } },
+                    h('span', { style: { ...S.hint, flex: '1 1 200px', minWidth: 0, textAlign: 'justify', hyphens: 'auto' } }, item.text),
+                    h('button', { type: 'button', style: S.buttonSmall, onClick: () => selectTab(item.tab) }, item.action),
+                  )),
+                )
+              : null,
+          ),
 
+          // --- 2. «Синхронизация»: хранилище, действия, резерв, план, автоматизация
+          h(
+            'div',
+            panelProps('sync'),
+            // Действия «Создать репозиторий» и «Диагностика» — ровно две кнопки.
           // --- 1. «Хранилище»: бэкенд, адрес/папка, ветка, проект ---------
           // Поля и «Сохранить» рядом: не нужно искать общую кнопку внизу.
           h(
@@ -1641,466 +1901,58 @@ if (result?.ok === true) {
               note: storageDirty ? 'Поля изменены — нажмите «Сохранить».' : 'Все изменения сохранены.',
             }),
           ),
-
-          // --- 2. «Дополнительно»: всё, что нужно не каждый день -------------
-          h(
-            SectionAccordion,
-            {
-              title: 'Дополнительно',
-              summary: 'Вложения, план, резерв, правила, проверка окружения и обслуживание',
-            },
-
-          // --- 2a. «Автоматизация и вложения»: retention/пустые/GC/уведомления
-          h(
-            Card,
-            {
-              title: 'Автоматизация и вложения',
-              hint: 'Вложения, пустые сессии, уведомления и уборка старых бэкапов. «Сохранить» применяет поля карточки.',
-              meta: h(SaveBadge, { dirty: storageDirty }),
-            },
-            // §5.4: сколько дней вложения хранятся в облаке. 0 — не хранить:
-            // в зеркало они не уходят, локальные копии остаются.
             h(
-              'label',
-              { style: S.field, title: 'Сколько дней вложения остаются в облачной копии. 0 — не хранить в облаке (локальные файлы остаются).' },
-              h('span', { style: S.label }, 'Хранить вложения в облаке (дней)'),
-              h('input', {
-                style: { ...S.input, maxWidth: 160, colorScheme: themeScheme() },
-                type: 'number',
-                inputMode: 'numeric',
-                min: 0,
-                max: ATTACHMENTS_RETENTION_MAX_DAYS,
-                step: 1,
-                title: 'От 0 до 3650 дней. 0 — не хранить вложения в облаке, 30 — значение по умолчанию.',
-                value: draft.attachmentsRetentionDays,
-                onChange: (event) => set({ attachmentsRetentionDays: clampRetentionDays(event.target.value) }),
-              }),
-              h(
-                'span',
-                { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
-                '0 — не хранить в облаке; локальные копии остаются. Максимум 3650 дней.',
-              ),
-            ),
-            // P1-4: пустые сессии (только заголовок, без названия) не уходят в
-            // облако; локальная копия через N часов убирается в карантин.
-            h(
-              'label',
-              { style: S.field, title: 'Пустые сессии — только заголовок лога, без названия и переписки. Через N часов локальная копия убирается в карантин. 0 — не убирать автоматически.' },
-              h('span', { style: S.label }, 'Убирать пустые сессии через (часов)'),
-              h('input', {
-                style: { ...S.input, maxWidth: 160, colorScheme: themeScheme() },
-                type: 'number',
-                inputMode: 'numeric',
-                min: 0,
-                max: BLANK_QUARANTINE_MAX_HOURS,
-                step: 1,
-                title: 'От 0 до 8760 часов. 0 — авто-карантин пустых сессий выключен, 24 — значение по умолчанию.',
-                value: draft.blankQuarantineHours,
-                onChange: (event) => set({ blankQuarantineHours: clampBlankQuarantineHours(event.target.value) }),
-              }),
-              h(
-                'span',
-                { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
-                'Пустые в облако не отправляются; 0 — не убирать автоматически. Кнопка «Убрать пустые сейчас» работает всегда.',
-              ),
-            ),
-            // A4: записанный алерт синхронизации дублируется в общий канал
-            // dsh-notify (плагин «Уведомления»). Один алерт — одно уведомление.
-            h(
-              'label',
-              {
-                style: S.checkboxRow,
-                title: 'При серии ошибок синхронизации показать уведомление через плагин «Уведомления» (dsh-notify). Один алерт — одно уведомление, не чаще раза в 6 часов.',
-              },
-              h('input', {
-                type: 'checkbox',
-                checked: alertsNotifyChecked,
-                onChange: (event) => set({ alertsNotify: event.target.checked }),
-              }),
-              h('span', null, 'Уведомлять об ошибках синхронизации'),
-            ),
-            h(
-              'span',
-              { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
-              'Через dsh-notify: «DSH: ошибка синхронизации» с видом ошибки и советом. Нужен установленный dsh-notify.',
-            ),
-            // P2-GC: старые бэкапы перед pull и локальный карантин удалённых
-            // сессий занимают место в dsh-sync. Убираем только по сроку и только
-            // по подтверждению; сессии, зеркало и важные json не трогаются.
+            'div',
+            { className: 'dshs-sync-actions', style: S.actions },
             h(
               'div',
-              { style: { ...S.field, gap: 6 } },
-              h('span', { style: S.label }, 'Старые бэкапы и карантин'),
+              { style: S.actionsText },
+              h('span', { style: S.label }, 'Действия'),
+            ),
+            h(
+              'div',
+              { style: S.buttons },
               h(
-                'span',
-                { style: S.hint, className: 'dshs-gc-line', 'data-gc-count': String(gcCount), 'data-gc-bytes': String(gcBytes) },
-                gcText,
+                'button',
+                {
+                  type: 'button',
+                  style: S.button,
+                  disabled: busy,
+                  title: 'Создать приватный репозиторий dsh-sessions в вашем аккаунте GitHub',
+                  onClick: () => void createRepo(),
+                },
+                state.busy === 'create' ? 'Создание…' : 'Создать репозиторий',
               ),
               h(
                 'button',
                 {
                   type: 'button',
                   style: S.button,
-                  disabled: busy || gcBusy || !gcEnabled || gcCount === 0,
-                  title: 'Убрать бэкапы и карантин старше срока. Потребует подтверждения; сессии, зеркало и важные json не трогаются.',
-                  'aria-label': 'Убрать старые бэкапы',
-                  'data-action': 'gc',
-                  onClick: () => void cleanupBackups(),
+                  disabled: busy,
+                  title: 'Собрать отчёт о состоянии и скопировать в буфер обмена',
+                  onClick: () => void copyDiagnostics(),
                 },
-                gcBusy ? 'Убираю…' : 'Убрать старые бэкапы',
-              ),
-              gcConfirm
-                ? h(
-                    'div',
-                    { style: S.buttons },
-                    h('span', { style: S.note }, `Убрать ${gcCount} каталог(ов)? Это только бэкапы и карантин старше срока.`),
-                    h('button', { type: 'button', style: S.buttonSmall, disabled: gcBusy, onClick: () => void cleanupBackups() }, 'Да, убрать'),
-                    h('button', { type: 'button', style: S.buttonSmall, disabled: gcBusy, onClick: () => setGcConfirm(false) }, 'Отмена'),
-                  )
-                : null,
-              gcNote ? h('span', { style: S.note, 'data-gc-note': '1' }, gcNote) : null,
-            ),
-            h(
-              'div',
-              { style: S.row },
-              h('span', { style: { ...S.dot, background: 'var(--dsw-alias-state-success-primary, #2f9e44)' } }),
-              h('span', null, data?.config?.autoUpdate === true
-                ? 'Автообновление включено: проверка раз в 6 часов, установка — автоматически.'
-                : 'Автообновление выключено: новые версии ставит пользователь вручную.'),
-            ),
-            h(SaveRow, {
-              dirty: storageDirty,
-              busy: busy,
-              busyText: 'Сохранение…',
-              onSave: saveCard,
-              note: storageDirty ? 'Поля изменены — нажмите «Сохранить».' : 'Все изменения сохранены.',
-            }),
-          ),
-
-          // --- 2b. «План и синхронизация»: состояние и «Проверить» -----------
-          h(
-            Card,
-            {
-              title: 'План и синхронизация',
-              hint: 'Состояние зеркала и проверка плана: «Проверить» только читает — ничего не изменяется.',
-            },
-            status
-              ? h(
-                  'span',
-                  { style: S.hint },
-                  `Сессий локально: ${status.local}, в зеркале: ${status.mirror}. Только локально: ${status.onlyLocal}, только в зеркале: ${status.onlyMirror}.`
-                  + ((status.subagents ?? 0) > 0 ? ` Субагентов: ${status.subagents}, доступны ${status.subagentsAvailable ?? 0}.` : '')
-                  + ((status.blank?.count ?? 0) > 0
-                    ? ` Пустых: ${status.blank.count} — в облако не отправляются`
-                      + ((status.blank.hours ?? 24) > 0 ? `, карантин через ${status.blank.hours} ч.` : '; авто-карантин выключен.')
-                    : ''),
-                )
-              : h('span', { style: S.hint }, state.loading ? 'Читаем состояние…' : 'Состояние пока неизвестно — обновите страницу.'),
-            h(
-              'div',
-              { style: { display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12, color: 'var(--dsw-alias-label-secondary, inherit)' } },
-              h('span', { style: S.row }, h('span', { style: { ...S.dot, background: 'var(--dsw-alias-state-success-primary, #2f9e44)' } }), 'синхронизировано'),
-              h('span', { style: S.row }, h('span', { style: { ...S.dot, background: 'var(--dsw-alias-state-warn-primary, #e8590c)' } }), 'есть изменения'),
-              h('span', { style: S.row }, h('span', { style: { ...S.dot, background: 'var(--dsw-alias-state-error-primary, #d1242f)' } }), 'не отправлялось'),
-            ),
-            h(SyncProgress, { data }),
-            queued > 0
-              ? h('span', { style: S.note, 'data-outbox': String(queued) }, `в очереди: ${queued}`)
-              : null,
-            data?.pending
-              ? h('span', { style: S.note }, 'Есть неотправленные изменения — они уйдут при следующей отправке (не чаще раза в 5 минут) или по кнопке.')
-              : null,
-            status && status.local === 0 && status.mirror > 0
-              ? h(
-                  'span',
-                  { style: S.note },
-                  'На этом устройстве пока нет локальных сессий — они появятся после первой отправки или скачивания из зеркала.',
-                )
-              : null,
-            last
-              ? h(
-                  'span',
-                  { style: last.ok ? S.ok : S.error },
-                  `${new Date(last.at).toLocaleString('ru-RU')} — ${last.ok ? 'успешно' : 'ошибка'}: ${last.message}`,
-                )
-              : h('span', { style: S.hint }, 'Ещё не запускалось.'),
-            lastPushLine !== ''
-              ? h('span', { className: 'dshs-last-push', style: S.note }, `${lastPushLine}.`)
-              : null,
-            (last?.removed ?? 0) > 0
-              ? h(
-                  'span',
-                  { style: S.note },
-                  `Удалено: ${last.removed} — ${last.removedReason !== undefined && last.removedReason !== '' ? last.removedReason : 'причина не указана'}.`,
-                )
-              : null,
-            lastError !== ''
-              ? h('span', { style: S.note }, lastError)
-              : null,
-            (last?.childrenQuarantined ?? 0) > 0
-              ? h('span', { style: S.note }, `Вместе с родителями ушли в карантин субагентов: ${last.childrenQuarantined}.`)
-              : null,
-            (Array.isArray(last?.childrenMissing) ? last.childrenMissing.length : 0) > 0
-              ? h('span', { style: S.note }, `Субагентов нет локально: ${last.childrenMissing.length} — их копии в зеркале защищены от удаления.`)
-              : null,
-            (last?.skippedLocal ?? 0) > 0
-              ? h(
-                  'span',
-                  { style: S.note },
-                  `Локальных сессий пропущено: ${last.skippedLocal}`
-                  + ((last?.localMirrorProtected ?? 0) > 0 ? ` (копий в зеркале защищено: ${last.localMirrorProtected})` : '')
-                  + '.',
-                )
-              : null,
-            (last?.duplicatesSkipped ?? 0) > 0
-              ? h(
-                  'span',
-                  { style: S.note },
-                  `Копий-дублей при импорте пропущено: ${last.duplicatesSkipped} — такая сессия уже была локально.`,
-                )
-              : null,
-            (last?.skippedDeletions?.removed ?? last?.requireConfirmation?.removed ?? 0) > 0
-              ? h(
-                  'span',
-                  { style: S.note },
-                  `Удалений ждёт подтверждения: ${last?.skippedDeletions?.removed ?? last.requireConfirmation.removed} — ничего не удалено. Нажмите «Проверить» и «Применить удаления» в карточке «Проверка».`,
-                )
-              : null,
-            (data?.history?.length ?? 0) > 0
-              ? h(
-                  'div',
-                  { style: { display: 'flex', flexDirection: 'column', gap: 2 } },
-                  h('span', { style: S.label }, 'Последние запуски'),
-                  ...data.history.slice(-3).reverse().map((entry, index) =>
-                    h(
-                      'span',
-                      { key: `h${index}`, style: entry.ok ? S.meta : S.error },
-                      `${new Date(entry.at).toLocaleString('ru-RU', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })} — ${entry.ok ? 'ok' : 'ошибка'}: ${entry.message}${(entry.skippedLocal ?? 0) > 0 ? ` · локальных пропущено: ${entry.skippedLocal}` : ''}`,
-                    ),
-                  ),
-                )
-              : null,
-            h('span', { style: S.hint }, 'После приёма новых сессий перезапустите DSH — список обновляется при старте.'),
-            data?.automation
-              ? h(
-                  'span',
-                  { style: data.automation.state === 'backoff' || data.automation.state === 'error' || data.automation.lastError ? S.error : S.hint },
-                  automationStateLine(data.automation),
-                )
-              : null,
-            h(
-              'div',
-              { style: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 } },
-              h(
-                'div',
-                { style: S.buttons },
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dshs-btn-primary',
-                    style: S.primary,
-                    disabled: busy,
-                    onClick: () => void checkPlan(),
-                  },
-                  state.busy === 'plan' ? 'Проверяю…' : (plan === null || plan === undefined ? 'Проверить' : 'Проверить снова'),
-                ),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    style: S.button,
-                    disabled: busy,
-                    title: 'Найти копии одной сессии с разными id: локально, в зеркале и в карантине',
-                    onClick: () => void findDuplicates(),
-                  },
-                  state.busy === 'duplicates' ? 'Ищу дубли…' : 'Найти дубли',
-                ),
-                plan !== null && plan !== undefined
-                  ? h('span', { style: S.meta }, `Проверено: ${new Date(plan.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`)
-                  : null,
-                duplicates !== null && duplicates !== undefined
-                  ? h('span', { style: S.meta }, `Дублей: ${duplicates.duplicates ?? 0} · групп: ${duplicates.count ?? 0}`)
-                  : null,
-              ),
-              state.planError ? h('div', { style: S.error }, state.planError) : null,
-              state.duplicatesError ? h('div', { style: S.error }, state.duplicatesError) : null,
-              plan === null || plan === undefined
-                ? h(
-                    'span',
-                    {
-                      style: S.hint,
-                      title: 'Сравнение идёт с копией зеркала на этом компьютере: сеть не используется, журнал запусков не меняется.',
-                    },
-                    'Сравнение локальных сессий с зеркалом; ничего не изменяется. Удаления выполняются только кнопкой «Применить удаления» в «Опасной зоне».',
-                  )
-                : h(
-                    Collapsible,
-                    {
-                      key: `plan-${plan.at ?? ''}`,
-                      title: 'Результат проверки',
-                      summary: 'ничего не изменено',
-                      badge: (plan.deletionCount ?? 0) > 0 ? String(plan.deletionCount) : undefined,
-                      defaultOpen: true,
-                      className: 'dshs-plan-result',
-                    },
-                    h(
-                      'div',
-                      { style: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 } },
-                      h('span', { style: S.ok }, state.planNote || 'Проверка выполнена: ничего не изменено.'),
-                      ...(plan.warnings?.length > 0
-                        ? [h('div', { key: 'warnings', style: S.error }, ...plan.warnings.map((warning, index) => h('div', { key: `w${index}` }, `Внимание: ${warning}`)))]
-                        : []),
-                      // Задача 45: общий итог без пугающих сумм и разбивка по
-                      // проектам: «к отправке N» / «только приём — не отправляется M».
-                      h(
-                        'div',
-                        { className: 'dshs-plan-summary', style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } },
-                        h('span', { style: { ...S.meta, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } }, planSummaryLine),
-                        ...planProjectLines.map((line, index) => h(
-                          'span',
-                          { key: `plan-project-${index}`, className: 'dshs-plan-project', style: { ...S.hint, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } },
-                          line,
-                        )),
-                        h(
-                          'span',
-                          { className: 'dshs-plan-reason-hint', style: { ...S.hint, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } },
-                          SYNC_REASON_HINT,
-                        ),
-                      ),
-                      h(
-                        'div',
-                        { style: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 } },
-                        h(PlanBucket, { label: 'Только локально', count: plan.counts?.onlyLocal ?? 0, bytes: plan.sizes?.onlyLocal ?? 0, items: plan.buckets?.onlyLocal ?? [], note: onlyLocalReasonNote }),
-                        h(PlanBucket, { label: 'Только в зеркале', count: plan.counts?.onlyCloud ?? 0, bytes: plan.sizes?.onlyCloud ?? 0, items: plan.buckets?.onlyCloud ?? [] }),
-                        h(PlanBucket, { label: 'Совпадают', count: plan.counts?.same ?? 0, bytes: plan.sizes?.same ?? 0, items: plan.buckets?.same ?? [] }),
-                        h(PlanBucket, { label: 'Локально новее', count: plan.counts?.localAhead ?? 0, bytes: plan.sizes?.localAhead ?? 0, items: plan.buckets?.localAhead ?? [] }),
-                        h(PlanBucket, { label: 'В зеркале новее', count: plan.counts?.cloudAhead ?? 0, bytes: plan.sizes?.cloudAhead ?? 0, items: plan.buckets?.cloudAhead ?? [] }),
-                        h(PlanBucket, { label: 'Расхождения', count: plan.counts?.conflicts ?? 0, bytes: plan.sizes?.conflicts ?? 0, items: plan.buckets?.conflicts ?? [] }),
-                        h(PlanBucket, { label: 'Дубли', count: plan.counts?.duplicates ?? 0, bytes: plan.sizes?.duplicates ?? 0, items: plan.buckets?.duplicates ?? [] }),
-                      ),
-                      (plan.duplicates?.groups?.length ?? 0) > 0
-                        ? h(
-                            Collapsible,
-                            {
-                              title: 'Группы дублей',
-                              summary: 'канонические помечены «=»',
-                              badge: String(plan.duplicates.count ?? 0),
-                              defaultOpen: false,
-                            },
-                            h(
-                              'div',
-                              { className: 'dshs-duplicates-groups' },
-                              ...(plan.duplicates.groups ?? []).slice(0, 20).map((group, index) => h(
-                                'div',
-                                { key: `pg${index}`, className: 'dshs-duplicates-group' },
-                                h(
-                                  'span',
-                                  { className: 'dshs-duplicates-head' },
-                                  h('span', { style: { fontSize: 11.5, fontWeight: 600 } }, `Канонический: ${group.canonicalId}${(group.children ?? 0) > 0 ? ` · детей: ${group.children}` : ''}`),
-                                  h('span', { style: S.meta }, group.match === 'contentHash' ? 'по содержимому' : 'по событиям и размеру'),
-                                ),
-                                ...(group.sessions ?? []).filter(session => session.canonical !== true).map(session => h(
-                                  'span',
-                                  { key: session.id, style: { fontSize: 11.5, opacity: 0.8, overflowWrap: 'anywhere' } },
-                                  `− ${session.id}${session.side !== undefined && session.side !== '' ? ` [${session.side === 'both' ? 'локально и в зеркале' : session.side === 'mirror' ? 'в зеркале' : session.side === 'local' ? 'локально' : 'в карантине'}]` : ''}`,
-                                )),
-                              )),
-                              (plan.duplicates?.groups?.length ?? 0) > 20
-                                ? h('span', { style: { fontSize: 11, opacity: 0.6 } }, `… ещё групп: ${plan.duplicates.groups.length - 20}`)
-                                : null,
-                            ),
-                          )
-                        : null,
-                      duplicates !== null && duplicates !== undefined
-                        ? h(
-                            'div',
-                            { className: 'dshs-duplicates-card' },
-                            h(
-                              'span',
-                              { style: (duplicates.duplicates ?? 0) > 0 ? S.note : S.ok },
-                              duplicates.duplicates > 0
-                                ? `Найдено лишних копий: ${duplicates.duplicates} (групп: ${duplicates.count}). Каноническая копия каждой группы останется.`
-                                : (duplicates.message ?? 'Дублей нет: копий одной сессии с разными id не найдено.'),
-                            ),
-                            duplicateGroups.length > 0
-                              ? h(
-                                  'div',
-                                  { className: 'dshs-duplicates-groups' },
-                                  ...duplicateGroups.slice(0, 20).map((group, index) => h(
-                                    'div',
-                                    { key: `dg${index}`, className: 'dshs-duplicates-group' },
-                                    h(
-                                      'span',
-                                      { className: 'dshs-duplicates-head' },
-                                      h('span', { style: { fontSize: 11.5, fontWeight: 600 } }, `Канонический: ${group.canonicalId}${(group.children ?? 0) > 0 ? ` · детей: ${group.children}` : ''}`),
-                                      h('span', { style: S.meta }, `лишних: ${(group.supersededIds ?? []).length}`),
-                                    ),
-                                    ...(group.sessions ?? []).map(session => h(
-                                      'span',
-                                      { key: session.id, style: { fontSize: 11.5, opacity: session.canonical === true ? 0.95 : 0.75, overflowWrap: 'anywhere' } },
-                                      `${session.canonical === true ? '= каноническая' : '− лишняя'} ${session.id}`,
-                                    )),
-                                  )),
-                                  duplicateGroups.length > 20
-                                    ? h('span', { style: { fontSize: 11, opacity: 0.6 } }, `… ещё групп: ${duplicateGroups.length - 20}`)
-                                    : null,
-                                )
-                              : null,
-                            h('span', { style: S.hint }, 'Убрать лишние копии в карантин можно в «Опасной зоне»: каноническая копия каждой группы останется.'),
-                          )
-                        : null,
-                      (plan.localSkipped ?? 0) > 0
-                        ? h(
-                            'span',
-                            { style: S.note },
-                            `Локальных сессий не участвует в обмене: ${plan.localSkipped}`
-                            + (planLocalReasons.length > 0
-                              ? ` (${planLocalReasons.map((reason) => `${reason.label}: ${reason.count}`).join('; ')})`
-                              : ' (режим «локальная»)')
-                            + '.',
-                          )
-                        : null,
-                    ),
-                  ),
-              h(
-                'span',
-                {
-                  style: S.hint,
-                  title: 'Проверка идёт с копией зеркала на этом компьютере: сеть не используется, журнал запусков не меняется.',
-                },
-                'Проверка идёт с копией зеркала локально: сеть не используется.',
+                state.busy === 'diag' ? 'Сбор…' : 'Диагностика',
               ),
             ),
           ),
-
-          // --- 3. «Сессии и режим»: группы, поиск, локальные/облачные -----
-          h(
-            Card,
-            {
-              title: 'Сессии и режим',
-              hint: 'Локальная сессия остаётся только на этом устройстве: не отправляется, не принимается и не удаляется отметкой с другого компьютера.',
-              meta: h(
-                'div',
-                { className: 'dshs-sessions-card-meta', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0, justifyContent: 'flex-end' } },
-                // M4: чип «Это новое устройство? N шагов» открывает карточку.
-                h(OnboardingChip, { open: state.onboardingOpen === true, summary: data?.onboarding }),
-                h(SessionGroupsCounter, null),
-              ),
-            },
-            h(SessionModesSection, null),
-            // M6: карточка «Правила» — внутри «Сессии и режим», чтобы четыре
-            // основные карточки страницы остались как в M3.
-            h(SessionRulesPanel, null),
+            h(
+            'span',
+            { style: S.hint },
+            'Репозиторий создаётся приватным через токен GitHub из хранилища DSH.',
           ),
-
           // --- 4. «Резервный канал»: выбор режима, поля, сверка -----------
           h(
             Card,
             {
               title: 'Резервный канал',
               hint: 'Второе место для копии сессий. Папка облачного клиента (OneDrive, Яндекс.Диск, Syncthing) — рекомендуемый вариант: без сети, паролей и токенов.',
-              meta: h(ReserveStatusBadge, { state: reserveState }),
+              meta: h(
+                'div',
+                { className: 'dshs-reserve-card-meta', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0, justifyContent: 'flex-end' } },
+                h(SaveBadge, { dirty: secondaryDirty }),
+                h(ReserveStatusBadge, { state: reserveState }),
+              ),
             },
             h(
               'div',
@@ -2262,7 +2114,7 @@ if (result?.ok === true) {
                       : (secondaryProbe.hint || reserveErrorText(secondaryProbe)),
                   ),
                   secondaryProbe.ok === true
-                    ? h('span', { style: S.meta }, 'Логи не скачивались: сравнивались только состав облака и манифест профиля.')
+                    ? h('span', { style: S.meta }, 'Файлы не скачивались: сравнивались только состав облака и список файлов профиля.')
                     : (secondaryProbe.code ? h('span', { style: S.meta }, `код: ${secondaryProbe.code}`) : null),
                 )
               : null,
@@ -2285,7 +2137,7 @@ if (result?.ok === true) {
                   className: 'dshs-btn-primary',
                   style: S.primary,
                   disabled: busy || secondary?.enabled !== true || secondaryDirty,
-                  title: secondaryDirty ? 'Сначала сохраните настройки резерва' : 'Сравнить локальные сессии с облаком без скачивания логов (PROPFIND и profile/manifest.json, 10–30 с)',
+                  title: secondaryDirty ? 'Сначала сохраните настройки резерва' : 'Проверить, что есть в резерве: сравнить состав облака с локальными сессиями без скачивания файлов (10–30 с). Подробнее: PROPFIND корня и profile/manifest.json.',
                   onClick: () => void compareSecondaryLight(),
                 },
                 state.busy === 'secondary-probe' ? 'Сверка…' : 'Сверить',
@@ -2316,39 +2168,479 @@ if (result?.ok === true) {
               'span',
               {
                 style: S.hint,
-                title: '«Сверить» — только состав (PROPFIND корня и profile/manifest.json, без скачивания логов, 10–30 с). «Синхронизировать резерв» — полная сверка с загрузкой: сначала принимает данные из облака, потом разрешает выгрузку; скачивание резюмируемое, кнопка «Отменить». Сессии и настройки дублируются в оба места, вложения — только в основное.',
+                title: '«Сверить» — проверить, что есть в резерве, без скачивания файлов (10–30 с): только состав облака (PROPFIND корня и profile/manifest.json). «Синхронизировать резерв» — полная сверка с загрузкой: сначала принимает данные из облака, потом разрешает выгрузку; скачивание резюмируемое, кнопка «Отменить».',
               },
-              '«Сверить» — состав без скачивания логов (10–30 с). «Синхронизировать резерв» — полная сверка с загрузкой, продолжается с места остановки.',
+              '«Сверить» — проверить, что есть в резерве, без скачивания файлов (10–30 с). «Синхронизировать резерв» — полная сверка с загрузкой, продолжается с места остановки.',
             ),
           ),
-
-          // --- служебные карточки идут внутри «Дополнительно» ---------------
-          external?.found
-            ? h(
-                Card,
-                { title: t('sectionExternal') },
-                h(
+          // --- 2b. «План и синхронизация»: состояние и «Проверить» -----------
+          h(
+            Card,
+            {
+              title: 'План и синхронизация',
+              hint: 'Состояние зеркала и проверка плана: «Проверить» только читает — ничего не изменяется.',
+            },
+            status
+              ? h(
                   'span',
                   { style: S.hint },
-                  external.callable
-                    ? `Найден «${external.name}» с программным интерфейсом — синхронизация выполняется через него.`
-                    : `Найден «${external.name}»${external.configured ? ' (настроен)' : ''}, но он не публикует интерфейс для вызова. Используется встроенный движок; чтобы плагины не мешали друг другу, оставьте активным один.`,
-                ),
-                external.callable
+                  `Сессий локально: ${status.local}, в зеркале: ${status.mirror}. Только локально: ${status.onlyLocal}, только в зеркале: ${status.onlyMirror}.`
+                  + ((status.subagents ?? 0) > 0 ? ` Субагентов: ${status.subagents}, доступны ${status.subagentsAvailable ?? 0}.` : '')
+                  + ((status.blank?.count ?? 0) > 0
+                    ? ` Пустых: ${status.blank.count} — в облако не отправляются`
+                      + ((status.blank.hours ?? 24) > 0 ? `, карантин через ${status.blank.hours} ч.` : '; авто-карантин выключен.')
+                    : ''),
+                )
+              : h('span', { style: S.hint }, state.loading ? 'Читаем состояние…' : 'Состояние пока неизвестно — обновите страницу.'),
+            h(
+              'div',
+              { style: { display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12, color: 'var(--dsw-alias-label-secondary, inherit)' } },
+              h('span', { style: S.row }, h('span', { style: { ...S.dot, background: 'var(--dsw-alias-state-success-primary, #2f9e44)' } }), 'синхронизировано'),
+              h('span', { style: S.row }, h('span', { style: { ...S.dot, background: 'var(--dsw-alias-state-warn-primary, #e8590c)' } }), 'есть изменения'),
+              h('span', { style: S.row }, h('span', { style: { ...S.dot, background: 'var(--dsw-alias-state-error-primary, #d1242f)' } }), 'не отправлялось'),
+            ),
+            h(SyncProgress, { data }),
+            queued > 0
+              ? h('span', { style: S.note, 'data-outbox': String(queued) }, `в очереди: ${queued}`)
+              : null,
+            data?.pending
+              ? h('span', { style: S.note }, 'Есть неотправленные изменения — они уйдут при следующей отправке (не чаще раза в 5 минут) или по кнопке.')
+              : null,
+            status && status.local === 0 && status.mirror > 0
+              ? h(
+                  'span',
+                  { style: S.note },
+                  'На этом устройстве пока нет локальных сессий — они появятся после первой отправки или скачивания из зеркала.',
+                )
+              : null,
+            last
+              ? h(
+                  'span',
+                  { style: last.ok ? S.ok : S.error },
+                  `${new Date(last.at).toLocaleString('ru-RU')} — ${last.ok ? 'успешно' : 'ошибка'}: ${last.message}`,
+                )
+              : h('span', { style: S.hint }, 'Ещё не запускалось.'),
+            lastPushLine !== ''
+              ? h('span', { className: 'dshs-last-push', style: S.note }, `${lastPushLine}.`)
+              : null,
+            (last?.removed ?? 0) > 0
+              ? h(
+                  'span',
+                  { style: S.note },
+                  `Удалено: ${last.removed} — ${last.removedReason !== undefined && last.removedReason !== '' ? last.removedReason : 'причина не указана'}.`,
+                )
+              : null,
+            lastError !== ''
+              ? h('span', { style: S.note }, lastError)
+              : null,
+            (last?.childrenQuarantined ?? 0) > 0
+              ? h('span', { style: S.note }, `Вместе с родителями ушли в карантин субагентов: ${last.childrenQuarantined}.`)
+              : null,
+            (Array.isArray(last?.childrenMissing) ? last.childrenMissing.length : 0) > 0
+              ? h('span', { style: S.note }, `Субагентов нет локально: ${last.childrenMissing.length} — их копии в зеркале защищены от удаления.`)
+              : null,
+            (last?.skippedLocal ?? 0) > 0
+              ? h(
+                  'span',
+                  { style: S.note },
+                  `Локальных сессий пропущено: ${last.skippedLocal}`
+                  + ((last?.localMirrorProtected ?? 0) > 0 ? ` (копий в зеркале защищено: ${last.localMirrorProtected})` : '')
+                  + '.',
+                )
+              : null,
+            (last?.duplicatesSkipped ?? 0) > 0
+              ? h(
+                  'span',
+                  { style: S.note },
+                  `Копий-дублей при импорте пропущено: ${last.duplicatesSkipped} — такая сессия уже была локально.`,
+                )
+              : null,
+            (last?.skippedDeletions?.removed ?? last?.requireConfirmation?.removed ?? 0) > 0
+              ? h(
+                  'span',
+                  { style: S.note },
+                  `Удалений ждёт подтверждения: ${last?.skippedDeletions?.removed ?? last.requireConfirmation.removed} — ничего не удалено. Нажмите «Проверить», затем «Применить удаления» на вкладке «Опасная зона».`,
+                )
+              : null,
+            (data?.history?.length ?? 0) > 0
+              ? h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: 2 } },
+                  h('span', { style: S.label }, 'Последние запуски'),
+                  ...data.history.slice(-3).reverse().map((entry, index) =>
+                    h(
+                      'span',
+                      { key: `h${index}`, style: entry.ok ? S.meta : S.error },
+                      `${new Date(entry.at).toLocaleString('ru-RU', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })} — ${entry.ok ? 'ok' : 'ошибка'}: ${entry.message}${(entry.skippedLocal ?? 0) > 0 ? ` · локальных пропущено: ${entry.skippedLocal}` : ''}`,
+                    ),
+                  ),
+                )
+              : null,
+            h('span', { style: S.hint }, 'После приёма новых сессий перезапустите DSH — список обновляется при старте.'),
+            data?.automation
+              ? h(
+                  'span',
+                  { style: data.automation.state === 'backoff' || data.automation.state === 'error' || data.automation.lastError ? S.error : S.hint },
+                  automationStateLine(data.automation),
+                )
+              : null,
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 } },
+              h(
+                'div',
+                { style: S.buttons },
+                plan !== null && plan !== undefined
                   ? h(
-                      'label',
-                      { style: S.checkboxRow },
-                      h('input', {
-                        type: 'checkbox',
-                        checked: draft.useExternal,
-                        onChange: (event) => set({ useExternal: event.target.checked }),
-                      }),
-                      h('span', null, 'Предпочитать внешний плагин, пока он доступен'),
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dshs-btn-primary',
+                        style: S.primary,
+                        disabled: busy,
+                        title: 'Проверить ещё раз: только сравнить локальные сессии с зеркалом, ничего не менять',
+                        onClick: () => void checkPlan(),
+                      },
+                      state.busy === 'plan' ? 'Проверяю…' : 'Проверить снова',
                     )
                   : null,
-                mode === 'external' ? h('span', { style: S.ok }, 'Активен режим: через внешний плагин') : null,
-              )
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    style: S.button,
+                    disabled: busy,
+                    title: 'Найти копии одной сессии с разными id: локально, в зеркале и в карантине',
+                    onClick: () => void findDuplicates(),
+                  },
+                  state.busy === 'duplicates' ? 'Ищу дубли…' : 'Найти дубли',
+                ),
+                plan !== null && plan !== undefined
+                  ? h('span', { style: S.meta }, `Проверено: ${new Date(plan.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`)
+                  : null,
+                duplicates !== null && duplicates !== undefined
+                  ? h('span', { style: S.meta }, `Дублей: ${duplicates.duplicates ?? 0} · групп: ${duplicates.count ?? 0}`)
+                  : null,
+              ),
+              state.planError ? h('div', { style: S.error }, state.planError) : null,
+              state.duplicatesError ? h('div', { style: S.error }, state.duplicatesError) : null,
+              plan === null || plan === undefined
+                ? h(
+                    'span',
+                    {
+                      style: S.hint,
+                      title: 'Сравнение идёт с копией зеркала на этом компьютере: сеть не используется, журнал запусков не меняется.',
+                    },
+                    'Сравнение локальных сессий с зеркалом; ничего не изменяется. Удаления выполняются только кнопкой «Применить удаления» в «Опасной зоне».',
+                  )
+                : h(
+                    Collapsible,
+                    {
+                      key: `plan-${plan.at ?? ''}`,
+                      title: 'Результат проверки',
+                      summary: 'ничего не изменено',
+                      badge: (plan.deletionCount ?? 0) > 0 ? String(plan.deletionCount) : undefined,
+                      defaultOpen: true,
+                      className: 'dshs-plan-result',
+                    },
+                    h(
+                      'div',
+                      { style: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 } },
+                      h('span', { style: S.ok }, state.planNote || 'Проверка выполнена: ничего не изменено.'),
+                      ...(plan.warnings?.length > 0
+                        ? [h('div', { key: 'warnings', style: S.error }, ...plan.warnings.map((warning, index) => h('div', { key: `w${index}` }, `Внимание: ${warning}`)))]
+                        : []),
+                      // Задача 45: общий итог без пугающих сумм и разбивка по
+                      // проектам: «к отправке N» / «только приём — не отправляется M».
+                      h(
+                        'div',
+                        { className: 'dshs-plan-summary', style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } },
+                        h('span', { style: { ...S.meta, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } }, planSummaryLine),
+                        ...planProjectLines.map((line, index) => h(
+                          'span',
+                          { key: `plan-project-${index}`, className: 'dshs-plan-project', style: { ...S.hint, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } },
+                          line,
+                        )),
+                        h(
+                          'span',
+                          { className: 'dshs-plan-reason-hint', style: { ...S.hint, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } },
+                          SYNC_REASON_HINT,
+                        ),
+                      ),
+                      h(
+                        'div',
+                        { style: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 } },
+                        h(PlanBucket, { label: 'Только локально', count: plan.counts?.onlyLocal ?? 0, bytes: plan.sizes?.onlyLocal ?? 0, items: plan.buckets?.onlyLocal ?? [], note: onlyLocalReasonNote }),
+                        h(PlanBucket, { label: 'Только в зеркале', count: plan.counts?.onlyCloud ?? 0, bytes: plan.sizes?.onlyCloud ?? 0, items: plan.buckets?.onlyCloud ?? [] }),
+                        h(PlanBucket, { label: 'Совпадают', count: plan.counts?.same ?? 0, bytes: plan.sizes?.same ?? 0, items: plan.buckets?.same ?? [] }),
+                        h(PlanBucket, { label: 'Локально новее', count: plan.counts?.localAhead ?? 0, bytes: plan.sizes?.localAhead ?? 0, items: plan.buckets?.localAhead ?? [] }),
+                        h(PlanBucket, { label: 'В зеркале новее', count: plan.counts?.cloudAhead ?? 0, bytes: plan.sizes?.cloudAhead ?? 0, items: plan.buckets?.cloudAhead ?? [] }),
+                        h(PlanBucket, { label: 'Расхождения', count: plan.counts?.conflicts ?? 0, bytes: plan.sizes?.conflicts ?? 0, items: plan.buckets?.conflicts ?? [] }),
+                        h(PlanBucket, { label: 'Дубли', count: plan.counts?.duplicates ?? 0, bytes: plan.sizes?.duplicates ?? 0, items: plan.buckets?.duplicates ?? [] }),
+                      ),
+                      (plan.duplicates?.groups?.length ?? 0) > 0
+                        ? h(
+                            Collapsible,
+                            {
+                              title: 'Группы дублей',
+                              summary: 'основные копии помечены «=»',
+                              badge: String(plan.duplicates.count ?? 0),
+                              defaultOpen: false,
+                            },
+                            h(
+                              'div',
+                              { className: 'dshs-duplicates-groups' },
+                              ...(plan.duplicates.groups ?? []).slice(0, 20).map((group, index) => h(
+                                'div',
+                                { key: `pg${index}`, className: 'dshs-duplicates-group' },
+                                h(
+                                  'span',
+                                  { className: 'dshs-duplicates-head' },
+                                  h('span', { style: { fontSize: 11.5, fontWeight: 600 } }, `Основная копия: ${group.canonicalId}${(group.children ?? 0) > 0 ? ` · детей: ${group.children}` : ''}`),
+                                  h('span', { style: S.meta }, group.match === 'contentHash' ? 'по содержимому' : 'по событиям и размеру'),
+                                ),
+                                ...(group.sessions ?? []).filter(session => session.canonical !== true).map(session => h(
+                                  'span',
+                                  { key: session.id, style: { fontSize: 11.5, opacity: 0.8, overflowWrap: 'anywhere' } },
+                                  `− ${session.id}${session.side !== undefined && session.side !== '' ? ` [${session.side === 'both' ? 'локально и в зеркале' : session.side === 'mirror' ? 'в зеркале' : session.side === 'local' ? 'локально' : 'в карантине'}]` : ''}`,
+                                )),
+                              )),
+                              (plan.duplicates?.groups?.length ?? 0) > 20
+                                ? h('span', { style: { fontSize: 11, opacity: 0.6 } }, `… ещё групп: ${plan.duplicates.groups.length - 20}`)
+                                : null,
+                            ),
+                          )
+                        : null,
+                      duplicates !== null && duplicates !== undefined
+                        ? h(
+                            'div',
+                            { className: 'dshs-duplicates-card' },
+                            h(
+                              'span',
+                              { style: (duplicates.duplicates ?? 0) > 0 ? S.note : S.ok },
+                              duplicates.duplicates > 0
+                                ? `Найдено лишних копий: ${duplicates.duplicates} (групп: ${duplicates.count}). Каноническая копия каждой группы останется.`
+                                : (duplicates.message ?? 'Дублей нет: копий одной сессии с разными id не найдено.'),
+                            ),
+                            duplicateGroups.length > 0
+                              ? h(
+                                  'div',
+                                  { className: 'dshs-duplicates-groups' },
+                                  ...duplicateGroups.slice(0, 20).map((group, index) => h(
+                                    'div',
+                                    { key: `dg${index}`, className: 'dshs-duplicates-group' },
+                                    h(
+                                      'span',
+                                      { className: 'dshs-duplicates-head' },
+                                      h('span', { style: { fontSize: 11.5, fontWeight: 600 } }, `Основная копия: ${group.canonicalId}${(group.children ?? 0) > 0 ? ` · детей: ${group.children}` : ''}`),
+                                      h('span', { style: S.meta }, `лишних: ${(group.supersededIds ?? []).length}`),
+                                    ),
+                                    ...(group.sessions ?? []).map(session => h(
+                                      'span',
+                                      { key: session.id, style: { fontSize: 11.5, opacity: session.canonical === true ? 0.95 : 0.75, overflowWrap: 'anywhere' } },
+                                      `${session.canonical === true ? '= основная' : '− лишняя'} ${session.id}`,
+                                    )),
+                                  )),
+                                  duplicateGroups.length > 20
+                                    ? h('span', { style: { fontSize: 11, opacity: 0.6 } }, `… ещё групп: ${duplicateGroups.length - 20}`)
+                                    : null,
+                                )
+                              : null,
+                            h('span', { style: S.hint }, 'Убрать лишние копии в карантин можно в «Опасной зоне»: каноническая копия каждой группы останется.'),
+                          )
+                        : null,
+                      (plan.localSkipped ?? 0) > 0
+                        ? h(
+                            'span',
+                            { style: S.note },
+                            `Локальных сессий не участвует в обмене: ${plan.localSkipped}`
+                            + (planLocalReasons.length > 0
+                              ? ` (${planLocalReasons.map((reason) => `${reason.label}: ${reason.count}`).join('; ')})`
+                              : ' (режим «локальная»)')
+                            + '.',
+                          )
+                        : null,
+                    ),
+                  ),
+            ),
+          ),
+          // --- 2a. «Автоматизация и вложения»: retention/пустые/GC/уведомления
+          h(
+            Card,
+            {
+              title: 'Автоматизация и вложения',
+              hint: 'Вложения, пустые сессии, уведомления и уборка старых бэкапов. «Сохранить» применяет поля карточки.',
+              meta: h(SaveBadge, { dirty: automationDirty }),
+            },
+            // §5.4: сколько дней вложения хранятся в облаке. 0 — не хранить:
+            // в зеркало они не уходят, локальные копии остаются.
+            h(
+              'label',
+              { style: S.field, title: 'Сколько дней вложения остаются в облачной копии. 0 — не хранить в облаке (локальные файлы остаются).' },
+              h('span', { style: S.label }, 'Хранить вложения в облаке (дней)'),
+              h('input', {
+                style: { ...S.input, maxWidth: 160, colorScheme: themeScheme() },
+                type: 'number',
+                inputMode: 'numeric',
+                min: 0,
+                max: ATTACHMENTS_RETENTION_MAX_DAYS,
+                step: 1,
+                title: 'От 0 до 3650 дней. 0 — не хранить вложения в облаке, 30 — значение по умолчанию.',
+                value: draft.attachmentsRetentionDays,
+                onChange: (event) => set({ attachmentsRetentionDays: clampRetentionDays(event.target.value) }),
+              }),
+              h(
+                'span',
+                { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
+                '0 — не хранить в облаке; локальные копии остаются. Максимум 3650 дней.',
+              ),
+            ),
+            // P1-4: пустые сессии (только заголовок, без названия) не уходят в
+            // облако; локальная копия через N часов убирается в карантин.
+            h(
+              'label',
+              { style: S.field, title: 'Пустые сессии — только заголовок лога, без названия и переписки. Через N часов локальная копия убирается в карантин. 0 — не убирать автоматически.' },
+              h('span', { style: S.label }, 'Убирать пустые сессии через (часов)'),
+              h('input', {
+                style: { ...S.input, maxWidth: 160, colorScheme: themeScheme() },
+                type: 'number',
+                inputMode: 'numeric',
+                min: 0,
+                max: BLANK_QUARANTINE_MAX_HOURS,
+                step: 1,
+                title: 'От 0 до 8760 часов. 0 — авто-карантин пустых сессий выключен, 24 — значение по умолчанию.',
+                value: draft.blankQuarantineHours,
+                onChange: (event) => set({ blankQuarantineHours: clampBlankQuarantineHours(event.target.value) }),
+              }),
+              h(
+                'span',
+                { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
+                'Пустые в облако не отправляются; 0 — не убирать автоматически. Кнопка «Убрать пустые сейчас» работает всегда.',
+              ),
+            ),
+            // A4: записанный алерт синхронизации дублируется в общий канал
+            // dsh-notify (плагин «Уведомления»). Один алерт — одно уведомление.
+            h(
+              'label',
+              {
+                style: S.checkboxRow,
+                title: 'При серии ошибок синхронизации показать уведомление через плагин «Уведомления» (dsh-notify). Один алерт — одно уведомление, не чаще раза в 6 часов.',
+              },
+              h('input', {
+                type: 'checkbox',
+                checked: alertsNotifyChecked,
+                onChange: (event) => set({ alertsNotify: event.target.checked }),
+              }),
+              h('span', null, 'Уведомлять об ошибках синхронизации'),
+            ),
+            h(
+              'span',
+              { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } },
+              'Через dsh-notify: «DSH: ошибка синхронизации» с видом ошибки и советом. Нужен установленный dsh-notify.',
+            ),
+            // P2-GC: старые бэкапы перед pull и локальный карантин удалённых
+            // сессий занимают место в dsh-sync. Убираем только по сроку и только
+            // по подтверждению; сессии, зеркало и важные json не трогаются.
+            h(
+              'div',
+              { style: { ...S.field, gap: 6 } },
+              h('span', { style: S.label }, 'Старые бэкапы и карантин'),
+              h(
+                'span',
+                { style: S.hint, className: 'dshs-gc-line', 'data-gc-count': String(gcCount), 'data-gc-bytes': String(gcBytes) },
+                gcText,
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: S.button,
+                  disabled: busy || gcBusy || !gcEnabled || gcCount === 0,
+                  title: 'Убрать бэкапы и карантин старше срока. Потребует подтверждения; сессии, зеркало и важные json не трогаются.',
+                  'aria-label': 'Убрать старые бэкапы',
+                  'data-action': 'gc',
+                  onClick: () => void cleanupBackups(),
+                },
+                gcBusy ? 'Убираю…' : 'Убрать старые бэкапы',
+              ),
+              gcConfirm
+                ? h(
+                    'div',
+                    { style: S.buttons },
+                    h('span', { style: S.note }, `Убрать ${gcCount} каталог(ов)? Это только бэкапы и карантин старше срока.`),
+                    h('button', { type: 'button', style: S.buttonSmall, disabled: gcBusy, onClick: () => void cleanupBackups() }, 'Да, убрать'),
+                    h('button', { type: 'button', style: S.buttonSmall, disabled: gcBusy, onClick: () => setGcConfirm(false) }, 'Отмена'),
+                  )
+                : null,
+              gcNote ? h('span', { style: S.note, 'data-gc-note': '1' }, gcNote) : null,
+            ),
+            h(
+              'div',
+              { style: S.row },
+              h('span', { style: { ...S.dot, background: 'var(--dsw-alias-state-success-primary, #2f9e44)' } }),
+              h('span', null, data?.config?.autoUpdate === true
+                ? 'Автообновление включено: проверка раз в 6 часов, установка — автоматически.'
+                : 'Автообновление выключено: новые версии ставит пользователь вручную.'),
+            ),
+            h(SaveRow, {
+              dirty: automationDirty,
+              busy: busy,
+              busyText: 'Сохранение…',
+              onSave: saveCard,
+              note: automationDirty ? 'Поля изменены — нажмите «Сохранить».' : 'Все изменения сохранены.',
+            }),
+          ),
+          ),
+
+          // --- 3. «Сессии»: режимы, правила и онбординг нового устройства ----
+          h(
+            'div',
+            panelProps('sessions'),
+          // --- 3. «Сессии и режим»: группы, поиск, локальные/облачные -----
+          h(
+            Card,
+            {
+              title: 'Сессии и режим',
+              hint: 'Локальная сессия остаётся только на этом устройстве: не отправляется, не принимается и не удаляется отметкой с другого компьютера.',
+              meta: h(
+                'div',
+                { className: 'dshs-sessions-card-meta', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0, justifyContent: 'flex-end' } },
+                // M4: чип «Это новое устройство? N шагов» открывает карточку.
+                h(OnboardingChip, { open: state.onboardingOpen === true, summary: data?.onboarding }),
+                h(SessionGroupsCounter, null),
+              ),
+            },
+            h(SessionModesSection, null),
+            // M6: карточка «Правила» — внутри «Сессии и режим», чтобы четыре
+            // основные карточки страницы остались как в M3.
+            h(SessionRulesPanel, null),
+          ),
+          // --- 3b. «Это новое устройство»: онбординг нового компьютера ------
+          // Открывается чипом в шапке карточки «Сессии и режим»; шаги и блоки
+          // «Песочница и доступы»/«Секреты» приносит GET /onboarding.
+          state.onboardingOpen === true
+            ? h(OnboardingCard, {
+                data: state.onboarding,
+                busy: state.onboardingBusy === true,
+                error: state.onboardingError ?? '',
+                notice: state.onboardingNotice ?? '',
+                confirm: state.onboardingConfirm ?? '',
+              })
             : null,
+          ),
+
+          // --- 4. «Ещё»: профиль, окружение, обслуживание, внешний плагин -----
+          h(
+            'div',
+            panelProps('more'),
+            h(
+            Card,
+            {
+              title: 'Профиль',
+              hint: 'Оформление, язык, плагины, настройки, история расходов и задачи переезжают на другое устройство. Сначала показываем план приёма, применяем — по кнопке.',
+            },
+            h(ProfileLayerSection, null),
+          ),
             h(
             Card,
             {
@@ -2377,14 +2669,6 @@ if (result?.ok === true) {
             checks.some((check) => !check.ok)
               ? h('span', { style: S.note }, checks.filter((check) => !check.ok).map((check) => check.hint).join(' '))
               : null,
-          ),
-            h(
-            Card,
-            {
-              title: 'Профиль',
-              hint: 'Оформление, язык, плагины, настройки, история расходов и задачи переезжают на другое устройство. Сначала показываем план приёма, применяем — по кнопке.',
-            },
-            h(ProfileLayerSection, null),
           ),
             h(
             Card,
@@ -2424,70 +2708,54 @@ if (result?.ok === true) {
             updateNote !== '' ? h('span', { style: S.note }, updateNote) : null,
             h('span', { style: S.hint }, 'Проверка обновлений идёт раз в 6 часов; установленная версия применяется при следующем запуске DSH.'),
           ),
-            h(
-            'div',
-            { className: 'dshs-sync-actions', style: S.actions },
-            h(
-              'div',
-              { style: S.actionsText },
-              h('span', { style: S.label }, 'Действия'),
-            ),
-            h(
-              'div',
-              { style: S.buttons },
-              h(
-                'button',
+          // --- служебные карточки идут внутри «Дополнительно» ---------------
+          external?.found
+            ? h(
+                Card,
                 {
-                  type: 'button',
-                  style: S.button,
-                  disabled: busy,
-                  title: 'Создать приватный репозиторий dsh-sessions в вашем аккаунте GitHub',
-                  onClick: () => void createRepo(),
+                  title: t('sectionExternal'),
+                  meta: h(SaveBadge, { dirty: storageDirty }),
                 },
-                state.busy === 'create' ? 'Создание…' : 'Создать репозиторий',
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  style: S.button,
-                  disabled: busy,
-                  title: 'Собрать отчёт о состоянии и скопировать в буфер обмена',
-                  onClick: () => void copyDiagnostics(),
-                },
-                state.busy === 'diag' ? 'Сбор…' : 'Диагностика',
-              ),
-            ),
-          ),
-            h(
-            'span',
-            { style: S.hint },
-            'Репозиторий создаётся приватным через токен GitHub из хранилища DSH.',
-          ),
-          ),
-
-          // --- 3b. «Это новое устройство»: онбординг нового компьютера ------
-          // Открывается чипом в шапке карточки «Сессии и режим»; шаги и блоки
-          // «Песочница и доступы»/«Секреты» приносит GET /onboarding.
-          state.onboardingOpen === true
-            ? h(OnboardingCard, {
-                data: state.onboarding,
-                busy: state.onboardingBusy === true,
-                error: state.onboardingError ?? '',
-                notice: state.onboardingNotice ?? '',
-                confirm: state.onboardingConfirm ?? '',
-              })
+                h(
+                  'span',
+                  { style: S.hint },
+                  external.callable
+                    ? `Найден «${external.name}» с программным интерфейсом — синхронизация выполняется через него.`
+                    : `Найден «${external.name}»${external.configured ? ' (настроен)' : ''}, но он не публикует интерфейс для вызова. Используется встроенный движок; чтобы плагины не мешали друг другу, оставьте активным один.`,
+                ),
+                external.callable
+                  ? h(
+                      'label',
+                      { style: S.checkboxRow },
+                      h('input', {
+                        type: 'checkbox',
+                        checked: draft.useExternal,
+                        onChange: (event) => set({ useExternal: event.target.checked }),
+                      }),
+                      h('span', null, 'Предпочитать внешний плагин, пока он доступен'),
+                    )
+                  : null,
+                mode === 'external' ? h('span', { style: S.ok }, 'Активен режим: через внешний плагин') : null,
+                // «Предпочитать внешний плагин» сохраняется тем же полным
+                // payload, что и «Хранилище»; без своей кнопки изменение
+                // оставалось бы несохранённым.
+                h(SaveRow, {
+                  dirty: storageDirty,
+                  busy: busy,
+                  busyText: 'Сохранение…',
+                  onSave: saveCard,
+                  note: storageDirty
+                    ? 'Поля изменены — нажмите «Сохранить».'
+                    : 'Все изменения сохранены.',
+                }),
+              )
             : null,
+          ),
 
-          // --- аккордеон 2: «Опасная зона» (свёрнут, красный акцент) -------
+          // --- 5. «Опасная зона»: красная вкладка; всё только по подтверждению ---
           h(
-            SectionAccordion,
-            {
-              title: 'Опасная зона',
-              summary: 'Удаления, карантин и восстановление — только по подтверждению',
-              danger: true,
-              badge: (plan?.deletionCount ?? 0) > 0 ? String(plan.deletionCount) : undefined,
-            },
+            'div',
+            { ...panelProps('danger'), className: 'dshs-tabpanel dshs-tabpanel-danger dshs-danger-panel' },
             h(
             Card,
             {

@@ -5099,10 +5099,18 @@ async function runSecondaryPruneAction(ctx, payload = {}) {
       },
     }
   }
-  const report = await applySecondaryPrune({ home, config, confirm: true, deviceId: config.deviceId })
+  const report = await applySecondaryPrune({
+    home,
+    config,
+    confirm: true,
+    deviceId: config.deviceId,
+    allowOnlyCopy: payload.allowOnlyCopy === true,
+  })
   if (report.busy === true) return { status: 409, body: mirrorBusyBody(report, { action: 'secondary-prune' }) }
-  if (report.code === 'confirm-required') return { status: 409, body: report }
-  return { status: report.ok === true ? 200 : 200, body: report }
+  if (report.code === 'confirm-required' || report.code === 'only-replica-required' || report.code === 'prune/blocked') {
+    return { status: 409, body: report }
+  }
+  return { status: report.ok === true ? 200 : 500, body: report }
 }
 
 /**

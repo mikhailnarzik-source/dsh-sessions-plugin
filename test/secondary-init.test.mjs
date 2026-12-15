@@ -325,3 +325,28 @@ test('сверка без настроенного резерва возвращ
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('job полной сверки: запись сериализована, поздний прогресс не откатывает done в running', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-secondary-job-'))
+  const home = join(root, 'home')
+  await mkdir(join(home, 'dsh-sync'), { recursive: true })
+  try {
+    await writeSecondaryInitJob(home, { status: 'running', auto: false, phase: 'listing', progress: { phase: 'listing' } })
+    const progress = writeSecondaryInitJob(home, { phase: 'download', progress: { phase: 'download' } })
+    const done = writeSecondaryInitJob(home, { status: 'done', phase: 'done', finishedAt: '2026-12-15T08:00:00.000Z', auto: true })
+    await Promise.all([progress, done])
+    const finished = await readSecondaryInitJob(home)
+    assert.equal(finished.status, 'done', 'финальный статус не затёрт запоздавшей записью прогресса')
+    assert.equal(finished.auto, true)
+    assert.equal(finished.phase, 'done')
+
+    await writeSecondaryInitJob(home, { progress: { phase: 'listing' }, phase: 'listing' })
+    const afterLate = await readSecondaryInitJob(home)
+    assert.equal(afterLate.status, 'done', 'поздний progress-колбэк игнорируется после завершения')
+
+    await writeSecondaryInitJob(home, { status: 'running', phase: 'listing', progress: { phase: 'listing' } })
+    assert.equal((await readSecondaryInitJob(home)).status, 'running', 'явный новый запуск снова переводит в running')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

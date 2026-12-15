@@ -1427,30 +1427,36 @@ test('карточка «Проверка»: план из шести корзи
   exported.__test.setPlan(null)
 })
 
-// ---- ручная синхронизация: карточка сверху панели --------------------------
-test('верхний блок «Ручная синхронизация»: три шага, одна строка легенды и стиль 36/10', () => {
+// ---- ручная синхронизация: первый рабочий блок «Обзора» --------------------
+test('верхний блок «Ручная синхронизация»: четыре действия, одна строка легенды и стиль 36/10', () => {
   exported.__test.setSyncBusy('')
   exported.__test.setSyncResult(null)
   const manualNodes = walk(resolveNode(main.component({})))
   const manual = manualNodes.find((node) => node.type === 'section' && textOf(node).includes('Ручная синхронизация'))
   assert.ok(manual, 'карточка «Ручная синхронизация» есть на странице')
 
-  // Блок стоит первым в панели — до «Хранилища».
+  // После редизайна «Обзор» открывается карточкой статуса, а ручные действия
+  // идут сразу под ней — до вкладки «Синхронизация» с «Хранилищем».
   const cards = manualNodes.filter((node) => typeof node.props?.className === 'string' && String(node.props.className).split(' ').includes('dshs-sync-card'))
   assert.ok(cards.length >= 5, `карточек на странице: ${cards.length}`)
-  assert.equal(cards[0], manual, 'блок ручного обмена — первый в панели')
+  const manualIndex = cards.indexOf(manual)
+  assert.ok(manualIndex > 0, 'блок ручного обмена найден среди карточек')
+  assert.equal(cards[manualIndex - 1].props.id, 'dshs-sync-status', 'непосредственно перед ручным блоком — карточка статуса синхронизации')
+  const storageIndex = cards.findIndex((node) => textOf(node).includes('Хранилище') && node.type === 'section')
+  assert.ok(manualIndex < storageIndex, 'ручной обмен идёт раньше «Хранилища»')
   // Объяснения шагов — ОДНА строка-легенда, а не три абзаца под кнопками:
   // подробности у каждой кнопки в title/aria-label.
   const manualText = textOf(manual)
   assert.match(manualText, /Синхронизировать — принять изменения с сервера и отправить свои/)
-  assert.match(manualText, /Отправить — ваши изменения уйдут на сервер \(pull-only проекты не отправляются\)/)
+  assert.match(manualText, /Отправить — ваши изменения уйдут на сервер/)
   assert.match(manualText, /Принять — забрать изменения с сервера/)
+  assert.match(manualText, /Проверить — только сравнить, ничего не менять/)
 
   const manualButtons = walk(manual).filter((node) => node.type === 'button')
   assert.deepEqual(
     manualButtons.map((button) => textOf(button).trim()),
-    ['Синхронизировать', 'Отправить', 'Принять'],
-    'три кнопки: полный обмен и два направления',
+    ['Синхронизировать', 'Отправить', 'Принять', 'Проверить'],
+    'четыре кнопки: полный обмен, два направления и проверка плана',
   )
   for (const button of manualButtons) {
     assert.equal(button.props.style.height, 36, 'кнопка блока — 36 px')
@@ -1460,17 +1466,24 @@ test('верхний блок «Ручная синхронизация»: тр�
     assert.equal(button.props.disabled, false, 'без операции кнопки активны')
   }
   assert.equal(manualButtons[0].props.title, 'Принять изменения с сервера и отправить свои')
-  assert.equal(manualButtons[1].props.title, 'Отправить разрешённые изменения; проект «только принимать» (pull-only) не отправляется')
+  assert.equal(manualButtons[1].props.title, 'Отправить разрешённые изменения; проект «только принимать» не отправляется')
   assert.equal(manualButtons[2].props.title, 'Забрать изменения с сервера')
+  assert.equal(manualButtons[3].props.title, 'Проверить, что есть в хранилище: только сравнить локальные сессии с зеркалом, ничего не менять')
+  for (const button of manualButtons) {
+    assert.equal(button.props['aria-label'], undefined, 'видимая подпись остаётся доступным именем, aria-label её не подменяет')
+  }
   // Ровно один primary в карточке.
   assert.equal(manualButtons[0].props.className, 'dshs-btn-primary', '«Синхронизировать» — primary')
   assert.equal(manualButtons[1].props.className, undefined, '«Отправить» — secondary')
   assert.equal(manualButtons[2].props.className, undefined, '«Принять» — secondary')
+  assert.equal(manualButtons[3].props.className, undefined, '«Проверить» — secondary')
   // Кнопки вызывают существующие действия: run(sync/push/pull).
   const onClickOf = (action) => manualButtons.find((button) => button.props['data-action'] === action).props.onClick
   assert.equal(typeof onClickOf('sync'), 'function')
   assert.equal(typeof onClickOf('push'), 'function')
   assert.equal(typeof onClickOf('pull'), 'function')
+  assert.equal(typeof onClickOf('plan'), 'function')
+  assert.equal(manualButtons.filter((button) => button.props['data-action'] === 'plan').length, 1, '«Проверить» помечена data-action=plan')
 })
 
 test('во время операции: disabled у всех, спиннер и «Синхронизация…/Отправляю…/Принимаю…»', () => {
@@ -1722,8 +1735,9 @@ test('P1-4: поле «Убирать пустые сессии через (ча
   assert.equal(clamp(-5), 0)
   assert.equal(clamp(12.9), 12)
   assert.equal(clamp(100000), 8760, 'не больше года')
-  assert.equal(exported.__test.storageDirtyOf({ blankQuarantineHours: 0 }, { blankQuarantineHours: 24 }), true, 'изменение поля делает карточку «грязной»')
-  assert.equal(exported.__test.storageDirtyOf({ blankQuarantineHours: 24 }, { blankQuarantineHours: 24 }), false)
+  assert.equal(exported.__test.automationDirtyOf({ blankQuarantineHours: 0 }, { blankQuarantineHours: 24 }), true, 'изменение поля делает карточку «Автоматизация и вложения» «грязной»')
+  assert.equal(exported.__test.automationDirtyOf({ blankQuarantineHours: 24 }, { blankQuarantineHours: 24 }), false)
+  assert.equal(exported.__test.storageDirtyOf({ blankQuarantineHours: 0 }, { blankQuarantineHours: 24 }), false, 'поле автоматизации не зажигает бейдж «Хранилища»')
   exported.__test.setHostState(readyState)
 })
 
@@ -1751,14 +1765,19 @@ test('A4: галка «Уведомлять об ошибках синхрони
   assert.equal(input.props.checked, false, 'notify=false — галка снята')
   assert.match(walk(automation).map(textOf).join('\n'), /[Оо]шибка синхронизации/, 'текст объясняет, что придёт')
 
-  // Изменение галки делает карточку «грязной» (общий механизм «Сохранить»).
-  assert.equal(exported.__test.storageDirtyOf({ alertsNotify: true }, { alerts: { notify: false } }), true)
-  assert.equal(exported.__test.storageDirtyOf({ alertsNotify: false }, { alerts: { notify: false } }), false)
-  assert.equal(exported.__test.storageDirtyOf({ alertsNotify: true }, {}), false, 'по умолчанию notify=true')
-  exported.__test.setDraft({ alertsNotify: true })
+  // Изменение галки делает «грязной» карточку «Автоматизация и вложения»,
+  // а «Хранилище» остаётся чистым (флаги разделены).
+  assert.equal(exported.__test.automationDirtyOf({ alertsNotify: true }, { alerts: { notify: false } }), true)
+  assert.equal(exported.__test.automationDirtyOf({ alertsNotify: false }, { alerts: { notify: false } }), false)
+  assert.equal(exported.__test.automationDirtyOf({ alertsNotify: true }, {}), false, 'по умолчанию notify=true')
+  assert.equal(exported.__test.storageDirtyOf({ alertsNotify: true }, { alerts: { notify: false } }), false, 'уведомления не относятся к «Хранилищу»')
+  const savedNotifyOff = { ...readyState.config, alerts: { enabled: true, notify: false } }
+  exported.__test.setDraft({ ...exported.__test.draftFromConfig(savedNotifyOff, readyState), alertsNotify: true })
   const withDraft = walk(resolveNode(main.component({})))
   const dirtyStorage = withDraft.find((node) => node.type === 'section' && textOf(node).includes('Хранилище'))
-  assert.ok(walk(dirtyStorage).some((node) => node.props?.className === 'dshs-save-badge'), 'бейдж «есть изменения»')
+  assert.equal(walk(dirtyStorage).some((node) => node.props?.className === 'dshs-save-badge'), false, 'на «Хранилище» бейджа нет')
+  const dirtyAutomation = withDraft.find((node) => node.type === 'section' && textOf(node).includes('Автоматизация и вложения'))
+  assert.ok(walk(dirtyAutomation).some((node) => node.props?.className === 'dshs-save-badge'), 'бейдж «есть изменения» на «Автоматизации и вложениях»')
   exported.__test.resetDraft()
   exported.__test.setHostState(readyState)
 })

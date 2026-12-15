@@ -459,7 +459,12 @@ test('D6: чистка резерва — dry-run показывает лишн�
     assert.equal(refused.code, 'confirm-required')
     assert.ok(existsSync(missingReplica))
 
-    const report = await applySecondaryPrune({ home: env.home, config: env.config, confirm: true, deviceId: 'device-prune' })
+    const needsExplicit = await applySecondaryPrune({ home: env.home, config: env.config, confirm: true, deviceId: 'device-prune' })
+    assert.equal(needsExplicit.ok, false)
+    assert.equal(needsExplicit.code, 'only-replica-required', 'единственные копии требуют отдельного allowOnlyCopy')
+    assert.ok(existsSync(orphanReplica), 'без allowOnlyCopy единственная копия не удалена')
+
+    const report = await applySecondaryPrune({ home: env.home, config: env.config, confirm: true, deviceId: 'device-prune', allowOnlyCopy: true })
     assert.equal(report.ok, true)
     assert.ok(report.removed >= 3)
     assert.ok(report.removedBytes > 0)
@@ -472,6 +477,31 @@ test('D6: чистка резерва — dry-run показывает лишн�
     const journal = await readDeleteJournal(env.home)
     assert.equal(journal[journal.length - 1].deviceId, 'device-prune')
     assert.equal(journal[journal.length - 1].action, 'secondary-prune')
+  } finally {
+    await dropEnvironment(env)
+  }
+})
+
+test('чистка резерва заблокирована, если зеркало недоступно (даже с confirm и allowOnlyCopy)', async () => {
+  const env = await makeEnvironment()
+  try {
+    const orphanId = `session-${randomUUID()}`
+    const orphanReplica = join(env.replicaCache, 'sessions', 'alpha', orphanId)
+    await writeCopy(orphanReplica, logBytes(env.projectDir, orphanId))
+    const brokenConfig = { ...env.config, repoDir: join(env.root, 'missing-mirror') }
+    const plan = await collectSecondaryPrunePlan({ home: env.home, config: brokenConfig })
+    assert.equal(plan.blocked, true, 'план помечен как опасный')
+    assert.match(plan.blockReason, /зеркало недоступно/)
+    const result = await applySecondaryPrune({
+      home: env.home,
+      config: brokenConfig,
+      confirm: true,
+      allowOnlyCopy: true,
+      deviceId: 'device-prune',
+    })
+    assert.equal(result.ok, false)
+    assert.equal(result.code, 'prune/blocked')
+    assert.ok(existsSync(orphanReplica), 'копия резерва не удалена при недоступном зеркале')
   } finally {
     await dropEnvironment(env)
   }

@@ -102,6 +102,8 @@ window.__ModuleLoader__.load({
 
       const publish = store.publish;
       hooks.onboarding = actions.onboarding;
+      // Состояние регистрации секции на странице плагина (для отладки/тестов).
+      let detailState = 'не зарегистрирована';
 
       // Состояние нужно и в панели, а не только на открытой странице плагина:
       // опрашиваем его сами, иначе строка в подвале всегда видит пустоту.
@@ -132,6 +134,12 @@ window.__ModuleLoader__.load({
       // Каркас страницы: секции-карточки, аккордеоны, шапка (shell.mjs).
       const shell = makeShell({ h, React, S, t, refresh: actions.refresh, CollapsedItem, labels });
 
+      // Взаимные ссылки: карточке нужен блок конфликтов из sections.mjs, а
+      // странице — сама карточка. Форвардеры разрешают ссылку в момент рендера.
+      let SyncCardImpl = null;
+      const SyncCardSlot = (props) => (SyncCardImpl ? h(SyncCardImpl, props) : null);
+      const ConflictsSlot = (props) => h(sections.ConflictsSection, props);
+
       // Карточка синхронизации, онбординг и строка подвала живут в
       // sync-card.mjs: фабрика получает React/h, стили и компоненты apply(ctx).
       const { SyncCard, ReserveProgress } = makeSyncCard({
@@ -157,6 +165,7 @@ window.__ModuleLoader__.load({
         SaveRow: shell.SaveRow,
         SectionAccordion: shell.SectionAccordion,
         SyncProgress: shell.SyncProgress,
+        ConflictsSection: ConflictsSlot,
         t,
         publish,
         refresh: actions.refresh,
@@ -187,13 +196,16 @@ window.__ModuleLoader__.load({
         runPlan: actions.runPlan,
         cancelRun: actions.cancelRun,
         resolveConflict: actions.resolveConflict,
-        SyncCard,
+        publish,
+        refresh: actions.refresh,
+        SyncCard: SyncCardSlot,
         SyncPageHeader: shell.SyncPageHeader,
         ProgressRow: shell.ProgressRow,
         BrowserSettingsBridge: profile.BrowserSettingsBridge,
         SessionRulesDialogHost: rules.SessionRulesDialogHost,
         labels,
       });
+      SyncCardImpl = SyncCard;
       const { SyncPanel, SyncSidebarIcon, SyncHeaderBadge, DetailSection, SyncFooterActions } = sections;
       const { ErrorBoundary } = shell;
       const { SessionSyncIndicator } = sessions;

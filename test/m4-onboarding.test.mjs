@@ -641,15 +641,24 @@ const titleOf = (node) => {
   return heading === undefined ? '' : textOf(heading).trim()
 }
 
-/** Контракт «Основное» (1.1.34): две видимые карточки + два аккордеона. */
+/** Контракт страницы после редизайна: пять вкладок и их панели. */
 function assertM3Cards(main) {
   const tree = resolveNode(main.component({}))
-  const { children } = pageSections(tree)
-  const cards = children.filter((child) => child.type === 'section' && classNameOf(child).includes('dshs-sync-card'))
-  const accordions = children.filter((child) => child.type === 'section' && classNameOf(child).includes('dshs-accordion'))
-  assert.deepEqual(cards.map(titleOf), ['Ручная синхронизация', 'Хранилище'], 'в «Основном» две карточки')
-  assert.equal(accordions.length, 2, 'аккордеоны «Дополнительно» и «Опасная зона» на месте')
-  return { tree, cards, accordions }
+  const nodes = walk(tree)
+  const tablist = nodes.find((node) => node.props?.role === 'tablist')
+  assert.ok(tablist, 'шапка вкладок role=tablist на месте')
+  const tabs = walk(tablist).filter((node) => node.props?.role === 'tab')
+  assert.deepEqual(tabs.map((tab) => textOf(tab).trim()), ['Обзор', 'Синхронизация', 'Сессии', 'Ещё', 'Опасная зона'], 'пять вкладок в порядке')
+  assert.equal(tabs[0].props['aria-selected'], 'true', 'по умолчанию активен «Обзор»')
+  assert.equal(tabs.slice(1).every((tab) => tab.props['aria-selected'] === 'false'), true)
+  const panels = nodes.filter((node) => node.props?.role === 'tabpanel')
+  assert.equal(panels.length, 5, 'пять панелей смонтированы')
+  assert.equal(panels.filter((panel) => panel.props.hidden === false).length, 1, 'видима ровно одна панель')
+  assert.equal(panels.find((panel) => panel.props.hidden === false).props.id, 'dshs-panel-overview')
+  const sessionsPanel = panels.find((panel) => panel.props.id === 'dshs-panel-sessions')
+  assert.ok(sessionsPanel, 'панель «Сессии» найдена')
+  assert.ok(walk(sessionsPanel).some((node) => node.type === 'section' && titleOf(node) === 'Сессии и режим'), '«Сессии и режим» — в своей вкладке')
+  return { tree, tabs, panels }
 }
 
 function findChip(tree) {
@@ -735,7 +744,7 @@ test('client: карточка онбординга — шаги с бейджа
   const nodes = walk(tree)
 
   // Карточка «Это новое устройство» появилась после карточки «Сессии и режим».
-  const card = pageSections(tree).children.find((child) => titleOf(child) === 'Это новое устройство')
+  const card = walk(tree).find((child) => child.type === 'section' && titleOf(child) === 'Это новое устройство')
   assert.ok(card, 'карточка онбординга отрисована')
   assert.match(textOf(card), /готово 1 из 3/)
 
@@ -853,7 +862,7 @@ test('client: без отчёта карточка предлагает «Про
   exported.__test.setOnboardingOpen(true)
   const tree = resolveNode(main.component({}))
   const nodes = walk(tree)
-  const card = pageSections(tree).children.find((child) => titleOf(child) === 'Это новое устройство')
+  const card = walk(tree).find((child) => child.type === 'section' && titleOf(child) === 'Это новое устройство')
   assert.ok(card, 'карточка отрисована даже без отчёта')
   assert.match(textOf(card), /Шаги ещё не загружены/)
   assert.ok(walk(card).some((node) => node.type === 'button' && textOf(node).includes('Проверить')))

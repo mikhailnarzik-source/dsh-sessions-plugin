@@ -818,6 +818,9 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
                           className: 'dshs-group-toggle',
                           'data-open': row.expanded ? 'true' : 'false',
                           'aria-expanded': row.expanded ? 'true' : 'false',
+                          'aria-label': row.expanded
+                            ? `Свернуть субагентов: ${childrenCount}`
+                            : `Развернуть субагентов: ${childrenCount}`,
                           title: row.expanded
                             ? `Свернуть субагентов: ${childrenCount}`
                             : `Развернуть субагентов: ${childrenCount}`,
@@ -834,13 +837,14 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
                     type: 'checkbox',
                     checked: selected.has(session.id),
                     onChange: () => toggleSelected(session.id),
+                    'aria-label': `Выбрать сессию «${label.id}»`,
                     style: { margin: 0, flex: '0 0 auto', accentColor: 'var(--dsw-alias-brand-primary, #4a7dcc)' },
                   }),
                   // Индикатор по макету: облако/монитор, полоса и подсказка.
                   h(SessionSyncIndicator, { key: 'ind', sessionId: session.id, session }),
                   h(
                     'span',
-                    { style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flex: '1 1 auto' } },
+                    { style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flex: '1 1 180px' } },
                     h('span', { style: { fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, label.id),
                     h(
                       'span',

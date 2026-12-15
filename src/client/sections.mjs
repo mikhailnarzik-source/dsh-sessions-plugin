@@ -7,8 +7,7 @@
  * store и компоненты из shell/sync-card/rules/profile приходят аргументами.
  * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
  */
-import { post, explain, TIMEOUT_RUN_MS } from './api.mjs';
-import { STATE_PATH, RUN_PATH } from './constants.mjs';
+import { post, explain } from './api.mjs';
 import { shortSessionId } from './format.mjs';
 import { makeFooterSync } from './footer-sync.mjs';
 
@@ -67,7 +66,7 @@ export function conflictResolutionLabel(resolution) {
  * Фабрика страницы и слоёв: экран пункта панели, секция на странице плагина,
  * всплывающие карточки и окно обновления.
  */
-export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, runPlan, cancelRun, resolveConflict, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost, labels }) {
+export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, runPlan, cancelRun, resolveConflict, refresh, publish, SyncCard, SyncPageHeader, ProgressRow, BrowserSettingsBridge, SessionRulesDialogHost, labels }) {
       // Кнопки ручного обмена в подвале левой панели: тот же store и те же
       // действия, что у карточки «Ручная синхронизация», поэтому busy и итог
       // совпадают в обоих местах.
@@ -225,7 +224,6 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
         return h(
           'div',
           { className: 'dshs-detail', style: { ...S.container, gap: 12 } },
-          h(ConflictsSection, { conflicts: state?.data?.conflicts ?? null }),
           h(SyncCard, { view: null }),
         )
       }
@@ -235,61 +233,28 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
        * настройки. При открытии запускает синхронизацию (если давно не было
        * запуска) и показывает результат крупной лампочкой.
        */
+      /**
+       * Экран пункта «Синхронизация» в левой панели.
+       *
+       * При открытии только перечитывает состояние (read-only): никаких
+       * неожиданных сетевых запусков синхронизации. Статус, ручные действия,
+       * конфликты и внимание живут во вкладках карточки («Обзор» по умолчанию).
+       */
       function SyncPanel() {
-        const [phase, setPhase] = React.useState('idle');
-        const [text, setText] = React.useState('');
-        const [detail, setDetail] = React.useState('');
-
-        const run = async () => {
-          setPhase('busy');
-          setText('Синхронизация сессий…');
-          try {
-            const result = await post(RUN_PATH, { action: 'sync' }, { timeoutMs: TIMEOUT_RUN_MS });
-            if (result?.ok === true) {
-              setPhase('ok');
-              setText('Сессии синхронизированы');
-              setDetail(result.message ?? '');
-            } else {
-              setPhase('error');
-              setText('Не удалось синхронизировать');
-              setDetail(result?.message ?? '');
-            }
-          } catch (error) {
-            setPhase('error');
-            setText('Не удалось синхронизировать');
-            setDetail(explain(error));
-          }
-        };
+        const pageState = useSnapshot();
 
         React.useEffect(() => {
-          (async () => {
-            try {
-              const state = await post(STATE_PATH, {});
-              const lastAt = state?.lastRun?.at ? Date.parse(state.lastRun.at) : 0;
-              const fresh = Number.isFinite(lastAt) && Date.now() - lastAt < 60_000;
-              if (!fresh) {
-                await run();
-                return;
-              }
-              setPhase(state.lastRun.ok === true ? 'ok' : 'error');
-              setText(state.lastRun.ok === true ? 'Сессии синхронизированы' : 'Последняя синхронизация не удалась');
-              setDetail(state.lastRun.message ?? '');
-            } catch {
-              await run();
-            }
-          })();
+          // Только чтение: обновляем снимок состояния, ничего не запускаем.
+          if (typeof refresh === 'function') void refresh();
         }, []);
 
-        const color = phase === 'ok'
-          ? 'var(--dsw-alias-state-success-primary, #2f9e44)'
-          : phase === 'error'
-            ? 'var(--dsw-alias-state-error-primary, #d1242f)'
-            : 'rgba(128,128,128,0.45)';
-        const pageState = useSnapshot();
-        // P2: метрики за 24 ч и предупреждение об алерте (серия ошибок /
-        // низкий success rate). Только отображение: пишет алерт host-часть.
-        const metrics = pageState?.data?.metrics;
-        const metricsAlert = metrics?.alert ?? metrics?.pendingAlert ?? null;
+        /**
+         * Клик по чипу конфликтов/алерту в шапке: переключаемся на «Обзор»
+         * и просим карточку сфокусировать нужный блок.
+         */
+        const focusOverview = (target) => {
+          if (typeof publish === 'function') publish({ syncTab: 'overview', syncFocus: target });
+        };
 
         // Страница целиком: центрированный контейнер до 960 px, симметричные
         // поля по краям (на узком экране 16 px — в классе .dshs-sync-page).
@@ -299,43 +264,13 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
           h(
             'div',
             { className: 'dshs-sync-container', style: S.container },
-            h(SyncPageHeader, { data: pageState?.data ?? null, loading: pageState?.loading !== false }),
-            // Результат автозапуска при открытии страницы: светофор и «Синхронизировать снова».
-            h(
-              'div',
-              { className: 'dshs-sync-status', style: S.statusPanel },
-              h(
-                'div',
-                { style: S.statusRow },
-                h('span', { style: { width: 12, height: 12, borderRadius: 6, background: color, flex: '0 0 auto' } }),
-                h('span', null, text || t('statusIdle')),
-              ),
-              detail ? h('span', { style: S.hint }, detail) : null,
-              metricsAlert
-                ? h(
-                  'span',
-                  {
-                    className: 'dshs-sync-alert',
-                    style: { ...S.hint, color: 'var(--dsw-alias-state-warn-primary, #e8590c)' },
-                    title: `${metricsAlert.message}${metricsAlert.hint ? ` — ${metricsAlert.hint}` : ''}`,
-                  },
-                  `${t('metricsAlert')}: ${metricsAlert.message}${metricsAlert.hint ? ` — ${metricsAlert.hint}` : ''}`,
-                )
-                : null,
-              metrics?.line
-                ? h('span', { className: 'dshs-sync-metrics', style: S.hint }, metrics.line)
-                : null,
-              // Автосинхронизация — одна строка: подробности в карточке
-              // «Ручная синхронизация» и в «Дополнительно» (состояние машины).
-              h(
-                'span',
-                { style: S.hint },
-                'Автосинхронизация: приём при старте и раз в 15 минут, отправка при изменениях.',
-              ),
-            ),
+            h(SyncPageHeader, {
+              data: pageState?.data ?? null,
+              loading: pageState?.loading !== false,
+              onConflictClick: () => focusOverview('conflicts'),
+              onAlertClick: () => focusOverview('alert'),
+            }),
             h(SyncCard, { view: null }),
-            // Центр конфликтов: блок появляется только при открытых конфликтах.
-            h(ConflictsSection, { conflicts: pageState?.data?.conflicts ?? null }),
             // Браузерная настройка dsh-polish.enabled не видна host-части:
             // панель отдаёт её наверх и забирает очередь после приёма профиля.
             // Состав левой панели (panelVisibility) не синхронизируется.
@@ -344,9 +279,13 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
         );
       }
 
-      /** Окно после обновления: показывает, что версия сменилась и всё работает. */
+      /**
+       * Окно после обновления: role=dialog, aria-modal, Escape закрывает,
+       * фокус входит в окно, зациклен по Tab и возвращается после закрытия.
+       */
       function UpdateDialog({ from, version }) {
         const [closed, setClosed] = React.useState(false);
+        const dialogRef = React.useRef(null);
         const storageKey = `dsh-sessions-updated-${version}`;
 
         React.useEffect(() => {
@@ -357,7 +296,7 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
           }
         }, [storageKey]);
 
-        if (closed || !version) return null;
+        const open = !closed && Boolean(version);
 
         const done = () => {
           setClosed(true);
@@ -370,6 +309,50 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
           void post('/api/dsh-sync/ack-update', { version }).catch(() => {});
         };
 
+        React.useEffect(() => {
+          if (!open) return undefined;
+          const previous = typeof document !== 'undefined' ? document.activeElement : null;
+          const focusTimer = setTimeout(() => {
+            try { dialogRef.current?.focus?.({ preventScroll: true }); } catch { /* не критично */ }
+          }, 0);
+          const onKeyDown = (event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              done();
+              return;
+            }
+            if (event.key !== 'Tab') return;
+            const node = dialogRef.current;
+            if (!node || typeof node.querySelectorAll !== 'function') return;
+            const items = [...node.querySelectorAll('button:not(:disabled), input:not(:disabled), a[href], [tabindex="0"]')];
+            if (items.length === 0) {
+              event.preventDefault();
+              node.focus?.();
+              return;
+            }
+            const first = items[0];
+            const last = items[items.length - 1];
+            const active = document.activeElement;
+            if (event.shiftKey && (active === first || active === node)) {
+              event.preventDefault();
+              last.focus?.();
+            } else if (!event.shiftKey && active === last) {
+              event.preventDefault();
+              first.focus?.();
+            }
+          };
+          document.addEventListener('keydown', onKeyDown, true);
+          return () => {
+            clearTimeout(focusTimer);
+            document.removeEventListener('keydown', onKeyDown, true);
+            try {
+              if (previous && previous.isConnected !== false && typeof previous.focus === 'function') previous.focus({ preventScroll: true });
+            } catch { /* не критично */ }
+          };
+        }, [open]);
+
+        if (!open) return null;
+
         const row = (label) =>
           h(
             'div',
@@ -377,6 +360,7 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
             h(
               'span',
               {
+                'aria-hidden': 'true',
                 style: {
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -398,12 +382,15 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
         const overlay = h(
           'div',
           {
+            role: 'presentation',
             style: {
               position: 'fixed',
               inset: 0,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              padding: 12,
+              boxSizing: 'border-box',
               background: 'rgba(0,0,0,0.45)',
               zIndex: 80,
             },
@@ -412,10 +399,18 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
           h(
             'div',
             {
+              ref: dialogRef,
+              role: 'dialog',
+              'aria-modal': 'true',
+              'aria-labelledby': 'dshs-update-dialog-title',
+              'aria-describedby': 'dshs-update-dialog-desc',
+              tabIndex: -1,
               onClick: (event) => event.stopPropagation(),
               style: {
                 width: '100%',
                 maxWidth: 420,
+                maxHeight: 'calc(100vh - 24px)',
+                overflowY: 'auto',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 14,
@@ -426,10 +421,11 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
                 color: 'var(--dsw-alias-label-primary, inherit)',
                 boxShadow: '0 18px 50px rgba(0,0,0,0.45)',
                 boxSizing: 'border-box',
+                outline: 'none',
               },
             },
-            h('div', { style: { fontSize: 15, fontWeight: 600 } }, 'Обновление dsh-sessions'),
-            h('div', { style: { fontSize: 13, opacity: 0.8 } }, `Версия ${from} → ${version}`),
+            h('div', { id: 'dshs-update-dialog-title', style: { fontSize: 15, fontWeight: 600 } }, 'Обновление dsh-sessions'),
+            h('div', { id: 'dshs-update-dialog-desc', style: { fontSize: 13, opacity: 0.8 } }, `Версия ${from} → ${version}`),
             h(
               'div',
               {
@@ -453,6 +449,7 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
                 'button',
                 {
                   type: 'button',
+                  'data-modal-autofocus': 'true',
                   onClick: done,
                   style: { ...S.primary },
                 },
@@ -521,6 +518,10 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
         const toasts = h(
           'div',
           {
+            className: 'dshs-sync-toasts',
+            role: 'status',
+            'aria-live': 'polite',
+            'aria-atomic': 'false',
             style: {
               position: 'fixed',
               right: 16,
@@ -537,6 +538,8 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
               'div',
               {
                 key: item.id,
+                role: 'status',
+                'aria-live': 'polite',
                 style: {
                   background: 'var(--dsh-surface-strong, #1f2430)',
                   color: '#fff',
@@ -575,64 +578,122 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
        * карточка с двумя хранилищами. Висит отдельным слоем, поэтому ничего
        * не перекрывает в обычном состоянии.
        */
+      /**
+       * Плашка состояния в основном окне: кнопка с role=button, aria-expanded,
+       * открывается кликом/Enter/Space, закрывается Escape и кликом снаружи.
+       * Всплывающая карточка интерактивна (pointer-events:auto) и не шире окна.
+       */
       function SyncHeaderBadge() {
         const state = useSnapshot();
         const data = state.data;
         const ready = data !== null && data !== undefined;
-
         const ref = React.useRef(null);
         const [anchor, setAnchor] = React.useState(null);
+        const isOpen = anchor !== null;
 
+        const lastFailed = ready && data.lastRun?.ok === false;
         const pending = ready && data.pending === true;
         const percent = ready ? data.backup?.percent : undefined;
-        const color = !ready ? 'rgba(128,128,128,0.7)' : pending ? '#e8590c' : '#2f9e44';
+        const color = !ready
+          ? 'rgba(128,128,128,0.7)'
+          : lastFailed
+            ? 'var(--dsw-alias-state-error-primary, #d1242f)'
+            : pending
+              ? '#e8590c'
+              : '#2f9e44';
         const caption = !ready
           ? 'синхронизация'
-          : typeof percent === 'number'
-            ? `резерв ${percent}%`
-            : pending
-              ? 'есть изменения'
-              : 'синхронизировано';
+          : lastFailed
+            ? 'ошибка синхронизации'
+            : typeof percent === 'number'
+              ? `резерв ${percent}%`
+              : pending
+                ? 'есть изменения'
+                : 'синхронизировано';
 
-        const open = () => {
+        const close = () => setAnchor(null);
+        const toggle = () => {
+          if (isOpen) {
+            close();
+            return;
+          }
           const rect = ref.current?.getBoundingClientRect?.();
           if (rect !== undefined && rect !== null) {
             setAnchor({ left: rect.left, top: rect.top, width: rect.width });
+          } else {
+            setAnchor({ left: 8, top: 40, width: 0 });
           }
         };
-        const close = () => setAnchor(null);
+
+        React.useEffect(() => {
+          if (!isOpen || typeof document === 'undefined') return undefined;
+          const onPointerDown = (event) => {
+            const target = event?.target;
+            if (ref.current && typeof ref.current.contains === 'function' && ref.current.contains(target)) return;
+            if (target && typeof target.closest === 'function' && target.closest('[data-dshs-popover]')) return;
+            close();
+          };
+          const onKeyDown = (event) => {
+            if (event?.key !== 'Escape') return;
+            event.preventDefault?.();
+            close();
+            try { ref.current?.focus?.({ preventScroll: true }); } catch { /* не критично */ }
+          };
+          document.addEventListener('mousedown', onPointerDown, true);
+          document.addEventListener('keydown', onKeyDown, true);
+          return () => {
+            document.removeEventListener('mousedown', onPointerDown, true);
+            document.removeEventListener('keydown', onKeyDown, true);
+          };
+        }, [isOpen]);
 
         return h(
-          'span',
+          'button',
           {
             ref,
-            onMouseEnter: open,
-            onMouseLeave: close,
-            onFocus: open,
-            onBlur: close,
-            tabIndex: 0,
+            type: 'button',
+            role: 'button',
+            className: 'dshs-sync-badge',
+            'aria-haspopup': 'dialog',
+            'aria-expanded': isOpen ? 'true' : 'false',
+            'aria-label': `Синхронизация: ${caption}`,
+            'data-state': !ready ? 'idle' : lastFailed ? 'error' : pending ? 'pending' : 'ok',
             title: ready ? undefined : 'Состояние синхронизации загружается',
+            onClick: toggle,
+            onKeyDown: (event) => {
+              if (event?.key === 'Escape') {
+                close();
+                return;
+              }
+              if (event?.key === 'Enter' || event?.key === ' ' || event?.key === 'Spacebar') {
+                event.preventDefault?.();
+                toggle();
+              }
+            },
             style: {
               display: 'inline-flex',
               alignItems: 'center',
               gap: 6,
-              height: 22,
-              padding: '0 8px',
-              borderRadius: 11,
+              height: 24,
+              padding: '0 9px',
+              borderRadius: 8,
               border: '1px solid rgba(128,128,128,0.28)',
               background: 'rgba(128,128,128,0.08)',
+              font: 'inherit',
               fontSize: 11.5,
               color: 'inherit',
               whiteSpace: 'nowrap',
               userSelect: 'none',
-              cursor: 'default',
-              outline: 'none',
+              cursor: 'pointer',
+              minWidth: 0,
+              maxWidth: '100%',
             },
           },
           h('span', {
+            'aria-hidden': 'true',
             style: { width: 7, height: 7, borderRadius: 4, background: color, flex: '0 0 auto' },
           }),
-          h('span', { style: { opacity: 0.85 } }, caption),
+          h('span', { style: { opacity: 0.85, overflow: 'hidden', textOverflow: 'ellipsis' } }, caption),
           anchor !== null ? h(SyncPopover, { anchor, data }) : null,
         );
       }
@@ -649,6 +710,9 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
         const hasSecondary = typeof secondaryBackend === 'string' && secondaryBackend !== 'none';
 
         const primaryPercent = status && status.local > 0 ? (status.mirror / status.local) * 100 : 100;
+        const viewportWidth = typeof window !== 'undefined' && Number.isFinite(Number(window.innerWidth)) ? Number(window.innerWidth) : 320;
+        const viewportHeight = typeof window !== 'undefined' && Number.isFinite(Number(window.innerHeight)) ? Number(window.innerHeight) : 640;
+        const popoverWidth = Math.min(280, Math.max(160, viewportWidth - 16));
 
         const rows = [
           h(ProgressRow, {
@@ -676,22 +740,28 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
         const card = h(
           'div',
           {
+            'data-dshs-popover': 'true',
+            role: 'dialog',
+            'aria-label': 'Состояние синхронизации',
+            className: 'dshs-sync-popover',
             style: {
               position: 'fixed',
-              left: Math.max(8, Math.min(anchor.left, window.innerWidth - 300)),
-              bottom: window.innerHeight - anchor.top + 8,
-              width: 280,
+              left: Math.max(8, Math.min(Number(anchor?.left ?? 8), viewportWidth - popoverWidth - 8)),
+              bottom: Math.max(8, viewportHeight - Number(anchor?.top ?? 40) + 8),
+              width: 'min(280px, calc(100vw - 16px))',
+              maxWidth: 'calc(100vw - 16px)',
               display: 'flex',
               flexDirection: 'column',
               gap: 12,
               padding: '12px 14px',
+              boxSizing: 'border-box',
               borderRadius: 12,
               border: '1px solid rgba(128,128,128,0.3)',
               background: 'var(--dsw-alias-bg-base, #22242a)',
               color: 'var(--dsw-alias-label-primary, inherit)',
               boxShadow: '0 12px 32px rgba(0,0,0,0.35)',
               zIndex: 2147483000,
-              pointerEvents: 'none',
+              pointerEvents: 'auto',
             },
           },
           h('span', { style: { fontSize: 12.5, fontWeight: 600 } }, 'Синхронизация'),

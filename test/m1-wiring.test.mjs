@@ -594,7 +594,7 @@ test('client: седьмая корзина «Дубли», кнопка «На�
   let text = nodes.map(textOf).join('\n')
   assert.ok(nodes.some(node => textOf(node).includes('Дубли')), 'корзина «Дубли» в плане')
   assert.match(text, /Группы дублей/, 'группы дублей в плане')
-  assert.match(text, /канонические помечены «=»/, 'подпись групп дублей')
+  assert.match(text, /основные копии помечены «=»/, 'подпись групп дублей')
   assert.ok(nodes.some(node => node.type === 'button' && textOf(node).trim() === 'Найти дубли'), 'кнопка «Найти дубли»')
 
   // Отчёт «Найти дубли»: карточка с группами и подтверждением действия.
@@ -620,7 +620,7 @@ test('client: седьмая корзина «Дубли», кнопка «На�
   nodes = walk(resolveNode(main.component({})))
   text = nodes.map(textOf).join('\n')
   assert.match(text, /Найдено лишних копий: 1/, 'итог поиска виден')
-  assert.match(text, /= каноническая session-canonical-1/, 'каноническая копия помечена')
+  assert.match(text, /= основная session-canonical-1/, 'основная копия помечена')
   assert.match(text, /− лишняя session-loser-1/, 'лишняя копия помечена')
   assert.ok(nodes.some(node => node.type === 'button' && /Убрать дубли в карантин \(1\)/.test(textOf(node))), 'действие карантина')
   assert.ok(injectedStyles.some(css => String(css).includes('.dshs-duplicates-group')), 'стили групп дублей внедрены')

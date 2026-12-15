@@ -196,7 +196,7 @@ const textOf = (node) => {
 
 const classNameOf = (node) => String(node?.props?.className ?? '')
 
-/** Прямые дети `.dshs-sync-sections`: 4 карточки + 2 аккордеона. */
+/** Корень страницы настроек и его прямые дети (шапка вкладок + панели). */
 function pageSections(tree) {
   const nodes = walk(tree)
   const root = nodes.find((node) => classNameOf(node).includes('dshs-sync-sections'))
@@ -213,66 +213,105 @@ const buttonTexts = (node) => walk(node)
   .filter((child) => child.type === 'button')
   .map((child) => textOf(child).trim())
 
-// --- 1. Основное + 2 свёрнутых аккордеона ---------------------------------
+/** Панель вкладки по её id (`dshs-panel-<id>`). */
+const panelOf = (tree, id) => {
+  const nodes = walk(tree)
+  const panel = nodes.find((node) => node.props?.id === `dshs-panel-${id}`)
+  assert.ok(panel, `панель вкладки «${id}» найдена`)
+  return panel
+}
 
-test('страница настроек: в «Основном» только ручные действия и «Хранилище», остальное — в аккордеонах', () => {
+// --- 1. Пять вкладок: разметка, aria и состав панелей ----------------------
+
+test('страница настроек: пять вкладок с role=tablist/tab/tabpanel, активен «Обзор»', () => {
   const { main } = renderClient()
   const tree = resolveNode(main.component({}))
-  const { children } = pageSections(tree)
-  const cards = children.filter((child) => child.type === 'section' && classNameOf(child).includes('dshs-sync-card'))
-  const accordions = children.filter((child) => child.type === 'section' && classNameOf(child).includes('dshs-accordion'))
+  const nodes = walk(tree)
 
-  // 1.1.34: перегруз убран — видимы только «Ручная синхронизация» и
-  // «Хранилище» (тип, remote, путь/ID проекта, «Сохранить»). Всё остальное
-  // живёт в свёрнутом «Дополнительно», чтобы страница открывалась короткой.
-  assert.deepEqual(cards.map(titleOf), ['Ручная синхронизация', 'Хранилище'], 'в «Основном» две карточки')
-  const basicLabel = children.find((child) => classNameOf(child) === 'dshs-group-label')
-  assert.ok(basicLabel, 'метка группы «Основное» есть')
-  assert.equal(textOf(basicLabel).trim(), 'Основное')
-  assert.equal(accordions.length, 2, 'два аккордеона: «Дополнительно» и «Опасная зона»')
-  assert.deepEqual(accordions.map(titleOf), ['Дополнительно', 'Опасная зона'])
-
-  // «Дополнительно» свёрнуто, без красного акцента.
-  const extra = accordions[0]
-  assert.equal(extra.props['data-open'], 'false', '«Дополнительно» свёрнуто по умолчанию')
-  const extraHead = walk(extra).find((node) => classNameOf(node).includes('dshs-accordion-head'))
-  assert.equal(extraHead.props['aria-expanded'], 'false', 'кнопка-шапка сообщает о свёрнутости')
-  const extraBody = walk(extra).find((node) => classNameOf(node).includes('dshs-accordion-body'))
-  assert.equal(extraBody.props.style.display, 'none', 'содержимое скрыто, но остаётся в дереве')
-  assert.doesNotMatch(classNameOf(extra), /danger/, 'обычный аккордеон без красного акцента')
-
-  // «Опасная зона» свёрнута и выделена красным.
-  const danger = accordions[1]
-  assert.equal(danger.props['data-open'], 'false', 'опасная зона свёрнута')
-  assert.match(classNameOf(danger), /dshs-accordion-danger/, 'у опасной зоны красный акцент')
-  assert.equal(danger.props['data-danger'], 'true')
-  const dangerBody = walk(danger).find((node) => classNameOf(node).includes('dshs-accordion-body'))
-  assert.equal(dangerBody.props.style.display, 'none')
-
-  // Внутри «Дополнительно» — рабочие карточки: автоматизация, план, сессии,
-  // резерв, проверка окружения, профиль, обслуживание.
-  for (const title of ['Автоматизация и вложения', 'План и синхронизация', 'Сессии и режим', 'Резервный канал', 'Проверка окружения', 'Профиль', 'Обслуживание']) {
-    assert.ok(
-      walk(extra).some((node) => node.type === 'h2' && textOf(node).trim() === title),
-      `карточка «${title}» — в «Дополнительно»`,
-    )
+  // Шапка вкладок: role=tablist и ровно пять role=tab в заданном порядке.
+  const tablist = nodes.find((node) => node.props?.role === 'tablist')
+  assert.ok(tablist, 'шапка вкладок role=tablist найдена')
+  assert.equal(tablist.props['aria-label'], 'Разделы синхронизации')
+  const tabs = walk(tablist).filter((node) => node.props?.role === 'tab')
+  assert.deepEqual(tabs.map((tab) => textOf(tab).trim()), ['Обзор', 'Синхронизация', 'Сессии', 'Ещё', 'Опасная зона'])
+  assert.deepEqual(tabs.map((tab) => tab.props['data-tab']), ['overview', 'sync', 'sessions', 'more', 'danger'])
+  for (const tab of tabs) {
+    assert.equal(tab.type, 'button')
+    assert.ok(tab.props.id, 'у вкладки есть id для aria-labelledby')
+    assert.ok(tab.props['aria-controls'], 'у вкладки есть aria-controls')
+    assert.equal(typeof tab.props.onClick, 'function', 'клик по вкладке обрабатывается')
+    assert.equal(typeof tab.props.onKeyDown, 'function', 'клавиатура вкладки обрабатывается')
   }
-  assert.ok(walk(danger).some((node) => node.type === 'h2' && textOf(node).trim() === 'Удалённые'), 'удалённые — в «Опасной зоне»')
+
+  // По умолчанию активен «Обзор»; остальные вкладки не выбраны.
+  assert.equal(tabs[0].props['aria-selected'], 'true')
+  assert.equal(tabs[0].props.tabIndex, 0)
+  assert.match(classNameOf(tabs[0]), /dshs-tab-active/)
+  for (const tab of tabs.slice(1)) {
+    assert.equal(tab.props['aria-selected'], 'false')
+    assert.equal(tab.props.tabIndex, -1)
+  }
+
+  // Все пять панелей смонтированы; неактивные — hidden + display:none.
+  const panels = nodes.filter((node) => node.props?.role === 'tabpanel')
+  assert.equal(panels.length, 5, 'пять панелей вкладок')
+  assert.deepEqual(panels.map((panel) => panel.props.id), tabs.map((tab) => tab.props['aria-controls']), 'aria-controls ведёт к своим панелям')
+  assert.deepEqual(panels.map((panel) => panel.props['aria-labelledby']), tabs.map((tab) => tab.props.id), 'aria-labelledby ведёт к своим вкладкам')
+  const overview = panelOf(tree, 'overview')
+  assert.equal(overview.props.hidden, false, '«Обзор» видим по умолчанию')
+  assert.notEqual(overview.props.style.display, 'none')
+  for (const id of ['sync', 'sessions', 'more', 'danger']) {
+    const panel = panelOf(tree, id)
+    assert.equal(panel.props.hidden, true, `панель «${id}» скрыта по умолчанию`)
+    assert.equal(panel.props.style.display, 'none', `панель «${id}» — display:none`)
+  }
+  // «Опасная зона» остаётся визуально красной вкладкой.
+  assert.match(classNameOf(tabs[4]), /dshs-tab-danger/)
+  assert.match(classNameOf(panelOf(tree, 'danger')), /dshs-danger-panel/)
+
+  // «Обзор»: статус синхронизации, ручные действия, конфликты/внимание.
+  const overviewTitles = walk(overview)
+    .filter((node) => node.type === 'h2')
+    .map((node) => textOf(node).trim())
+  assert.ok(overviewTitles.includes('Состояние синхронизации'), 'карточка статуса — в «Обзоре»')
+  assert.ok(overviewTitles.includes('Ручная синхронизация'), 'ручные действия — в «Обзоре»')
+
+  // «Синхронизация»: Хранилище → .dshs-sync-actions → Резерв → План → Автоматизация.
+  const syncPanel = panelOf(tree, 'sync')
+  const syncTitles = walk(syncPanel)
+    .filter((node) => node.type === 'h2')
+    .map((node) => textOf(node).trim())
+  for (const title of ['Хранилище', 'Резервный канал', 'План и синхронизация', 'Автоматизация и вложения']) {
+    assert.ok(syncTitles.includes(title), `карточка «${title}» — во вкладке «Синхронизация»`)
+  }
+  assert.ok(syncTitles.indexOf('Хранилище') < syncTitles.indexOf('Резервный канал'), 'Хранилище выше резерва')
+  assert.ok(syncTitles.indexOf('Резервный канал') < syncTitles.indexOf('План и синхронизация'), 'резерв выше плана')
+  assert.ok(syncTitles.indexOf('План и синхронизация') < syncTitles.indexOf('Автоматизация и вложения'), 'план выше автоматизации')
+  const actions = walk(syncPanel).find((node) => classNameOf(node) === 'dshs-sync-actions')
+  assert.ok(actions, 'блок .dshs-sync-actions на месте')
+  assert.deepEqual(walk(actions).filter((node) => node.type === 'button').map((node) => textOf(node).trim()), ['Создать репозиторий', 'Диагностика'])
+
+  // «Сессии», «Ещё», «Опасная зона»: свои карточки в своих панелях.
+  const sessionsPanel = panelOf(tree, 'sessions')
+  assert.ok(walk(sessionsPanel).some((node) => node.type === 'h2' && textOf(node).trim() === 'Сессии и режим'), '«Сессии и режим» — во вкладке «Сессии»')
+  const morePanel = panelOf(tree, 'more')
+  const moreTitles = walk(morePanel).filter((node) => node.type === 'h2').map((node) => textOf(node).trim())
+  for (const title of ['Профиль', 'Проверка окружения', 'Обслуживание']) {
+    assert.ok(moreTitles.includes(title), `карточка «${title}» — во вкладке «Ещё»`)
+  }
+  const dangerPanel = panelOf(tree, 'danger')
+  assert.ok(walk(dangerPanel).some((node) => node.type === 'h2' && textOf(node).trim() === 'Удалённые'), '«Удалённые» — в «Опасной зоне»')
 })
 
-test('«Дополнительно»: свёрнуто по умолчанию, а все поля доступны после раскрытия', () => {
-  const { main } = renderClient()
-  const tree = resolveNode(main.component({}))
-  const extra = walk(tree).find((node) => classNameOf(node).includes('dshs-accordion'))
-  assert.equal(extra.props['data-open'], 'false', 'по умолчанию «Дополнительно» свёрнуто')
-  const body = walk(extra).find((node) => classNameOf(node).includes('dshs-accordion-body'))
-  // Содержимое остаётся в дереве — раскрытие не пересоздаёт поля и не теряет
-  // черновик; в живом DOM display переключается кликом по шапке.
-  assert.equal(body.props.style.display, 'none', 'тело скрыто, пока не раскрыли')
+test('неактивные вкладки скрыты, но все поля остаются в DOM и доступны после переключения', () => {
+  const { exported, main } = renderClient()
+  let tree = resolveNode(main.component({}))
 
-  const fields = walk(extra)
-  // Все функции доступны после раскрытия: поля вложений, пустых сессий,
-  // уведомлений, GC, резерва и проверки плана — на месте.
+  // По умолчанию панели кроме «Обзора» скрыты, но их содержимое смонтировано.
+  const hiddenSync = panelOf(tree, 'sync')
+  assert.equal(hiddenSync.props.hidden, true, '«Синхронизация» скрыта по умолчанию')
+  assert.equal(hiddenSync.props.style.display, 'none', 'display:none у скрытой панели')
+  const allFields = walk(tree)
   for (const label of [
     'Хранить вложения в облаке (дней)',
     'Убирать пустые сессии через (часов)',
@@ -284,14 +323,30 @@ test('«Дополнительно»: свёрнуто по умолчанию, 
     'Найти дубли',
   ]) {
     assert.ok(
-      fields.some((node) => textOf(node).includes(label)) || textOf(extra).includes(label),
-      `после раскрытия доступно: ${label}`,
+      allFields.some((node) => textOf(node).includes(label)) || textOf(tree).includes(label),
+      `поле остаётся в дереве даже на скрытой вкладке: ${label}`,
     )
   }
-  assert.ok(fields.some((node) => node.type === 'input' && Number(node.props?.max) === 3650), 'поле retention вложений внутри')
-  assert.ok(fields.some((node) => node.type === 'input' && Number(node.props?.max) === 8760), 'поле пустых сессий внутри')
-  const searchInputs = fields.filter((node) => node.type === 'button' && textOf(node).trim() === 'Сверить')
-  assert.equal(searchInputs.length, 1, '«Сверить» — в карточке резерва внутри «Дополнительно»')
+  const automation = walk(tree).find((node) => node.type === 'section' && titleOf(node) === 'Автоматизация и вложения')
+  assert.ok(automation, 'карточка «Автоматизация и вложения» найдена')
+  assert.ok(walk(automation).some((node) => node.type === 'input' && Number(node.props?.max) === 3650), 'поле retention вложений внутри автоматизации')
+  assert.ok(walk(automation).some((node) => node.type === 'input' && Number(node.props?.max) === 8760), 'поле пустых сессий внутри автоматизации')
+  const reserve = walk(tree).find((node) => node.type === 'section' && titleOf(node) === 'Резервный канал')
+  assert.ok(reserve, 'карточка «Резервный канал» найдена')
+  const searchInputs = walk(reserve).filter((node) => node.type === 'button' && textOf(node).trim() === 'Сверить')
+  assert.equal(searchInputs.length, 1, '«Сверить» — в карточке резерва')
+
+  // Переключение на «Синхронизацию»: её панель становится видимой,
+  // «Обзор» — скрытым, поля никуда не исчезают.
+  exported.__test.selectTab('sync')
+  assert.equal(exported.__test.readActiveTab(), 'sync')
+  tree = resolveNode(main.component({}))
+  assert.equal(panelOf(tree, 'sync').props.hidden, false, '«Синхронизация» видима после переключения')
+  assert.notEqual(panelOf(tree, 'sync').props.style.display, 'none')
+  assert.equal(panelOf(tree, 'overview').props.hidden, true, '«Обзор» скрыт после переключения')
+  assert.equal(panelOf(tree, 'overview').props.style.display, 'none')
+  assert.equal(walk(tree).filter((node) => node.type === 'input' && Number(node.props?.max) === 8760).length, 1, 'поле пустых не пересоздано')
+  exported.__test.selectTab('overview')
 })
 
 // --- 2. «Сохранить» рядом с полями и бейдж изменений ----------------------
