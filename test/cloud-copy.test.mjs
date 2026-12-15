@@ -115,12 +115,8 @@ test('deleteCloudCopy: удаляет только зеркальную копи
     assert.equal(deletedAt.by, 'owner')
     assert.equal(deletedAt.title, 'Нужная локально')
 
-    // Метка удаления — manual/owner: другие устройства и панель «Удалённые»
-    // видят осознанное действие пользователя.
-    const tombstones = await readTombstones(env.mirror)
-    assert.equal(tombstones.sessions[id].reason, 'manual')
-    assert.equal(tombstones.sessions[id].by, 'owner')
-    assert.equal(tombstones.sessions[id].title, 'Нужная локально')
+    // Модель tombstones отменена: файл «Удалённые» не создаётся.
+    assert.equal(existsSync(join(env.mirror, 'tombstones.json')), false)
 
     // Локальная сессия и её режим целы.
     assert.equal(existsSync(join(localDir, LOG_NAME)), true)
@@ -191,7 +187,7 @@ test('deleteCloudCopy: сбой rename в карантин не удаляет �
   }
 })
 
-test('deleteCloudCopy: битый tombstones.json не перезаписывается молча', async () => {
+test('deleteCloudCopy: легаси-битый tombstones.json не трогается и не мешает удалению копии', async () => {
   const env = await makeEnvironment()
   try {
     const id = `session-${randomUUID()}`
@@ -203,10 +199,8 @@ test('deleteCloudCopy: битый tombstones.json не перезаписыва�
     const tombstonesPath = join(env.mirror, 'tombstones.json')
     await writeFile(tombstonesPath, broken, 'utf8')
 
-    await assert.rejects(
-      deleteCloudCopy({ home: env.home, config: env.config, sessionId: id }),
-      /повреждён/,
-    )
+    const result = await deleteCloudCopy({ home: env.home, config: env.config, sessionId: id })
+    assert.equal(result.ok, true)
     assert.equal(await readFile(tombstonesPath, 'utf8'), broken, 'битый файл не тронут')
     // Локальная копия цела: облачная копия уже в карантине, её можно вернуть.
     assert.equal(existsSync(localSessionDir(env.home, env.localProject, id)), true)
