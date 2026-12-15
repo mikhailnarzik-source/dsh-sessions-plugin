@@ -5914,6 +5914,44 @@ export async function flushOutboxCycle(ctx, options = {}) {
   }
 }
 
+/**
+ * Скрыть из сайдбара завершённые субагентские сессии.
+ *
+ * DSH создаёт для каждого субагента отдельную сессию (`origin: subagent`);
+ * они не входят в рабочее пространство и иначе копятся в «Разгруппировано»
+ * как «Без названия». Архив DSH — штатный способ скрыть их, не удаляя логи.
+ * Активные субагенты (archiveSession без stopActivity бросает ошибку) пока
+ * остаются видимыми и будут заархивированы следующим проходом после завершения.
+ */
+async function archiveFinishedSubagentSessions(ctx) {
+  const registry = ctx?.get?.('workspaceRegistry')
+  if (registry === undefined || typeof registry.archiveSession !== 'function') return 0
+  const home = dshHome()
+  let local
+  let archived
+  try {
+    local = await listLocalSessions(home)
+    const store = await readLocalWorkspaces(home)
+    archived = new Set(Array.isArray(store.global?.archivedSessionIds) ? store.global.archivedSessionIds : [])
+  } catch {
+    return 0
+  }
+  let count = 0
+  for (const session of local) {
+    const header = session.header ?? {}
+    if (header.origin !== 'subagent' || typeof header.parentSession !== 'string' || header.parentSession === '') continue
+    if (archived.has(session.id)) continue
+    try {
+      await registry.archiveSession(session.id, { stopActivity: false })
+      archived.add(session.id)
+      count += 1
+    } catch {
+      // Активный субагент или уже исчезнувшая сессия — попробуем позже.
+    }
+  }
+  return count
+}
+
 /** Включить фоновую синхронизацию: первый такт через 10 с, дальше раз в минуту. */
 function startAutomation(ctx) {
   automation.enabled = true
@@ -5963,6 +6001,17 @@ function startAutomation(ctx) {
       void blankQuarantineTick(ctx)
     }, 60 * 60_000)
     blankTimer.unref?.()
+
+    // Субагентские сессии не должны копиться в сайдбаре как «Без названия»:
+    // прячем завершённые в архив DSH (логи и синхронизация сохраняются).
+    const subagentStart = setTimeout(() => {
+      void archiveFinishedSubagentSessions(ctx)
+    }, 5_000)
+    subagentStart.unref?.()
+    const subagentTimer = setInterval(() => {
+      void archiveFinishedSubagentSessions(ctx)
+    }, 15_000)
+    subagentTimer.unref?.()
 
     // Немедленная отправка после завершённого хода: раньше автоотправка ждала
     // до 60 с такта и 5 минут лимита, поэтому закрытый сразу после работы DSH
