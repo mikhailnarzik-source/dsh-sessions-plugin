@@ -5914,58 +5914,6 @@ export async function flushOutboxCycle(ctx, options = {}) {
   }
 }
 
-/**
- * Скрыть из сайдбара завершённые субагентские и безымянные сессии.
- *
- * DSH создаёт для каждого субагента отдельную сессию (`origin: subagent`) и
- * показывает её в «Разгруппировано» как «Без названия». Туда же попадают
- * старые пустые/безымянные пользовательские сессии. Архив DSH — штатный способ
- * скрыть их, не удаляя логи. Активные сессии (archiveSession без stopActivity
- * бросает ошибку) остаются видимыми и архивируются после завершения.
- */
-async function archiveFinishedSubagentSessions(ctx) {
-  const registry = ctx?.get?.('workspaceRegistry')
-  if (registry === undefined || typeof registry.archiveSession !== 'function') return 0
-  const home = dshHome()
-  let local
-  let archived
-  try {
-    local = await listLocalSessions(home)
-    const store = await readLocalWorkspaces(home)
-    archived = new Set(Array.isArray(store.global?.archivedSessionIds) ? store.global.archivedSessionIds : [])
-  } catch {
-    return 0
-  }
-  let count = 0
-  for (const session of local) {
-    const header = session.header ?? {}
-    const isSubagent = header.origin === 'subagent' && typeof header.parentSession === 'string' && header.parentSession !== ''
-    if (archived.has(session.id)) continue
-    if (!isSubagent) {
-      // Безымянные пользовательские сессии (старые/осиротевшие) — только если
-      // в projection cache действительно нет названия. Сессии с реальным
-      // названием не трогаем.
-      let title = ''
-      try {
-        const raw = await readFile(join(home, 'storages', 'session_projcache', 'sessions', `${session.id}.json`), 'utf8')
-        const parsed = JSON.parse(raw)
-        title = String(parsed?.record?.rows?.[0]?.titleSnapshot?.val?.title ?? '').trim()
-      } catch {
-        title = ''
-      }
-      if (title !== '' && title !== 'Без названия') continue
-    }
-    try {
-      await registry.archiveSession(session.id, { stopActivity: false })
-      archived.add(session.id)
-      count += 1
-    } catch {
-      // Активный субагент или уже исчезнувшая сессия — попробуем позже.
-    }
-  }
-  return count
-}
-
 /** Включить фоновую синхронизацию: первый такт через 10 с, дальше раз в минуту. */
 function startAutomation(ctx) {
   automation.enabled = true
@@ -6015,17 +5963,6 @@ function startAutomation(ctx) {
       void blankQuarantineTick(ctx)
     }, 60 * 60_000)
     blankTimer.unref?.()
-
-    // Субагентские сессии не должны копиться в сайдбаре как «Без названия»:
-    // прячем завершённые в архив DSH (логи и синхронизация сохраняются).
-    const subagentStart = setTimeout(() => {
-      void archiveFinishedSubagentSessions(ctx)
-    }, 5_000)
-    subagentStart.unref?.()
-    const subagentTimer = setInterval(() => {
-      void archiveFinishedSubagentSessions(ctx)
-    }, 15_000)
-    subagentTimer.unref?.()
 
     // Немедленная отправка после завершённого хода: раньше автоотправка ждала
     // до 60 с такта и 5 минут лимита, поэтому закрытый сразу после работы DSH

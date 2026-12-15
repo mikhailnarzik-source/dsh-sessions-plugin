@@ -1,6 +1,6 @@
 {
   "name": "dsh-sessions",
-  "version": "1.3.8",
+  "version": "1.3.9",
   "description": "Сессии DeepSeek Harness: синхронизация между устройствами (git, облако, папка), профиль и рабочее пространство",
   "type": "module",
   "license": "MIT",
