@@ -685,3 +685,12 @@ test('H10: диалог правила показывает чужого вла�
   const payload = client.exported.__test.buildRulePayload({ sessionId: 'session-beta', draft: savedDraft, deviceId: 'device-a' })
   assert.equal(payload.patch.ownerDevice, undefined, 'после пресета ownerDevice не уходит в payload')
 })
+
+test('панель открывается на «Обзоре», даже если в store осталась прошлая вкладка', () => {
+  const client = createClient({ initialState: hostState({ syncTab: 'danger' }), runEffects: true })
+  client.renderMain()
+  const tree = client.renderMain()
+  assert.equal(tabByLabel(tree, 'Обзор').props['aria-selected'], 'true', 'стартовая вкладка — Обзор')
+  assert.equal(tabByLabel(tree, 'Опасная зона').props['aria-selected'], 'false', 'прошлая вкладка не открывается автоматически')
+  assert.equal(client.exported.__test.readActiveTab(), 'overview')
+})

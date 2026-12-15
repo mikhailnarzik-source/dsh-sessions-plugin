@@ -1896,6 +1896,7 @@
       const [updateNote, setUpdateNote] = React.useState("");
       const [probe, setProbe] = React.useState(null);
       const [localTab, setLocalTab] = React.useState("overview");
+      const [tabMount] = React.useState(() => ({ current: false }));
       const [secondaryProbe, setSecondaryProbe] = React.useState(null);
       const [draft, setDraft] = React.useState(() => ({ backend: "git", branch: "main", remote: "", repoDir: "", yandexToken: "", yandexPath: "dsh-sync", webdavLogin: "", webdavPassword: "", webdavPath: "dsh-sync", secondaryBackend: "none", secondaryRemote: "", secondaryLogin: "", secondaryPassword: "", secondaryPath: "dsh-sync", secondaryFolder: "", projectPath: "", projectId: "", pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, blankQuarantineHours: BLANK_QUARANTINE_DEFAULT_HOURS, alertsNotify: true, autoUpdate: false, useExternal: true, ...cardHooks.draft() ?? {} }));
       const [touched, setTouched] = React.useState(cardHooks.touched());
@@ -1936,6 +1937,11 @@
         void refresh();
       }, []);
       React.useEffect(() => {
+        if (!tabMount.current) {
+          tabMount.current = true;
+          if (state.syncTab) publish({ syncTab: "", syncFocus: "" });
+          return void 0;
+        }
         if (!state.syncTab || !TABS.some((item) => item.id === state.syncTab)) return void 0;
         setLocalTab(state.syncTab);
         if (!state.syncFocus) return void 0;

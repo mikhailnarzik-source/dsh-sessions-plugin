@@ -951,6 +951,7 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         // Активная вкладка страницы; состояние синхронизации и фокус приходят
         // через store (syncTab/syncFocus), чтобы клики из шапки переключали её.
         const [localTab, setLocalTab] = React.useState('overview');
+        const [tabMount] = React.useState(() => ({ current: false }));
         // Результат лёгкой сверки резерва («Сверить» → secondary-probe).
         const [secondaryProbe, setSecondaryProbe] = React.useState(null);
         const [draft, setDraft] = React.useState(() => ({ backend: 'git', branch: 'main', remote: '', repoDir: '', yandexToken: '', yandexPath: 'dsh-sync', webdavLogin: '', webdavPassword: '', webdavPath: 'dsh-sync', secondaryBackend: 'none', secondaryRemote: '', secondaryLogin: '', secondaryPassword: '', secondaryPath: 'dsh-sync', secondaryFolder: '', projectPath: '', projectId: '', pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, blankQuarantineHours: BLANK_QUARANTINE_DEFAULT_HOURS, alertsNotify: true, autoUpdate: false, useExternal: true, ...(cardHooks.draft() ?? {}) }));
@@ -1000,6 +1001,15 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         // Клик по чипу конфликтов/алерту в шапке: переключаемся на «Обзор» и
         // переводим фокус на нужный блок (id приходит через store.syncFocus).
         React.useEffect(() => {
+          if (!tabMount.current) {
+            tabMount.current = true;
+            // Панель всегда открывается на «Обзоре»: сохранённая вкладка
+            // прошлого визита (например, «Опасная зона») не должна пугать
+            // пользователя при каждом открытии. Клики из шапки после mount
+            // по-прежнему переключают вкладку через store.
+            if (state.syncTab) publish({ syncTab: '', syncFocus: '' });
+            return undefined;
+          }
           if (!state.syncTab || !TABS.some((item) => item.id === state.syncTab)) return undefined;
           setLocalTab(state.syncTab);
           if (!state.syncFocus) return undefined;
