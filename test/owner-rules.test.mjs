@@ -418,14 +418,16 @@ test('releaseLegacyAutoOwners: авто-правило удаляется цел
     const at = new Date().toISOString()
     rules.sessions['session-auto'] = { protect: true, ownerDevice: 'device-home', updatedAt: at }
     rules.sessions['session-auto-marked'] = { protect: true, ownerDevice: 'device-home', autoOwner: true, updatedAt: at }
+    rules.sessions['session-auto-remnant'] = { protect: true, updatedAt: at }
     rules.sessions['session-explicit'] = { protect: true, ownerDevice: 'device-home', syncMode: 'local', updatedAt: at }
     rules.sessions['session-manual'] = { protect: true, ownerDevice: 'device-home', autoOwner: false, updatedAt: at }
     await writeSessionRules(env.home, rules)
     const result = await releaseLegacyAutoOwners({ home: env.home, now: '2026-12-15T08:30:00.000Z' })
-    assert.equal(result.released, 2)
+    assert.equal(result.released, 3)
     const after = JSON.parse(await readFile(env.rulesPath, 'utf8'))
     assert.equal(after.sessions['session-auto'], undefined, 'унаследованное авто-правило удалено целиком')
     assert.equal(after.sessions['session-auto-marked'], undefined, 'помеченное авто-правило удалено')
+    assert.equal(after.sessions['session-auto-remnant'], undefined, 'protect-only остаток авто-правила удалён')
     assert.equal(after.sessions['session-explicit'].ownerDevice, 'device-home', 'явное правило не тронуто')
     assert.equal(after.sessions['session-manual'].ownerDevice, 'device-home', 'ручное правило не тронуто')
     assert.equal(existsSync(env.profilePath), false, 'очистка не пишет в зеркало в обход лока')
