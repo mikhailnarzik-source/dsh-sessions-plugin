@@ -225,7 +225,7 @@ test('зеркало нового формата не отдаётся стар�
     const id = `session-${randomUUID()}`
     await writeFile(
       join(env.config.repoDir, 'projects.json'),
-      `${JSON.stringify({ version: 1, projects: {}, dsh: { version: '9.9.9', format: 6 } }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, projects: {}, dsh: { version: '9.9.9', format: 7 } }, null, 2)}\n`,
       'utf8',
     )
     await writeSession(env.home, env.projectPath, id, makeLog(headerFor(env.projectPath, id), [{ seq: 0 }]))
@@ -240,7 +240,7 @@ test('зеркало нового формата не отдаётся стар�
     assert.equal(existsSync(join(mirrorSessionDir(env.config, 'alpha', id), 'session.v4.jsonl.zstd')), false, 'в новое зеркало ничего не записано')
 
     const meta = JSON.parse(await readFile(join(env.config.repoDir, 'projects.json'), 'utf8'))
-    assert.equal(meta.dsh.format, 6, 'отметка формата не понижена')
+    assert.equal(meta.dsh.format, 7, 'отметка формата не понижена')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }

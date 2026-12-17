@@ -586,30 +586,35 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
       function SyncHeaderBadge() {
         const state = useSnapshot();
         const data = state.data;
-        const ready = data !== null && data !== undefined;
+        const loaded = data !== null && data !== undefined;
+        const configured = loaded && data.ready === true;
         const ref = React.useRef(null);
         const [anchor, setAnchor] = React.useState(null);
         const isOpen = anchor !== null;
 
-        const lastFailed = ready && data.lastRun?.ok === false;
-        const pending = ready && data.pending === true;
-        const percent = ready ? data.backup?.percent : undefined;
-        const color = !ready
+        const lastFailed = loaded && data.lastRun?.ok === false;
+        const pending = configured && data.pending === true;
+        const percent = configured ? data.backup?.percent : undefined;
+        const color = !loaded
           ? 'rgba(128,128,128,0.7)'
           : lastFailed
             ? 'var(--dsw-alias-state-error-primary, #d1242f)'
-            : pending
-              ? '#e8590c'
-              : '#2f9e44';
-        const caption = !ready
+            : !configured
+              ? 'rgba(128,128,128,0.7)'
+              : pending
+                ? '#e8590c'
+                : '#2f9e44';
+        const caption = !loaded
           ? 'синхронизация'
           : lastFailed
             ? 'ошибка синхронизации'
-            : typeof percent === 'number'
-              ? `резерв ${percent}%`
-              : pending
-                ? 'есть изменения'
-                : 'синхронизировано';
+            : !configured
+              ? 'не настроено'
+              : typeof percent === 'number'
+                ? `резерв ${percent}%`
+                : pending
+                  ? 'есть изменения'
+                  : 'синхронизировано';
 
         const close = () => setAnchor(null);
         const toggle = () => {
@@ -657,8 +662,14 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
             'aria-haspopup': 'dialog',
             'aria-expanded': isOpen ? 'true' : 'false',
             'aria-label': `Синхронизация: ${caption}`,
-            'data-state': !ready ? 'idle' : lastFailed ? 'error' : pending ? 'pending' : 'ok',
-            title: ready ? undefined : 'Состояние синхронизации загружается',
+            'data-state': !loaded ? 'idle' : lastFailed ? 'error' : !configured ? 'off' : pending ? 'pending' : 'ok',
+            title: !loaded
+              ? 'Состояние синхронизации загружается'
+              : !configured && !lastFailed
+                ? 'Синхронизация не настроена'
+                : lastFailed
+                  ? 'Ошибка синхронизации'
+                  : undefined,
             onClick: toggle,
             onKeyDown: (event) => {
               if (event?.key === 'Escape') {
@@ -779,17 +790,29 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
         const size = Number(props && props.size) || 16;
         const state = useSnapshot();
         const data = state.data;
-        const ready = data !== null && data !== undefined;
-        const pending = ready && data.pending === true;
-        const percent = ready ? data.backup?.percent : undefined;
-        const dotColor = !ready ? 'rgba(128,128,128,0.7)' : pending ? '#e8590c' : '#2f9e44';
-        const hint = !ready
-          ? 'Синхронизация сессий'
-          : typeof percent === 'number'
-            ? `${pending ? 'Есть изменения' : 'Синхронизировано'} · резерв ${percent}%`
+        const loaded = data !== null && data !== undefined;
+        const configured = loaded && data.ready === true;
+        const lastFailed = loaded && data.lastRun?.ok === false;
+        const pending = configured && data.pending === true;
+        const percent = configured ? data.backup?.percent : undefined;
+        const dotColor = !loaded || (!configured && !lastFailed)
+          ? 'rgba(128,128,128,0.7)'
+          : lastFailed
+            ? 'var(--dsw-alias-state-error-primary, #d1242f)'
             : pending
-              ? 'Есть изменения'
-              : 'Синхронизировано';
+              ? '#e8590c'
+              : '#2f9e44';
+        const hint = !loaded
+          ? 'Синхронизация сессий'
+          : lastFailed
+            ? 'Ошибка синхронизации'
+            : !configured
+              ? 'Синхронизация не настроена'
+              : typeof percent === 'number'
+                ? `${pending ? 'Есть изменения' : 'Синхронизировано'} · резерв ${percent}%`
+                : pending
+                  ? 'Есть изменения'
+                  : 'Синхронизировано';
 
         return h(
           'span',

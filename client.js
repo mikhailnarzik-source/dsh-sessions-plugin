@@ -1201,7 +1201,8 @@
     done: "готово",
     pending: "не завершено",
     failed: "ошибка",
-    skipped: "пропущено"
+    skipped: "пропущено",
+    queued: "в фоне"
   };
   function layerLabel(key, fallback) {
     const code = String(key ?? "");
@@ -1226,7 +1227,7 @@
   function layerTone(status) {
     if (status === "done") return "ok";
     if (status === "failed") return "error";
-    if (status === "skipped") return "muted";
+    if (status === "skipped" || status === "queued") return "muted";
     return "warn";
   }
   function normalizeDeletionResult(result) {
@@ -1582,7 +1583,7 @@
     if (parts.length <= 2) return text;
     return `…/${parts.slice(-2).join("/")}`;
   }
-  function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, ConflictsSection, t, publish, refresh, run, runPlan, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
+  function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, ConflictsSection, t, publish, refresh, run, runPlan, save, setAutoSync, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
     const ManualSyncCard = makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan, useState: React.useState });
     function ReserveProgress({ init, status, busy, onCancel }) {
       const progress = init?.progress ?? null;
@@ -2517,9 +2518,29 @@
             data?.pending ? h("span", { style: S.note }, "Есть неотправленные изменения — они уйдут при следующей отправке (не чаще раза в 5 минут) или по кнопке.") : null,
             lastError !== "" ? h("span", { style: S.note }, lastError) : null,
             h(
-              "span",
-              { style: S.hint, className: "dshs-autosync-line" },
-              data?.automation ? automationStateLine(data.automation) : "Автосинхронизация: приём при старте и раз в 15 минут, отправка при изменениях."
+              "div",
+              { style: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" } },
+              h(
+                "label",
+                { style: { display: "inline-flex", alignItems: "center", gap: "7px", cursor: state.busy === "autoSync" ? "wait" : "pointer", fontSize: "12px", fontWeight: 600 } },
+                h("input", {
+                  type: "checkbox",
+                  role: "switch",
+                  "aria-label": "Автосинхронизация",
+                  checked: data?.automation ? data.automation.enabled !== false && data.automation.state !== "paused" : data?.settings?.enabled !== false,
+                  disabled: state.busy === "autoSync",
+                  onChange: (event) => {
+                    if (typeof setAutoSync === "function") void setAutoSync(event.target.checked === true);
+                  },
+                  style: { width: "16px", height: "16px", accentColor: "var(--dsw-alias-brand-primary, #4f8ef7)", cursor: "inherit" }
+                }),
+                state.busy === "autoSync" ? "Сохраняем настройку…" : "Автосинхронизация"
+              ),
+              h(
+                "span",
+                { style: S.hint, className: "dshs-autosync-line" },
+                data?.automation ? automationStateLine(data.automation) : "Автосинхронизация: приём при старте и раз в 15 минут, отправка при изменениях."
+              )
             ),
             metricsAlert ? h(
               "span",
@@ -6802,6 +6823,9 @@
     const NS2 = "sessionDelete";
     const INSPECT_PATH = "/api/session-delete/inspect";
     const DELETE_PATH = "/api/session-delete/delete";
+    const STATUS_PATH = "/api/session-delete/status";
+    const BACKGROUND_STORAGE_KEY = "dsh-session-delete:background:v1";
+    const BACKGROUND_POLL_MS = 1500;
     const CONFIRM_WORD = "delete";
     const P = "dshsd";
     const icons = makeIcons(h);
@@ -6850,6 +6874,10 @@
       "result.title.partial": "Deletion not finished",
       "result.title.failed": "Deletion failed",
       "result.title.already": "Already deleted",
+      "result.doneDescription": "Deletion complete. The layers below show what happened.",
+      "background.running": "Deleting the session in the background — you can keep working",
+      "background.runningTitle": "Deleting “{title}” in the background — you can keep working",
+      "background.hint": "The result window will open automatically.",
       "result.retry": "Retry",
       "result.job": "Job: {id}",
       "result.layers": "What happened",
@@ -6857,7 +6885,8 @@
       "result.layerStatus.done": "done",
       "result.layerStatus.pending": "not finished",
       "result.layerStatus.failed": "error",
-      "result.layerStatus.skipped": "skipped"
+      "result.layerStatus.skipped": "skipped",
+      "result.layerStatus.queued": "in background"
     };
     const ru2 = {
       "menu.delete": "Удалить сессию",
@@ -6901,6 +6930,10 @@
       "result.title.partial": "Удаление не завершено",
       "result.title.failed": "Удалить не удалось",
       "result.title.already": "Уже удалено",
+      "result.doneDescription": "Удаление завершено. Слои ниже показывают, что именно произошло.",
+      "background.running": "Удаление сессии идёт в фоне — можно продолжать работу",
+      "background.runningTitle": "Удаление «{title}» идёт в фоне — можно продолжать работу",
+      "background.hint": "Окно с результатом откроется автоматически.",
       "result.retry": "Повторить",
       "result.job": "Задание: {id}",
       "result.layers": "Что произошло",
@@ -6908,7 +6941,8 @@
       "result.layerStatus.done": "готово",
       "result.layerStatus.pending": "не завершено",
       "result.layerStatus.failed": "ошибка",
-      "result.layerStatus.skipped": "пропущено"
+      "result.layerStatus.skipped": "пропущено",
+      "result.layerStatus.queued": "в фоне"
     };
     const de = {
       "menu.delete": "Sitzung löschen",
@@ -7147,6 +7181,9 @@
 .${P}-root{pointer-events:auto;position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:max(24px,var(--dsh-frame-overlay-top,24px)) 24px}
 .${P}-mask{position:absolute;inset:var(--dsh-frame-chrome-top,0px) 0 0;backdrop-filter:var(--dsw-mask-blur,blur(2px))}
 .${P}-mask:after{content:"";position:absolute;inset:0;background:var(--dsw-alias-bg-mask-1,rgba(0,0,0,.35));animation:${P}-enter var(--ds-transition-duration,150ms) var(--ds-ease-in-out,ease)}
+.${P}-bg{position:fixed;right:20px;bottom:20px;z-index:1001;box-sizing:border-box;display:flex;flex-direction:column;gap:2px;max-width:min(360px,calc(100vw - 40px));padding:10px 14px;border-radius:12px;border:1px solid var(--dsw-alias-border-secondary,rgba(128,128,128,.3));background:var(--dsw-alias-bg-layer-2,#fff);box-shadow:var(--dsw-elevation-prominent,0 12px 40px rgba(0,0,0,.24));color:var(--dsw-alias-label-primary,#16181d);font-size:12.5px;line-height:18px;pointer-events:none}
+.${P}-bg-text{font-weight:600;overflow-wrap:anywhere}
+.${P}-bg-hint{opacity:.72;font-size:11.5px;overflow-wrap:anywhere}
 .${P}-dialog{box-sizing:border-box;position:relative;z-index:1;display:flex;flex-direction:column;gap:20px;width:min(460px,100%);max-height:calc(100dvh - 48px);padding:0 0 24px;overflow:hidden;border:0;border-radius:var(--dsw-radius-panel,16px);background:var(--dsw-alias-bg-layer-2,#fff);box-shadow:var(--dsw-elevation-prominent,0 12px 40px rgba(0,0,0,.24));color:var(--dsw-alias-label-primary,#16181d);font:inherit;animation:${P}-enter var(--ds-transition-duration,150ms) var(--ds-ease-in-out,ease)}
 .${P}-dialog:focus{outline:none}
 .${P}-content{display:flex;flex-direction:column;width:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain}
@@ -7200,6 +7237,7 @@
 }
 @keyframes ${P}-enter{0%{opacity:0}to{opacity:1}}
 @media (max-width:640px){.${P}-footer{padding:0 16px}.${P}-button{flex:1 1 auto;justify-content:center}.${P}-dialog{border-radius:14px}}
+@media (max-width:640px){.${P}-bg{right:12px;left:12px;bottom:12px;max-width:none}}
 @media(prefers-reduced-motion:reduce){
 .${P}-mask:after,.${P}-dialog{animation:none}
 }
@@ -7207,6 +7245,34 @@
     let pluginCtx = null;
     let translate = (key) => key;
     let detailState = "не регистрировали";
+    function readStoredBackground() {
+      try {
+        const raw = typeof localStorage !== "undefined" ? localStorage.getItem(BACKGROUND_STORAGE_KEY) : null;
+        if (raw === null || raw === "") return null;
+        const parsed = JSON.parse(raw);
+        if (parsed === null || typeof parsed !== "object") return null;
+        const jobId = typeof parsed.jobId === "string" ? parsed.jobId : "";
+        const sessionId = typeof parsed.sessionId === "string" ? parsed.sessionId : "";
+        if (jobId === "" || sessionId === "") return null;
+        return {
+          jobId,
+          sessionId,
+          title: typeof parsed.title === "string" ? parsed.title : "",
+          deleteFiles: parsed.deleteFiles === true,
+          startedAt: Number(parsed.startedAt) || Date.now()
+        };
+      } catch {
+        return null;
+      }
+    }
+    function saveBackground(background) {
+      try {
+        if (typeof localStorage === "undefined") return;
+        if (background === null || background === void 0) localStorage.removeItem(BACKGROUND_STORAGE_KEY);
+        else localStorage.setItem(BACKGROUND_STORAGE_KEY, JSON.stringify(background));
+      } catch {
+      }
+    }
     const initialState = {
       open: false,
       step: "confirm",
@@ -7218,15 +7284,19 @@
       deleteFiles: false,
       result: null,
       relatedOpen: false,
-      filesOpen: false
+      filesOpen: false,
+      background: null
     };
-    let state = { ...initialState };
+    let state = { ...initialState, background: readStoredBackground() };
     const listeners = /* @__PURE__ */ new Set();
+    let backgroundTimer = null;
+    let backgroundPollBusy = false;
     function getState() {
       return state;
     }
     function patch(next) {
       state = { ...state, ...next };
+      if (Object.prototype.hasOwnProperty.call(next, "background")) saveBackground(state.background);
       for (const listener of [...listeners]) {
         try {
           listener();
@@ -7254,11 +7324,11 @@
     }
     const usePluginState = typeof React.useSyncExternalStore === "function" ? usePluginStateSync : usePluginStateLegacy;
     function openDialog(target) {
-      patch({ ...initialState, open: true, target });
+      patch({ ...initialState, open: true, target, background: state.background });
     }
     function closeDialog() {
       if (state.busy) return;
-      patch({ ...initialState });
+      patch({ ...initialState, background: state.background });
     }
     function describeFailure(payload, status) {
       const code = payload !== null && typeof payload === "object" && typeof payload.code === "string" ? payload.code : "";
@@ -7283,6 +7353,78 @@
         return { response, payload };
       } finally {
         clearTimeout(timer);
+      }
+    }
+    function startBackgroundPolling() {
+      if (state.background === null || state.background === void 0) return;
+      if (backgroundTimer !== null) return;
+      backgroundTimer = setInterval(() => {
+        void pollBackground();
+      }, BACKGROUND_POLL_MS);
+      void pollBackground();
+    }
+    function stopBackgroundPolling() {
+      if (backgroundTimer !== null) {
+        clearInterval(backgroundTimer);
+        backgroundTimer = null;
+      }
+    }
+    async function pollBackground() {
+      if (backgroundPollBusy) return;
+      const background = state.background;
+      if (background === null || background === void 0) {
+        stopBackgroundPolling();
+        return;
+      }
+      backgroundPollBusy = true;
+      try {
+        const { response, payload } = await postJson(STATUS_PATH, { jobId: background.jobId }, 2e4);
+        if (state.background === null || state.background.jobId !== background.jobId) return;
+        if (response.status === 404) {
+          stopBackgroundPolling();
+          const message = payload !== null && typeof payload === "object" && typeof payload.message === "string" ? payload.message : "фоновая задача не найдена";
+          patch({
+            ...initialState,
+            open: true,
+            step: "word",
+            target: { sessionId: background.sessionId, displayTitle: background.title },
+            deleteFiles: background.deleteFiles === true,
+            draft: "",
+            error: translate("error.generic", { message }),
+            background: null
+          });
+          return;
+        }
+        if (response.ok && payload !== null && typeof payload === "object" && payload.ok === true && payload.status === "running") {
+          const stage = typeof payload.stage === "string" ? payload.stage : "";
+          if (stage !== "" && stage !== background.stage) {
+            patch({ background: { ...background, stage } });
+          }
+          return;
+        }
+        if (response.ok && payload !== null && typeof payload === "object" && payload.ok === true && payload.status === "done" && payload.result !== null && typeof payload.result === "object") {
+          stopBackgroundPolling();
+          refreshSessions();
+          const result = payload.result;
+          patch({
+            ...initialState,
+            open: true,
+            step: "result",
+            target: {
+              sessionId: background.sessionId,
+              displayTitle: background.title !== "" ? background.title : typeof result.title === "string" ? result.title : ""
+            },
+            deleteFiles: background.deleteFiles === true,
+            result,
+            background: null
+          });
+          return;
+        }
+        console.warn("[session-delete] status request returned unexpected response:", response.status);
+      } catch (error) {
+        console.warn("[session-delete] background status check failed:", error);
+      } finally {
+        backgroundPollBusy = false;
       }
     }
     async function startInspection() {
@@ -7310,33 +7452,62 @@
         patch({ busy: false, error: translate("error.network") });
       }
     }
+    function newBackgroundJobId() {
+      try {
+        if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+          return `bg-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
+        }
+      } catch {
+      }
+      return `bg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
     async function confirmDelete() {
       const target = state.target;
       if (target === null || state.busy) return;
-      patch({ busy: true, error: null });
+      const background = {
+        jobId: newBackgroundJobId(),
+        sessionId: target.sessionId,
+        title: typeof target.displayTitle === "string" ? target.displayTitle : "",
+        deleteFiles: state.deleteFiles === true,
+        startedAt: Date.now()
+      };
+      patch({ busy: true, error: null, background });
       try {
         const { response, payload } = await postJson(DELETE_PATH, {
           sessionId: target.sessionId,
           confirm: CONFIRM_WORD,
-          deleteFiles: state.deleteFiles === true
+          deleteFiles: state.deleteFiles === true,
+          background: true,
+          jobId: background.jobId,
+          title: background.title
         });
+        if (response.ok && payload !== null && typeof payload === "object" && payload.background === true) {
+          const accepted = {
+            ...background,
+            ...typeof payload.jobId === "string" && payload.jobId !== "" ? { jobId: payload.jobId } : {},
+            ...typeof payload.stage === "string" && payload.stage !== "" ? { stage: payload.stage } : {}
+          };
+          patch({ ...initialState, open: false, target: null, background: accepted });
+          startBackgroundPolling();
+          return;
+        }
         const isReport = payload !== null && typeof payload === "object" && (payload.ok === true || payload.layers !== void 0 && payload.layers !== null && typeof payload.overall === "string");
         if (response.ok && isReport) {
           refreshSessions();
           const outcome = normalizeDeletionResult(payload);
           if (outcome.overall === "done") {
-            patch({ ...initialState });
+            patch({ ...initialState, background: null });
             return;
           }
-          patch({ busy: false, step: "result", result: payload, error: null });
+          patch({ busy: false, step: "result", result: payload, error: null, background: null });
           return;
         }
         refreshSessions();
-        patch({ busy: false, error: describeFailure(payload, response.status) });
+        patch({ busy: false, background: null, error: describeFailure(payload, response.status) });
       } catch (error) {
         console.error("[session-delete] delete request failed:", error);
         refreshSessions();
-        patch({ busy: false, error: translate("error.network") });
+        patch({ busy: false, background: null, error: translate("error.network") });
       }
     }
     function refreshSessions() {
@@ -7375,8 +7546,24 @@
     }
     function SessionDeleteDialog() {
       const current = usePluginState();
-      if (current.open !== true || current.target === null) return null;
       const t = translate;
+      if (current.open !== true || current.target === null) {
+        if (current.background === null || current.background === void 0) return null;
+        const background = current.background;
+        return h("div", {
+          className: `${P}-bg`,
+          role: "status",
+          "aria-live": "polite",
+          "data-background-job": background.jobId
+        }, [
+          h(
+            "span",
+            { key: "text", className: `${P}-bg-text` },
+            background.title !== "" ? t("background.runningTitle", { title: background.title }) : t("background.running")
+          ),
+          h("span", { key: "hint", className: `${P}-bg-hint` }, t("background.hint"))
+        ]);
+      }
       const target = current.target;
       const info = current.info;
       const related = info !== null && Array.isArray(info.related) ? info.related : [];
@@ -7419,8 +7606,8 @@
           }, t("dialog.yes"))
         ];
       } else if (current.step === "result" && outcome !== null) {
-        title = outcome.alreadyDeleted === true ? t("result.title.already") : outcome.overall === "failed" ? t("result.title.failed") : t("result.title.partial");
-        description = outcome.overall === "failed" ? t("result.failed") : t("result.partial");
+        title = outcome.alreadyDeleted === true ? t("result.title.already") : outcome.overall === "failed" ? t("result.title.failed") : outcome.overall === "done" ? t("result.title.done") : t("result.title.partial");
+        description = outcome.overall === "failed" ? t("result.failed") : outcome.overall === "done" ? t("result.doneDescription") : t("result.partial");
         body = [
           outcome.jobId !== "" ? h("p", { key: "job", className: `${P}-status`, "data-job-id": outcome.jobId }, t("result.job", { id: outcome.jobId })) : null,
           outcome.message !== "" ? h("p", { key: "message", className: `${P}-status`, "data-message": "" }, outcome.message) : null,
@@ -7451,7 +7638,7 @@
           errorNode,
           busy ? h("p", { key: "status", className: `${P}-status`, role: "status" }, t("dialog.deleting")) : null
         ];
-        footer = [
+        footer = outcome.overall === "done" ? [h(Button, { key: "close", variant: "outline", onClick: close }, t("dialog.close"))] : [
           h(Button, { key: "no", variant: "outline", disabled: busy, onClick: close }, t("dialog.no")),
           h(Button, {
             key: "retry",
@@ -7605,6 +7792,10 @@
         id: "session-delete.dialog",
         order: 1e3
       }, SessionDeleteDialog));
+      ctx.effect(() => {
+        if (state.background !== null && state.background !== void 0) startBackgroundPolling();
+        return () => stopBackgroundPolling();
+      }, "session-delete: background polling");
     }
     return {
       inject: ["slots", "locale"],
@@ -7615,6 +7806,8 @@
         getState,
         setState: (next) => patch(next ?? {}),
         resetState: () => patch({ ...initialState }),
+        pollBackground,
+        stopBackgroundPolling,
         relatedChildren: (related) => Array.isArray(related) ? related.filter((row) => row?.relation === "child").length : 0,
         relatedSummary: (related) => {
           const rows = Array.isArray(related) ? related : [];
@@ -7788,6 +7981,22 @@
         return false;
       }
     };
+    const setAutoSync = async (enabled) => {
+      publish({ busy: "autoSync", notice: "", error: "" });
+      try {
+        const data = await post(CONFIG_PATH, { autoSyncEnabled: enabled === true });
+        publish({
+          data,
+          busy: "",
+          notice: enabled === true ? "Автосинхронизация включена" : "Автосинхронизация выключена",
+          error: ""
+        });
+        return true;
+      } catch (error) {
+        publish({ busy: "", notice: "", error: `Не удалось переключить автосинхронизацию: ${explain(error)}` });
+        return false;
+      }
+    };
     const run = async (action, extra = {}) => {
       const controller = beginRun(action);
       try {
@@ -7878,6 +8087,7 @@
       runOnboardingAction,
       copyOnboardingCommand,
       save,
+      setAutoSync,
       run,
       cancelRun,
       runPlan,
@@ -8992,15 +9202,16 @@
     function SyncHeaderBadge() {
       const state = useSnapshot();
       const data = state.data;
-      const ready = data !== null && data !== void 0;
+      const loaded = data !== null && data !== void 0;
+      const configured = loaded && data.ready === true;
       const ref = React.useRef(null);
       const [anchor, setAnchor] = React.useState(null);
       const isOpen = anchor !== null;
-      const lastFailed = ready && data.lastRun?.ok === false;
-      const pending = ready && data.pending === true;
-      const percent = ready ? data.backup?.percent : void 0;
-      const color = !ready ? "rgba(128,128,128,0.7)" : lastFailed ? "var(--dsw-alias-state-error-primary, #d1242f)" : pending ? "#e8590c" : "#2f9e44";
-      const caption = !ready ? "синхронизация" : lastFailed ? "ошибка синхронизации" : typeof percent === "number" ? `резерв ${percent}%` : pending ? "есть изменения" : "синхронизировано";
+      const lastFailed = loaded && data.lastRun?.ok === false;
+      const pending = configured && data.pending === true;
+      const percent = configured ? data.backup?.percent : void 0;
+      const color = !loaded ? "rgba(128,128,128,0.7)" : lastFailed ? "var(--dsw-alias-state-error-primary, #d1242f)" : !configured ? "rgba(128,128,128,0.7)" : pending ? "#e8590c" : "#2f9e44";
+      const caption = !loaded ? "синхронизация" : lastFailed ? "ошибка синхронизации" : !configured ? "не настроено" : typeof percent === "number" ? `резерв ${percent}%` : pending ? "есть изменения" : "синхронизировано";
       const close = () => setAnchor(null);
       const toggle = () => {
         if (isOpen) {
@@ -9048,8 +9259,8 @@
           "aria-haspopup": "dialog",
           "aria-expanded": isOpen ? "true" : "false",
           "aria-label": `Синхронизация: ${caption}`,
-          "data-state": !ready ? "idle" : lastFailed ? "error" : pending ? "pending" : "ok",
-          title: ready ? void 0 : "Состояние синхронизации загружается",
+          "data-state": !loaded ? "idle" : lastFailed ? "error" : !configured ? "off" : pending ? "pending" : "ok",
+          title: !loaded ? "Состояние синхронизации загружается" : !configured && !lastFailed ? "Синхронизация не настроена" : lastFailed ? "Ошибка синхронизации" : void 0,
           onClick: toggle,
           onKeyDown: (event) => {
             if (event?.key === "Escape") {
@@ -9160,11 +9371,13 @@
       const size = Number(props && props.size) || 16;
       const state = useSnapshot();
       const data = state.data;
-      const ready = data !== null && data !== void 0;
-      const pending = ready && data.pending === true;
-      const percent = ready ? data.backup?.percent : void 0;
-      const dotColor = !ready ? "rgba(128,128,128,0.7)" : pending ? "#e8590c" : "#2f9e44";
-      const hint = !ready ? "Синхронизация сессий" : typeof percent === "number" ? `${pending ? "Есть изменения" : "Синхронизировано"} · резерв ${percent}%` : pending ? "Есть изменения" : "Синхронизировано";
+      const loaded = data !== null && data !== void 0;
+      const configured = loaded && data.ready === true;
+      const lastFailed = loaded && data.lastRun?.ok === false;
+      const pending = configured && data.pending === true;
+      const percent = configured ? data.backup?.percent : void 0;
+      const dotColor = !loaded || !configured && !lastFailed ? "rgba(128,128,128,0.7)" : lastFailed ? "var(--dsw-alias-state-error-primary, #d1242f)" : pending ? "#e8590c" : "#2f9e44";
+      const hint = !loaded ? "Синхронизация сессий" : lastFailed ? "Ошибка синхронизации" : !configured ? "Синхронизация не настроена" : typeof percent === "number" ? `${pending ? "Есть изменения" : "Синхронизировано"} · резерв ${percent}%` : pending ? "Есть изменения" : "Синхронизировано";
       return h(
         "span",
         { title: hint, style: { display: "inline-flex", alignItems: "center", position: "relative" } },
@@ -9501,6 +9714,271 @@
     };
   }
 
+  // src/client/startup-banner.mjs
+  function makeStartupBanner({ h, React, createPortal }) {
+    const { useEffect, useState } = React;
+    const NS2 = "dsh-sync:startup";
+    function StartupBanner() {
+      const [state, setState] = useState({
+        enabled: true,
+        active: true,
+        phase: "queued",
+        percent: 1,
+        message: "Проверяем состояние синхронизации…",
+        startedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        restartRequired: false,
+        summary: null,
+        error: ""
+      });
+      const [hidden, setHidden] = useState(false);
+      const [now, setNow] = useState(Date.now());
+      useEffect(() => {
+        let stopped = false;
+        let hideTimer;
+        let pollTimer;
+        let tickTimer;
+        let failures = 0;
+        let hideScheduled = false;
+        const skipKey2 = "dsh-sync:startup-skip";
+        const poll = async () => {
+          if (stopped) return;
+          try {
+            const response = await fetch("/api/dsh-sync/startup", { cache: "no-store" });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const next = await response.json();
+            if (stopped) return;
+            failures = 0;
+            if (next.phase === "active" || next.active === true || next.restartRequired === true) {
+              try {
+                sessionStorage.removeItem(skipKey2);
+              } catch {
+              }
+            }
+            setState(next);
+            if (next.enabled === false || next.phase === "disabled" || next.phase === "idle") {
+              setHidden(true);
+              return;
+            }
+            if (next.phase === "error") {
+              let skipped = false;
+              try {
+                skipped = sessionStorage.getItem(skipKey2) === "1";
+              } catch {
+              }
+              if (skipped) setHidden(true);
+              return;
+            }
+            if (next.phase === "done" && next.restartRequired !== true && !hideScheduled) {
+              hideScheduled = true;
+              hideTimer = setTimeout(() => {
+                if (!stopped) setHidden(true);
+              }, 1600);
+            }
+          } catch {
+            failures += 1;
+            if (failures >= 10) setHidden(true);
+          }
+        };
+        void poll();
+        pollTimer = setInterval(() => {
+          void poll();
+        }, 700);
+        tickTimer = setInterval(() => setNow(Date.now()), 1e3);
+        return () => {
+          stopped = true;
+          clearInterval(pollTimer);
+          clearInterval(tickTimer);
+          clearTimeout(hideTimer);
+        };
+      }, []);
+      if (hidden || !state || state.enabled === false || state.phase === "idle" || state.phase === "disabled") {
+        return null;
+      }
+      const percent = Math.max(0, Math.min(100, Number(state.percent) || 0));
+      const failed = state.phase === "error";
+      const done = state.phase === "done";
+      const restart = state.restartRequired === true;
+      const active = state.active === true && !done && !failed;
+      const started = Date.parse(state.startedAt || "");
+      let eta = "";
+      if (active && Number.isFinite(started) && percent >= 5) {
+        const elapsed = Math.max(0, now - started);
+        const remainingMs = elapsed * (100 - percent) / percent;
+        const seconds = Math.max(1, Math.ceil(remainingMs / 1e3 / 5) * 5);
+        eta = `Осталось примерно ${seconds} с`;
+      } else if (active) {
+        eta = "Оценка времени…";
+      }
+      const summary = state.summary && typeof state.summary === "object" ? state.summary : null;
+      const summaryText = summary ? [
+        summary.imported > 0 ? `принято новых: ${summary.imported}` : "",
+        summary.updated > 0 ? `обновлено: ${summary.updated}` : "",
+        summary.deleted > 0 ? `удалено: ${summary.deleted}` : "",
+        summary.conflicts > 0 ? `конфликтов: ${summary.conflicts}` : ""
+      ].filter(Boolean).join(" · ") : "";
+      const card = h("div", {
+        role: "dialog",
+        "aria-modal": "true",
+        "aria-label": "Синхронизация сессий DSH",
+        style: {
+          width: "min(560px, calc(100vw - 32px))",
+          boxSizing: "border-box",
+          padding: "28px 28px 24px",
+          borderRadius: "16px",
+          border: "1px solid #343c4c",
+          background: "#1b202b",
+          color: "#f4f6fb",
+          boxShadow: "0 24px 90px rgba(0,0,0,.55)",
+          fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif'
+        }
+      }, [
+        h(
+          "div",
+          { key: "eyebrow", style: { fontSize: "11px", letterSpacing: ".09em", textTransform: "uppercase", color: "#8da2c4", fontWeight: 700 } },
+          "DeepSeek Harness · синхронизация сессий"
+        ),
+        h(
+          "div",
+          { key: "title", style: { marginTop: "10px", fontSize: "22px", lineHeight: 1.25, fontWeight: 700 } },
+          failed ? "Синхронизация не завершилась" : done ? restart ? "Синхронизация готова" : "Всё готово" : "Синхронизируем сессии с облаком"
+        ),
+        h(
+          "div",
+          { key: "message", style: { marginTop: "10px", fontSize: "14px", lineHeight: 1.55, color: "#c8d2e2" } },
+          failed ? state.error || state.message || "Проверьте подключение и повторите." : state.message || "Проверяем облако и локальные сессии…"
+        ),
+        h(
+          "div",
+          { key: "bar", style: { marginTop: "20px", height: "8px", borderRadius: "999px", background: "#2b3240", overflow: "hidden" } },
+          h("div", { style: { width: `${done ? 100 : percent}%`, height: "100%", borderRadius: "999px", background: failed ? "#c25b5b" : "#63b3ed", transition: "width .35s ease" } })
+        ),
+        h("div", { key: "meta", style: { display: "flex", justifyContent: "space-between", gap: "12px", marginTop: "9px", fontSize: "12px", color: "#9aa8bd" } }, [
+          h("span", { key: "phase" }, failed ? "Ошибка" : done ? restart ? "Требуется перезапуск DSH" : "Готово" : `${Math.round(percent)}%`),
+          h("span", { key: "eta" }, eta)
+        ]),
+        summaryText !== "" ? h("div", { key: "summary", style: { marginTop: "14px", fontSize: "12px", color: "#a9b8cf" } }, summaryText) : null,
+        restart && done ? h(
+          "div",
+          { key: "restart-hint", style: { marginTop: "16px", padding: "12px 14px", borderRadius: "10px", background: "#27354a", color: "#d9e8ff", fontSize: "13px", lineHeight: 1.5 } },
+          "Закройте окно DSH полностью и откройте его снова. Это нужно, чтобы приложение перечитало обновлённые логи сессий и не использовало старое состояние из памяти."
+        ) : null,
+        done && !restart ? h("div", { key: "done-note", style: { marginTop: "16px", fontSize: "15px", color: "#b9e2c1" } }, "Синхронизация завершена. Приятного пользования!") : null,
+        failed ? h("div", { key: "actions", style: { display: "flex", flexWrap: "wrap", gap: "10px", marginTop: "20px" } }, [
+          h("button", {
+            key: "retry",
+            type: "button",
+            onClick: () => {
+              window.location.reload();
+            },
+            style: { height: "36px", padding: "0 16px", borderRadius: "10px", border: "1px solid #4d668b", background: "#2c415e", color: "#eaf2ff", fontSize: "12.5px", fontWeight: 600, cursor: "pointer" }
+          }, "Повторить"),
+          h("button", {
+            key: "skip",
+            type: "button",
+            onClick: () => {
+              try {
+                sessionStorage.setItem(skipKey, "1");
+              } catch {
+              }
+              setHidden(true);
+            },
+            style: { height: "36px", padding: "0 16px", borderRadius: "10px", border: "1px solid #414b5d", background: "transparent", color: "#b9c5d8", fontSize: "12.5px", fontWeight: 600, cursor: "pointer" }
+          }, "Продолжить без синхронизации")
+        ]) : null
+      ]);
+      return createPortal(h("div", {
+        style: {
+          position: "fixed",
+          inset: 0,
+          zIndex: 2147483e3,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: "16px",
+          boxSizing: "border-box",
+          background: "rgba(8, 11, 17, .72)",
+          backdropFilter: "blur(4px)",
+          pointerEvents: "all"
+        }
+      }, card), document.body);
+    }
+    StartupBanner.displayName = "DshSyncStartupBanner";
+    return StartupBanner;
+  }
+
+  // src/client/context-meter.mjs
+  function makeContextMeter({ h, React }) {
+    const { useEffect, useState } = React;
+    const CONTEXT_PATH = "/api/dsh-sync/context";
+    return function ContextMeter(props) {
+      const sessionId = typeof props?.sessionId === "string" ? props.sessionId : "";
+      const [info, setInfo] = useState(null);
+      useEffect(() => {
+        if (sessionId === "") {
+          setInfo(null);
+          return void 0;
+        }
+        let stopped = false;
+        const tick = async () => {
+          try {
+            const next = await post(CONTEXT_PATH, { sessionId });
+            if (stopped) return;
+            if (next?.ok === true) setInfo(next);
+            else setInfo(null);
+          } catch {
+          }
+        };
+        void tick();
+        const timer = setInterval(() => {
+          void tick();
+        }, 1e4);
+        return () => {
+          stopped = true;
+          clearInterval(timer);
+        };
+      }, [sessionId]);
+      if (!info || !(Number(info.contextTokens) > 0)) return null;
+      const tokens = Number(info.contextTokens) || 0;
+      const thousands = tokens >= 1e6 ? `${(tokens / 1e6).toFixed(tokens >= 1e7 ? 0 : 1)}M` : `${Math.round(tokens / 1e3)}k`;
+      const cost = Number(info.stepCostUsd);
+      const costText = Number.isFinite(cost) && cost > 0 ? `~$${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(3)}/шаг` : "";
+      const hot = tokens >= 25e4 || Number.isFinite(cost) && cost >= 0.01;
+      const title = [
+        `Контекст активной сессии: ${tokens.toLocaleString("ru-RU")} токенов`,
+        Number.isFinite(cost) && cost > 0 ? `Оценка следующего шага: $${cost.toFixed(5)} (тариф ${info.peak ? "пик" : "вне пика"})` : "",
+        info.model ? `Модель: ${info.model}${info.reasoningEffort ? ` · усилия ${info.reasoningEffort}` : ""}` : "",
+        "Это оценка по тарифам dsh-expenses; обновляется после нового шага."
+      ].filter(Boolean).join("\n");
+      return h("span", {
+        className: "dshs-context-meter",
+        title,
+        role: "status",
+        "aria-label": title,
+        style: {
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 5,
+          height: 24,
+          padding: "0 9px",
+          borderRadius: 8,
+          border: `1px solid ${hot ? "rgba(232,89,12,.35)" : "rgba(128,128,128,.22)"}`,
+          background: hot ? "rgba(232,89,12,.08)" : "rgba(128,128,128,.06)",
+          color: hot ? "var(--dsw-alias-state-warn-primary, #e8590c)" : "inherit",
+          font: "inherit",
+          fontSize: 11,
+          lineHeight: 1,
+          whiteSpace: "nowrap",
+          opacity: 0.82,
+          userSelect: "none",
+          minWidth: 0
+        }
+      }, [
+        h("span", { key: "dot", "aria-hidden": "true", style: { width: 6, height: 6, borderRadius: 3, background: "currentColor", opacity: 0.7, flex: "0 0 auto" } }),
+        h("span", { key: "text" }, [`контекст ${thousands}`, costText].filter(Boolean).join(" · "))
+      ]);
+    };
+  }
+
   // src/client/index.mjs
   var PANEL_ID = "plugin-dsh-sessions";
   var PANEL_SHORT_ID = "dsh-sessions";
@@ -9547,6 +10025,8 @@
         footerActions: null
       };
       const runtime = makeRuntime({ h, React, createPortal, require: require2 });
+      const StartupBanner = makeStartupBanner({ h, React, createPortal });
+      const ContextMeter = makeContextMeter({ h, React });
       const { S, store, labels, sessions, profile, rules, modes, deleteClient, icons, actions } = runtime;
       const { CollapsedItem } = runtime;
       function apply(ctx) {
@@ -9617,6 +10097,7 @@
           run: actions.run,
           runPlan: actions.runPlan,
           save: actions.save,
+          setAutoSync: actions.setAutoSync,
           refreshOnboarding: actions.refreshOnboarding,
           runOnboardingAction: actions.runOnboardingAction,
           copyOnboardingCommand: actions.copyOnboardingCommand,
@@ -9709,6 +10190,15 @@
           }, "dsh-sync: panel row");
         }
         try {
+          ctx.slots.inject("shell.overlay", () => ctx.slots.register({
+            name: "shell.overlay",
+            id: "dsh-sync.startup",
+            order: 200
+          }, StartupBanner));
+        } catch (error) {
+          console.error("[dsh-sync] плашка стартовой сверки недоступна:", error);
+        }
+        try {
           ctx.slots.inject("sidebar.session.row.leading", () => ctx.slots.register({
             name: "sidebar.session.row.leading",
             id: "dsh-sync",
@@ -9745,6 +10235,16 @@
           }, SyncHeaderBadge));
         } catch (error) {
           console.error("[dsh-sync] плашка у поля ввода недоступна:", error);
+        }
+        try {
+          ctx.slots.inject("conversation.composer.dock", () => ctx.slots.register({
+            name: "conversation.composer.dock",
+            id: "dsh-sync-context",
+            order: 82,
+            inject: (sessionId) => ({ sessionId: String(sessionId ?? "") })
+          }, ContextMeter));
+        } catch (error) {
+          console.error("[dsh-sync] индикатор контекста недоступен:", error);
         }
         try {
           ctx.slots.inject("plugins.detail.section", () => ctx.slots.register({

@@ -22,6 +22,9 @@ export function createDeletePlugin(require) {
     /** Host routes registered by index.js. */
     const INSPECT_PATH = '/api/session-delete/inspect'
     const DELETE_PATH = '/api/session-delete/delete'
+    const STATUS_PATH = '/api/session-delete/status'
+    const BACKGROUND_STORAGE_KEY = 'dsh-session-delete:background:v1'
+    const BACKGROUND_POLL_MS = 1_500
     /** Word the user must type before the last button enables. */
     const CONFIRM_WORD = 'delete'
     /** Private class prefix; never collides with host class names. */
@@ -75,6 +78,10 @@ export function createDeletePlugin(require) {
       'result.title.partial': 'Deletion not finished',
       'result.title.failed': 'Deletion failed',
       'result.title.already': 'Already deleted',
+      'result.doneDescription': 'Deletion complete. The layers below show what happened.',
+      'background.running': 'Deleting the session in the background — you can keep working',
+      'background.runningTitle': 'Deleting “{title}” in the background — you can keep working',
+      'background.hint': 'The result window will open automatically.',
       'result.retry': 'Retry',
       'result.job': 'Job: {id}',
       'result.layers': 'What happened',
@@ -83,6 +90,7 @@ export function createDeletePlugin(require) {
       'result.layerStatus.pending': 'not finished',
       'result.layerStatus.failed': 'error',
       'result.layerStatus.skipped': 'skipped',
+      'result.layerStatus.queued': 'in background',
 }
 
     const ru = {
@@ -127,6 +135,10 @@ export function createDeletePlugin(require) {
       'result.title.partial': 'Удаление не завершено',
       'result.title.failed': 'Удалить не удалось',
       'result.title.already': 'Уже удалено',
+      'result.doneDescription': 'Удаление завершено. Слои ниже показывают, что именно произошло.',
+      'background.running': 'Удаление сессии идёт в фоне — можно продолжать работу',
+      'background.runningTitle': 'Удаление «{title}» идёт в фоне — можно продолжать работу',
+      'background.hint': 'Окно с результатом откроется автоматически.',
       'result.retry': 'Повторить',
       'result.job': 'Задание: {id}',
       'result.layers': 'Что произошло',
@@ -135,6 +147,7 @@ export function createDeletePlugin(require) {
       'result.layerStatus.pending': 'не завершено',
       'result.layerStatus.failed': 'ошибка',
       'result.layerStatus.skipped': 'пропущено',
+      'result.layerStatus.queued': 'в фоне',
 }
 
     const de = {
@@ -383,6 +396,9 @@ export function createDeletePlugin(require) {
 .${P}-root{pointer-events:auto;position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:max(24px,var(--dsh-frame-overlay-top,24px)) 24px}
 .${P}-mask{position:absolute;inset:var(--dsh-frame-chrome-top,0px) 0 0;backdrop-filter:var(--dsw-mask-blur,blur(2px))}
 .${P}-mask:after{content:"";position:absolute;inset:0;background:var(--dsw-alias-bg-mask-1,rgba(0,0,0,.35));animation:${P}-enter var(--ds-transition-duration,150ms) var(--ds-ease-in-out,ease)}
+.${P}-bg{position:fixed;right:20px;bottom:20px;z-index:1001;box-sizing:border-box;display:flex;flex-direction:column;gap:2px;max-width:min(360px,calc(100vw - 40px));padding:10px 14px;border-radius:12px;border:1px solid var(--dsw-alias-border-secondary,rgba(128,128,128,.3));background:var(--dsw-alias-bg-layer-2,#fff);box-shadow:var(--dsw-elevation-prominent,0 12px 40px rgba(0,0,0,.24));color:var(--dsw-alias-label-primary,#16181d);font-size:12.5px;line-height:18px;pointer-events:none}
+.${P}-bg-text{font-weight:600;overflow-wrap:anywhere}
+.${P}-bg-hint{opacity:.72;font-size:11.5px;overflow-wrap:anywhere}
 .${P}-dialog{box-sizing:border-box;position:relative;z-index:1;display:flex;flex-direction:column;gap:20px;width:min(460px,100%);max-height:calc(100dvh - 48px);padding:0 0 24px;overflow:hidden;border:0;border-radius:var(--dsw-radius-panel,16px);background:var(--dsw-alias-bg-layer-2,#fff);box-shadow:var(--dsw-elevation-prominent,0 12px 40px rgba(0,0,0,.24));color:var(--dsw-alias-label-primary,#16181d);font:inherit;animation:${P}-enter var(--ds-transition-duration,150ms) var(--ds-ease-in-out,ease)}
 .${P}-dialog:focus{outline:none}
 .${P}-content{display:flex;flex-direction:column;width:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain}
@@ -436,6 +452,7 @@ export function createDeletePlugin(require) {
 }
 @keyframes ${P}-enter{0%{opacity:0}to{opacity:1}}
 @media (max-width:640px){.${P}-footer{padding:0 16px}.${P}-button{flex:1 1 auto;justify-content:center}.${P}-dialog{border-radius:14px}}
+@media (max-width:640px){.${P}-bg{right:12px;left:12px;bottom:12px;max-width:none}}
 @media(prefers-reduced-motion:reduce){
 .${P}-mask:after,.${P}-dialog{animation:none}
 }
@@ -447,6 +464,35 @@ export function createDeletePlugin(require) {
     let translate = (key) => key
     // Итог регистрации секции страницы плагина: показываем в карточке списка.
     let detailState = 'не регистрировали'
+
+    function readStoredBackground() {
+      try {
+        const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(BACKGROUND_STORAGE_KEY) : null
+        if (raw === null || raw === '') return null
+        const parsed = JSON.parse(raw)
+        if (parsed === null || typeof parsed !== 'object') return null
+        const jobId = typeof parsed.jobId === 'string' ? parsed.jobId : ''
+        const sessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId : ''
+        if (jobId === '' || sessionId === '') return null
+        return {
+          jobId,
+          sessionId,
+          title: typeof parsed.title === 'string' ? parsed.title : '',
+          deleteFiles: parsed.deleteFiles === true,
+          startedAt: Number(parsed.startedAt) || Date.now(),
+        }
+      } catch {
+        return null
+      }
+    }
+
+    function saveBackground(background) {
+      try {
+        if (typeof localStorage === 'undefined') return
+        if (background === null || background === undefined) localStorage.removeItem(BACKGROUND_STORAGE_KEY)
+        else localStorage.setItem(BACKGROUND_STORAGE_KEY, JSON.stringify(background))
+      } catch { /* localStorage can be unavailable или переполнен */ }
+    }
 
     const initialState = {
       open: false,
@@ -460,10 +506,13 @@ export function createDeletePlugin(require) {
       result: null,
       relatedOpen: false,
       filesOpen: false,
+      background: null,
     }
 
-    let state = { ...initialState }
+    let state = { ...initialState, background: readStoredBackground() }
     const listeners = new Set()
+    let backgroundTimer = null
+    let backgroundPollBusy = false
 
     function getState() {
       return state
@@ -471,6 +520,7 @@ export function createDeletePlugin(require) {
 
     function patch(next) {
       state = { ...state, ...next }
+      if (Object.prototype.hasOwnProperty.call(next, 'background')) saveBackground(state.background)
       for (const listener of [...listeners]) {
         try {
           listener()
@@ -507,12 +557,12 @@ export function createDeletePlugin(require) {
     /* -------------------------------------------------------------- actions */
 
     function openDialog(target) {
-      patch({ ...initialState, open: true, target })
+      patch({ ...initialState, open: true, target, background: state.background })
     }
 
     function closeDialog() {
       if (state.busy) return
-      patch({ ...initialState })
+      patch({ ...initialState, background: state.background })
     }
 
     function describeFailure(payload, status) {
@@ -544,6 +594,85 @@ export function createDeletePlugin(require) {
       }
     }
 
+    function startBackgroundPolling() {
+      if (state.background === null || state.background === undefined) return
+      if (backgroundTimer !== null) return
+      backgroundTimer = setInterval(() => { void pollBackground() }, BACKGROUND_POLL_MS)
+      void pollBackground()
+    }
+
+    function stopBackgroundPolling() {
+      if (backgroundTimer !== null) {
+        clearInterval(backgroundTimer)
+        backgroundTimer = null
+      }
+    }
+
+    /** Опросить host о фоновом удалении; завершённый результат открыть окном. */
+    async function pollBackground() {
+      if (backgroundPollBusy) return
+      const background = state.background
+      if (background === null || background === undefined) {
+        stopBackgroundPolling()
+        return
+      }
+      backgroundPollBusy = true
+      try {
+        const { response, payload } = await postJson(STATUS_PATH, { jobId: background.jobId }, 20_000)
+        // Пока шёл запрос, могли закрыть/заменить фон или уже показать итог.
+        if (state.background === null || state.background.jobId !== background.jobId) return
+        if (response.status === 404) {
+          stopBackgroundPolling()
+          const message = payload !== null && typeof payload === 'object' && typeof payload.message === 'string'
+            ? payload.message
+            : 'фоновая задача не найдена'
+          patch({
+            ...initialState,
+            open: true,
+            step: 'word',
+            target: { sessionId: background.sessionId, displayTitle: background.title },
+            deleteFiles: background.deleteFiles === true,
+            draft: '',
+            error: translate('error.generic', { message }),
+            background: null,
+          })
+          return
+        }
+        if (response.ok && payload !== null && typeof payload === 'object' && payload.ok === true && payload.status === 'running') {
+          const stage = typeof payload.stage === 'string' ? payload.stage : ''
+          if (stage !== '' && stage !== background.stage) {
+            patch({ background: { ...background, stage } })
+          }
+          return
+        }
+        if (response.ok && payload !== null && typeof payload === 'object' && payload.ok === true
+          && payload.status === 'done' && payload.result !== null && typeof payload.result === 'object') {
+          stopBackgroundPolling()
+          refreshSessions()
+          const result = payload.result
+          patch({
+            ...initialState,
+            open: true,
+            step: 'result',
+            target: {
+              sessionId: background.sessionId,
+              displayTitle: background.title !== '' ? background.title : (typeof result.title === 'string' ? result.title : ''),
+            },
+            deleteFiles: background.deleteFiles === true,
+            result,
+            background: null,
+          })
+          return
+        }
+        console.warn('[session-delete] status request returned unexpected response:', response.status)
+      } catch (error) {
+        // Сеть/DSH перезапускается: продолжаем опрос, фоновая задача не теряется.
+        console.warn('[session-delete] background status check failed:', error)
+      } finally {
+        backgroundPollBusy = false
+      }
+    }
+
     /** Step one: ask the Host what this deletion would touch. */
     async function startInspection() {
       const target = state.target
@@ -571,17 +700,48 @@ export function createDeletePlugin(require) {
       }
     }
 
-    /** Last step: perform the confirmed deletion. */
+    function newBackgroundJobId() {
+      try {
+        if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+          return `bg-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
+        }
+      } catch { /* fall through to Math.random */ }
+      return `bg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    }
+
+    /** Last step: confirm the deletion. Modern host runs it in background. */
     async function confirmDelete() {
       const target = state.target
       if (target === null || state.busy) return
-      patch({ busy: true, error: null })
+      const background = {
+        jobId: newBackgroundJobId(),
+        sessionId: target.sessionId,
+        title: typeof target.displayTitle === 'string' ? target.displayTitle : '',
+        deleteFiles: state.deleteFiles === true,
+        startedAt: Date.now(),
+      }
+      patch({ busy: true, error: null, background })
       try {
         const { response, payload } = await postJson(DELETE_PATH, {
           sessionId: target.sessionId,
           confirm: CONFIRM_WORD,
           deleteFiles: state.deleteFiles === true,
+          background: true,
+          jobId: background.jobId,
+          title: background.title,
         })
+        if (response.ok && payload !== null && typeof payload === 'object' && payload.background === true) {
+          // Host принял задачу: закрываем блокирующий диалог и продолжаем
+          // работать. Окно результата откроет опрос статуса.
+          const accepted = {
+            ...background,
+            ...(typeof payload.jobId === 'string' && payload.jobId !== '' ? { jobId: payload.jobId } : {}),
+            ...(typeof payload.stage === 'string' && payload.stage !== '' ? { stage: payload.stage } : {}),
+          }
+          patch({ ...initialState, open: false, target: null, background: accepted })
+          startBackgroundPolling()
+          return
+        }
         // Host отдаёт 200 и полный отчёт даже при ok:false/overall:partial
         // (например, недоступен резерв): показываем слои и «Повторить», а не
         // общую ошибку «HTTP 409».
@@ -591,22 +751,22 @@ export function createDeletePlugin(require) {
           refreshSessions()
           const outcome = normalizeDeletionResult(payload)
           if (outcome.overall === 'done') {
-            patch({ ...initialState })
+            patch({ ...initialState, background: null })
             return
           }
           // partial/failed: показываем слои и даём «Повторить» тем же вызовом.
-          patch({ busy: false, step: 'result', result: payload, error: null })
+          patch({ busy: false, step: 'result', result: payload, error: null, background: null })
           return
         }
         // Даже при ошибке/частичном удалении хост мог уже убрать сессию из
         // workspace и локального стора — перечитываем список, чтобы строка не
         // осталась висеть в «Разгруппировано» как осиротевшая.
         refreshSessions()
-        patch({ busy: false, error: describeFailure(payload, response.status) })
+        patch({ busy: false, background: null, error: describeFailure(payload, response.status) })
       } catch (error) {
         console.error('[session-delete] delete request failed:', error)
         refreshSessions()
-        patch({ busy: false, error: translate('error.network') })
+        patch({ busy: false, background: null, error: translate('error.network') })
       }
     }
 
@@ -652,9 +812,26 @@ export function createDeletePlugin(require) {
 
     function SessionDeleteDialog() {
       const current = usePluginState()
-      if (current.open !== true || current.target === null) return null
-
       const t = translate
+      if (current.open !== true || current.target === null) {
+        // Идёт фоновое удаление: небольшой неблокирующий индикатор можно
+        // продолжать работать; по завершении окно результата откроется само.
+        if (current.background === null || current.background === undefined) return null
+        const background = current.background
+        return h('div', {
+          className: `${P}-bg`,
+          role: 'status',
+          'aria-live': 'polite',
+          'data-background-job': background.jobId,
+        }, [
+          h('span', { key: 'text', className: `${P}-bg-text` },
+            background.title !== ''
+              ? t('background.runningTitle', { title: background.title })
+              : t('background.running')),
+          h('span', { key: 'hint', className: `${P}-bg-hint` }, t('background.hint')),
+        ])
+      }
+
       const target = current.target
       const info = current.info
       const related = info !== null && Array.isArray(info.related) ? info.related : []
@@ -713,8 +890,14 @@ export function createDeletePlugin(require) {
           ? t('result.title.already')
           : outcome.overall === 'failed'
             ? t('result.title.failed')
-            : t('result.title.partial')
-        description = outcome.overall === 'failed' ? t('result.failed') : t('result.partial')
+            : outcome.overall === 'done'
+              ? t('result.title.done')
+              : t('result.title.partial')
+        description = outcome.overall === 'failed'
+          ? t('result.failed')
+          : outcome.overall === 'done'
+            ? t('result.doneDescription')
+            : t('result.partial')
         body = [
           outcome.jobId !== ''
             ? h('p', { key: 'job', className: `${P}-status`, 'data-job-id': outcome.jobId }, t('result.job', { id: outcome.jobId }))
@@ -751,16 +934,18 @@ export function createDeletePlugin(require) {
           errorNode,
           busy ? h('p', { key: 'status', className: `${P}-status`, role: 'status' }, t('dialog.deleting')) : null,
         ]
-        footer = [
-          h(Button, { key: 'no', variant: 'outline', disabled: busy, onClick: close }, t('dialog.no')),
-          h(Button, {
-            key: 'retry',
-            variant: 'outline',
-            danger: true,
-            disabled: busy,
-            onClick: () => { void confirmDelete() },
-          }, t('result.retry')),
-        ]
+        footer = outcome.overall === 'done'
+          ? [h(Button, { key: 'close', variant: 'outline', onClick: close }, t('dialog.close'))]
+          : [
+            h(Button, { key: 'no', variant: 'outline', disabled: busy, onClick: close }, t('dialog.no')),
+            h(Button, {
+              key: 'retry',
+              variant: 'outline',
+              danger: true,
+              disabled: busy,
+              onClick: () => { void confirmDelete() },
+            }, t('result.retry')),
+          ]
       } else if (current.step === 'word') {
         const sessionTitle = info !== null && info.session !== undefined && typeof info.session.title === 'string'
           ? info.session.title
@@ -925,6 +1110,13 @@ export function createDeletePlugin(require) {
         id: 'session-delete.dialog',
         order: 1000,
       }, SessionDeleteDialog))
+
+      // После перезагрузки страницы/включения плагина незавершённое фоновое
+      // удаление продолжает опрашиваться; при отключении таймер убирается.
+      ctx.effect(() => {
+        if (state.background !== null && state.background !== undefined) startBackgroundPolling()
+        return () => stopBackgroundPolling()
+      }, 'session-delete: background polling')
     }
 
       return {
@@ -936,6 +1128,8 @@ export function createDeletePlugin(require) {
           getState,
           setState: (next) => patch(next ?? {}),
           resetState: () => patch({ ...initialState }),
+          pollBackground,
+          stopBackgroundPolling,
           relatedChildren: (related) => (Array.isArray(related) ? related.filter((row) => row?.relation === 'child').length : 0),
           relatedSummary: (related) => {
             const rows = Array.isArray(related) ? related : [];

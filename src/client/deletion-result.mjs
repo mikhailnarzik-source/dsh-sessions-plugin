@@ -24,6 +24,7 @@ const STATUS_LABELS = {
   pending: 'не завершено',
   failed: 'ошибка',
   skipped: 'пропущено',
+  queued: 'в фоне',
 };
 
 /** Подпись слоя; неизвестный ключ возвращается как есть. */
@@ -56,7 +57,7 @@ export function layerStatusLabel(status) {
 export function layerTone(status) {
   if (status === 'done') return 'ok';
   if (status === 'failed') return 'error';
-  if (status === 'skipped') return 'muted';
+  if (status === 'skipped' || status === 'queued') return 'muted';
   return 'warn';
 }
 

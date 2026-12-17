@@ -474,6 +474,36 @@ test('доступность: тосты role=status/aria-live, UpdateDialog rol
   assert.match(css, /\.dshs-tab:focus-visible\{/, 'focus-visible у вкладок оформлен')
 })
 
+test('компактные статусы честно показывают «не настроено» и ошибку последнего запуска', () => {
+  const compactStatus = (initialState) => {
+    // У мини-React хуки общие на стенд, поэтому плашку и иконку рисуем раздельно.
+    const badgeClient = createClient({ initialState })
+    const dock = badgeClient.registrations.find((item) => item.options.name === 'conversation.composer.dock')
+    const badgeTree = badgeClient.component(dock.component, {})
+    const sidebarClient = createClient({ initialState })
+    const sidebar = sidebarClient.registrations.find((item) => item.options.name === 'sidebar.panellist')
+    const sidebarTree = sidebarClient.component(sidebar.component, { size: 16 })
+    const badge = walk(badgeTree).find((node) => classNameOf(node) === 'dshs-sync-badge')
+    const icon = walk(sidebarTree).find((node) => typeof node.props?.title === 'string'
+      && (node.props.title.includes('Синхронизация') || node.props.title.includes('Синхронизировано') || node.props.title.includes('Ошибка синхронизации')))
+    return { badge, icon, sidebarTree }
+  }
+
+  // Данные уже загружены, но синхронизация не настроена: серый статус, не зелёный.
+  const unconfigured = compactStatus(hostState({ ready: false, pending: true }))
+  assert.equal(unconfigured.badge.props['data-state'], 'off')
+  assert.match(unconfigured.badge.props['aria-label'], /не настроено/)
+  assert.equal(unconfigured.icon.props.title, 'Синхронизация не настроена')
+
+  // Последний запуск завершился ошибкой: красный статус и в шапке, и у иконки.
+  const failed = compactStatus(hostState({ lastRun: { at: '2026-11-22T10:00:00.000Z', ok: false, message: 'сбой' } }))
+  assert.equal(failed.badge.props['data-state'], 'error')
+  assert.match(failed.badge.props['aria-label'], /ошибка синхронизации/)
+  assert.equal(failed.icon.props.title, 'Ошибка синхронизации')
+  assert.ok(walk(failed.sidebarTree).some((node) => String(node.props?.style?.background ?? '').includes('error-primary')),
+    'точка иконки окрашена как ошибка, а не зелёная')
+})
+
 // --- 5. Раздельные dirty-флаги ---------------------------------------------
 
 test('dirty-флаги разделены: automation/storage/secondary не зажигают чужие карточки', () => {

@@ -228,6 +228,24 @@ error: status?.ok === false
         }
       };
 
+      /** Быстрый тумблер автосинхронизации: host меняет только autoSync.enabled. */
+      const setAutoSync = async (enabled) => {
+        publish({ busy: 'autoSync', notice: '', error: '' });
+        try {
+          const data = await post(CONFIG_PATH, { autoSyncEnabled: enabled === true });
+          publish({
+            data,
+            busy: '',
+            notice: enabled === true ? 'Автосинхронизация включена' : 'Автосинхронизация выключена',
+            error: '',
+          });
+          return true;
+        } catch (error) {
+          publish({ busy: '', notice: '', error: `Не удалось переключить автосинхронизацию: ${explain(error)}` });
+          return false;
+        }
+      };
+
       /**
        * Запуск обмена: push/pull/sync. Рядом с notice/error публикуется
        * компактная сводка `syncResult` — её показывают верхний блок «Ручная
@@ -335,6 +353,7 @@ error: status?.ok === false
     runOnboardingAction,
     copyOnboardingCommand,
     save,
+    setAutoSync,
     run,
     cancelRun,
     runPlan,

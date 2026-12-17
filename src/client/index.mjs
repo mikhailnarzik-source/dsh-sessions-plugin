@@ -19,6 +19,8 @@ import { makeRuntime } from './runtime.mjs';
 import { makeShell } from './shell.mjs';
 import { makeSections } from './sections.mjs';
 import { makeTestApi } from './test-api.mjs';
+import { makeStartupBanner } from './startup-banner.mjs';
+import { makeContextMeter } from './context-meter.mjs';
 
 // Собственная панель плагина в левой панели: ключ main-панели и id строки
 // обязаны совпадать, иначе клик не найдёт страницу. id в состоянии видимости
@@ -81,6 +83,8 @@ window.__ModuleLoader__.load({
     // Базовые слои: стили и тема, store, сессии, профиль, правила,
     // режимы, встроенный плагин удаления и действия страницы (вне ctx).
     const runtime = makeRuntime({ h, React, createPortal, require });
+    const StartupBanner = makeStartupBanner({ h, React, createPortal });
+    const ContextMeter = makeContextMeter({ h, React });
     const { S, store, labels, sessions, profile, rules, modes, deleteClient, icons, actions } = runtime;
     const { CollapsedItem } = runtime;
 
@@ -169,6 +173,7 @@ window.__ModuleLoader__.load({
         run: actions.run,
         runPlan: actions.runPlan,
         save: actions.save,
+        setAutoSync: actions.setAutoSync,
         refreshOnboarding: actions.refreshOnboarding,
         runOnboardingAction: actions.runOnboardingAction,
         copyOnboardingCommand: actions.copyOnboardingCommand,
@@ -281,6 +286,16 @@ window.__ModuleLoader__.load({
 
       // Индикатор перед названием сессии: облако/монитор по макету.
       try {
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'dsh-sync.startup',
+          order: 200,
+        }, StartupBanner));
+      } catch (error) {
+        console.error('[dsh-sync] плашка стартовой сверки недоступна:', error);
+      }
+
+      try {
         ctx.slots.inject('sidebar.session.row.leading', () => ctx.slots.register({
           name: 'sidebar.session.row.leading',
           id: 'dsh-sync',
@@ -327,6 +342,16 @@ window.__ModuleLoader__.load({
         }, SyncHeaderBadge));
       } catch (error) {
         console.error('[dsh-sync] плашка у поля ввода недоступна:', error);
+      }
+      try {
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock',
+          id: 'dsh-sync-context',
+          order: 82,
+          inject: (sessionId) => ({ sessionId: String(sessionId ?? '') }),
+        }, ContextMeter));
+      } catch (error) {
+        console.error('[dsh-sync] индикатор контекста недоступен:', error);
       }
 
       // Настройки на странице плагина в панели «Плагины»: только для своего пакета.

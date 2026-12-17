@@ -327,13 +327,13 @@ test('permanent-delete: группа — родитель user, субагент
 
 // --- протокол --------------------------------------------------------------
 
-test('протокол: LOG_FORMAT=5, protocol.json v2/minClient, dsh.format не понижается', async () => {
-  assert.equal(LOG_FORMAT, 5)
-  assert.deepEqual(protocolDescriptor(), { v: 2, minClient: '1.3.0', ledger: 'deletions', history: 'snapshot' })
+test('протокол: LOG_FORMAT=6, protocol.json v3/minClient 1.5.3, dsh.format не понижается', async () => {
+  assert.equal(LOG_FORMAT, 6)
+  assert.deepEqual(protocolDescriptor(), { v: 3, minClient: '1.5.3', ledger: 'deletions', history: 'snapshot' })
   const env = await makeEnv()
   try {
     const written = await writeProtocol(env.mirror)
-    assert.equal(written.v, 2)
+    assert.equal(written.v, 3)
     const read = await readProtocol(env.mirror)
     assert.equal(read.ledger, 'deletions')
     assert.equal(read.history, 'snapshot')

@@ -33,6 +33,7 @@ import { backupProgress, uploadProgressPath } from './lib/progress.mjs'
 import { apply as applyDeletePlugin } from './delete/index.js'
 import { matchProjectPath } from './lib/mirror-meta.mjs'
 import { listLocalSessions, listMirrorSessionsCached, localSessionDir, remapTo, sessionsOfProject, splitLog } from './lib/store.mjs'
+import { decodeFrame, frameSlices } from './lib/frames.mjs'
 import { canonicalRestoreId, chooseCanonical, findQuarantineProject, quarantineSupersededCopy, rankCandidates, resolveTombstoneIds, restoredFromOf } from './lib/deletions.mjs'
 import {
   GIT_HISTORY_WARNING,
@@ -85,7 +86,7 @@ import {
   unsupportedBackendMessage,
 } from './lib/outbox.mjs'
 import { buildSessionGroups, descendantsOf, rootOf } from './lib/session-groups.mjs'
-import { pullReplicated, pushReplicated, secondaryConfig } from './lib/replica.mjs'
+import { pullReplicated, pushReplicated, queueSecondarySync, secondaryConfig } from './lib/replica.mjs'
 import {
 cancelSecondaryInit,
 initializeSecondaryChannel,
@@ -138,6 +139,8 @@ import {
 } from './lib/session-rules.mjs'
 import { autoAssignOwners, firstSeenProjects, migrateOwnerRules, planOwnerRules, releaseLegacyAutoOwners } from './lib/owner-rules.mjs'
 import { WORKSPACE_STORE, clearWorkspacePending, planWorkspace, readLocalWorkspaces, readWorkspacePending, restoreWorkspaceSessionIds, snapshotWorkspaceStore, workspaceAttachedSessionIds } from './lib/workspace.mjs'
+import { applyWorkspaceGlobals, commitWorkspaceGlobalsPull, matchesProjectPath } from './lib/workspace-globals.mjs'
+import { readStartupState, resumeAutoSyncIfRequested, startupBoot, startupComplete, startupFail, startupIsActive, startupEnabledFromConfig, updateStartupState } from './lib/startup.mjs'
 import { PANEL_LOCAL_ONLY_NOTICE, applyPendingProfile, clearPendingBrowserSettings, discardProfilePlan, formatScheduleProtection, readJournal, readPendingBrowserSettings, readProfileStatus, refreshProfilePlan, writeBrowserSettings } from './lib/profile.mjs'
 import { QUARANTINE_DAYS, TOMBSTONES_FILE, isActiveTombstone, listTombstones, readTombstones, restoreTombstones, writeTombstones } from './lib/tombstones.mjs'
 import { applyGc, gcSettings, planGc, readGcStatus } from './lib/gc.mjs'
@@ -222,6 +225,10 @@ const ONBOARDING_PATH = '/api/dsh-sync/onboarding'
 // P1-4: «Убрать пустые сейчас» — пустые сессии (только заголовок, без названия)
 // в карантин. Без confirm возвращает план и просит подтверждение.
 const BLANK_QUARANTINE_PATH = '/api/dsh-sync/blank-quarantine'
+// Стартовая сверка: плашка прогресса и обязательный перезапуск после обновления логов.
+const STARTUP_PATH = '/api/dsh-sync/startup'
+// Компактный индикатор контекста активной сессии в доке композера.
+const CONTEXT_PATH = '/api/dsh-sync/context'
 
 // --- уведомления -----------------------------------------------------------
 // Кольцевой буфер: клиент забирает всё, что появилось после его курсора, и
@@ -1600,6 +1607,27 @@ async function saveSettings(ctx, payload) {
     // копия — страховка, не критично
   }
 
+  // Быстрый тумблер «Автосинхронизация»: отдельный payload не содержит формы
+  // проекта и не должен проходить по обычному пути saveSettings (иначе
+  // projectId по умолчанию перезаписал бы projects). Меняем только блок
+  // autoSync, сохраняя остальные поля и секреты.
+  if (typeof payload.autoSyncEnabled === 'boolean' && Object.keys(payload).length === 1) {
+    const enabled = payload.autoSyncEnabled === true
+    config.autoSync = {
+      ...(config.autoSync ?? {}),
+      enabled,
+      // При включении возвращаем приём на старте; при выключении не трогаем
+      // пользовательский pullOnStart, чтобы он применился после включения.
+      ...(enabled ? { pullOnStart: true } : {}),
+    }
+    await saveConfig(home, config)
+    automation.enabled = enabled
+    automation.state = enabled ? 'idle' : 'paused'
+    if (enabled) automation.backoff = emptyBackoff()
+    invalidateStateSnapshot()
+    return readState(ctx)
+  }
+
   const remote = typeof payload.remote === 'string' ? payload.remote.trim() : config.remote
   const folder = typeof payload.repoDir === 'string' ? payload.repoDir.trim() : config.repoDir
   const projectIdRaw = typeof payload.projectId === 'string' ? payload.projectId.trim() : ''
@@ -2729,6 +2757,13 @@ async function runPruneWithToken(ctx, payload = {}, githubToken = '') {
       }
     }
     const summary = outcome
+    if (summary?.layers?.secondary?.status === 'queued') {
+      try {
+        await queueSecondarySync(home, config)
+      } catch (error) {
+        console.warn('[dsh-sync] не удалось поставить резерв в очередь после prune:', error)
+      }
+    }
     const record = {
       ok: true,
       at: new Date().toISOString(),
@@ -3125,6 +3160,120 @@ async function noteOwnerAssignment(home, assigned) {
 }
 
 /**
+ * Контекст активной сессии и примерная цена следующего шага.
+ *
+ * Читаем только локальный лог (незеркальный), кешируем по mtime/size: каждый
+ * опрос UI не должен заново распаковывать 10–15 МБ. Значения — оценка по
+ * тарифам dsh-expenses; это не бухгалтерский отчёт, а ориентир для экономии.
+ */
+const contextUsageCache = new Map()
+
+function isPeakUtcNow(now = Date.now()) {
+  const d = new Date(now)
+  const day = d.getUTCDay()
+  if (day === 0 || day === 6) return false
+  const minutes = d.getUTCHours() * 60 + d.getUTCMinutes()
+  return (minutes >= 60 && minutes < 240) || (minutes >= 360 && minutes < 600)
+}
+
+async function contextPrice(home, model, peak) {
+  try {
+    const cached = JSON.parse(await readFile(join(home, 'dsh-expenses', 'overview-cache.json'), 'utf8'))
+    const rows = cached?.pricing?.models
+    if (!Array.isArray(rows)) return null
+    const wanted = String(model ?? '').trim().toLowerCase()
+    const row = rows.find(item => String(item?.id ?? '').toLowerCase() === wanted)
+    if (!row) return null
+    const pick = (kind) => Number(row?.[kind]?.[peak ? 'peak' : 'offPeak'] ?? NaN)
+    const rates = {
+      cacheHit: pick('cacheHit'),
+      cacheMiss: pick('cacheMiss'),
+      output: pick('output'),
+    }
+    return Object.values(rates).every(Number.isFinite) ? rates : null
+  } catch {
+    return null
+  }
+}
+
+async function findLocalSessionLog(home, sessionId) {
+  const raw = String(sessionId ?? '').trim()
+  if (raw === '') return ''
+  const id = raw.startsWith('session-') ? raw : `session-${raw}`
+  try {
+    const root = join(home, 'sessions')
+    for (const project of await readdir(root, { withFileTypes: true })) {
+      if (!project.isDirectory()) continue
+      const file = join(root, project.name, id, 'session.v4.jsonl.zstd')
+      if (existsSync(file)) return { id, file }
+    }
+  } catch {
+    // нет sessions — индикатор просто скрыт
+  }
+  return ''
+}
+
+async function contextUsageForSession(home, sessionId) {
+  const located = await findLocalSessionLog(home, sessionId)
+  if (!located) return null
+  let st
+  try { st = await stat(located.file) } catch { return null }
+  const cacheKey = `${located.id}|${st.mtimeMs}|${st.size}`
+  if (contextUsageCache.has(cacheKey)) return contextUsageCache.get(cacheKey)
+  let bytes
+  try { bytes = await readFile(located.file) } catch { return null }
+  let lastUsage = null
+  let lastConfig = null
+  for (const [start, end] of frameSlices(bytes)) {
+    const text = decodeFrame(bytes, start, end)
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue
+      let event
+      try { event = JSON.parse(line) } catch { continue }
+      if (event.type === 'request/header') {
+        lastConfig = event.data?.header?.config ?? lastConfig
+      }
+      if (event.type === 'assistant/message') {
+        const usage = event.data?.message?.usage ?? event.data?.usage ?? event.data?.result?.usage
+        if (usage && typeof usage === 'object') lastUsage = usage
+      }
+    }
+  }
+  if (!lastUsage) { if (contextUsageCache.size > 200) contextUsageCache.clear(); return null }
+  const inputTokens = Number(lastUsage.inputTokens ?? 0) || 0
+  const cacheReadTokens = Number(lastUsage.cacheReadTokens ?? 0) || 0
+  const cacheWriteTokens = Number(lastUsage.cacheWriteTokens ?? 0) || 0
+  const outputTokens = Number(lastUsage.outputTokens ?? 0) || 0
+  const totalTokens = Number(lastUsage.totalTokens ?? 0) || (inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens)
+  const peak = isPeakUtcNow()
+  const rates = await contextPrice(home, lastConfig?.model, peak)
+  let stepCostUsd = null
+  if (rates) {
+    stepCostUsd = (
+      cacheReadTokens * rates.cacheHit
+      + (inputTokens + cacheWriteTokens) * rates.cacheMiss
+      + outputTokens * rates.output
+    ) / 1_000_000
+  }
+  const value = {
+    ok: true,
+    sessionId: located.id,
+    contextTokens: totalTokens,
+    inputTokens,
+    cacheReadTokens,
+    outputTokens,
+    model: lastConfig?.model ?? '',
+    reasoningEffort: lastConfig?.reasoningEffort ?? '',
+    stepCostUsd,
+    peak,
+    updatedAt: new Date().toISOString(),
+  }
+  if (contextUsageCache.size > 200) contextUsageCache.clear()
+  contextUsageCache.set(cacheKey, value)
+  return value
+}
+
+/**
  * Один такт фоновой синхронизации: приём по расписанию и отправка при
  * изменениях, но не чаще заданного окна.
  */
@@ -3133,6 +3282,7 @@ async function autoTick(ctx) {
   automation.lastTickAt = Date.now()
 
   const home = dshHome()
+  const startupRun = startupIsActive(home)
   // Первый такт после старта: поднимаем сохранённую паузу, чтобы перезапуск
   // DSH не обнулял backoff и не «долбил» недоступное зеркало.
   if (automation.stateRestored !== true) {
@@ -3143,10 +3293,12 @@ async function autoTick(ctx) {
   try {
     config = await loadConfig(home)
   } catch {
+    if (startupRun) startupFail(home, 'Не удалось прочитать настройки синхронизации')
     return
   }
   const options = config.autoSync ?? {}
   if (options.enabled === false || Object.keys(config.projects ?? {}).length === 0) {
+    if (startupRun) updateStartupState(home, { enabled: false, active: false, phase: 'disabled', percent: 0, message: 'Автосинхронизация выключена' })
     // Автосинхронизация выключена в настройках — машина состояний «paused»,
     // фоновых попыток нет.
     automation.state = 'paused'
@@ -3155,7 +3307,7 @@ async function autoTick(ctx) {
   }
   // Пауза после ошибки pull/push (экспоненциальный backoff): такт пропускаем,
   // ручные действия маршрут /run не блокируются — они вызывают runSync напрямую.
-  if (Number(automation.backoff.nextAt ?? 0) > Date.now()) {
+  if (!startupRun && Number(automation.backoff.nextAt ?? 0) > Date.now()) {
     automation.state = 'backoff'
     void persistAutomationState(home)
     return
@@ -3163,6 +3315,9 @@ async function autoTick(ctx) {
 
   automation.running = true
   automation.state = 'running'
+  let startupPull = null
+  let startupPush = null
+  if (startupRun) automation.backoff = emptyBackoff()
   try {
     const now = Date.now()
     const pullEvery = Math.max(60_000, (options.pullIntervalMinutes ?? 15) * 60_000)
@@ -3171,12 +3326,16 @@ async function autoTick(ctx) {
 
     // Приём: при старте — всегда (если не выключен), дальше по интервалу.
     // Неудачная попытка повторяется через минуту, а не через четверть часа.
-    const pullDue = automation.lastPullAt === 0
-      ? options.pullOnStart !== false
-      : now - automation.lastPullAt >= (automation.lastPullOk ? pullEvery : retryMs)
+    const pullDue = startupRun
+      ? true
+      : automation.lastPullAt === 0
+        ? options.pullOnStart !== false
+        : now - automation.lastPullAt >= (automation.lastPullOk ? pullEvery : retryMs)
 
     if (pullDue) {
+      if (startupRun) updateStartupState(home, { phase: 'pull', percent: 10, message: 'Проверяем облако и локальные сессии…' })
       const record = await runSync(ctx, 'pull')
+      startupPull = record
       automation.lastPullAt = Date.now()
       if (record?.busy === true) {
         // Лок занят другой операцией — такт пропущен, это не ошибка.
@@ -3184,6 +3343,13 @@ async function autoTick(ctx) {
       } else {
         automation.lastPullOk = record?.ok === true
         if (record?.ok !== true) automation.lastError = String(record?.message ?? '')
+      }
+      if (startupRun) {
+        updateStartupState(home, {
+          phase: 'push',
+          percent: record?.ok === true ? 62 : 35,
+          message: record?.ok === true ? 'Сверка завершена. Проверяем локальные изменения…' : 'Не удалось получить облачное состояние',
+        })
       }
     } else if (automation.lastPullAt === 0) {
       automation.lastPullAt = Date.now()
@@ -3227,7 +3393,9 @@ async function autoTick(ctx) {
       automation.workspaceCount = workspaceCount
 
       if ((changed && pushDue) || shrunk) {
+        if (startupRun) updateStartupState(home, { phase: 'push', percent: 75, message: 'Отправляем локальные изменения в облако…' })
         const record = await runSync(ctx, 'push')
+        startupPush = record
         automation.lastPushAt = Date.now()
         if (record?.busy === true) {
           // Другая запись держит зеркало — отправим на следующем такте.
@@ -3237,6 +3405,7 @@ async function autoTick(ctx) {
           automation.lastError = record?.ok === true ? '' : String(record?.message ?? '')
           if (record?.ok === true) automation.fingerprint = fingerprint
         }
+        if (startupRun) updateStartupState(home, { phase: 'applying', percent: 92, message: 'Проверяем результат и готовим сессии…' })
       }
     }
 
@@ -3250,8 +3419,24 @@ async function autoTick(ctx) {
         pushNotice('info', `Назначены владельцы сессий: ${ownerAssigned}. Отправлять их теперь может только это устройство.`)
       }
     }
+    if (startupRun) {
+      const pullOk = startupPull?.ok === true
+      const pushOk = startupPush === null || startupPush?.ok === true
+      if (pullOk && pushOk) {
+        startupComplete(home, {
+          ok: true,
+          pull: startupPull?.pull ?? startupPull ?? null,
+          push: startupPush?.push ?? startupPush ?? null,
+          removed: Number(startupPull?.removed ?? 0) + Number(startupPush?.removed ?? 0),
+          message: automation.lastError,
+        })
+      } else {
+        startupFail(home, startupPull?.message || startupPush?.message || automation.lastError || 'Синхронизация не завершена')
+      }
+    }
   } catch (error) {
     automation.lastError = error instanceof Error ? error.message : String(error)
+    if (startupRun) startupFail(home, automation.lastError)
     // Ошибка вне pull/push (например, отпечаток локального стора): повтор
     // автоматически не планируем, но панель должна честно показать error.
     if (automation.state !== 'backoff') automation.state = 'error'
@@ -4587,17 +4772,35 @@ async function withWorkspaceGuard(action) {
 async function applyWorkspacePending(ctx, config) {
   return withWorkspaceGuard(async () => {
     const pending = await readWorkspacePending(dshHome())
-    if (pending.pendingAttach.length === 0) return 0
+    const hasGlobal = ['archiveSessionIds', 'unarchiveSessionIds', 'pinSessionIds', 'unpinSessionIds']
+      .some(key => pending[key].length > 0)
+    if (pending.pendingAttach.length === 0 && !hasGlobal) return 0
     let attached = 0
     for (const item of pending.pendingAttach) {
       if (typeof item.path !== 'string' || !Array.isArray(item.sessionIds)) continue
       attached += await attachSessions(ctx, item.path, item.sessionIds)
     }
-    if (attached > 0) {
+    let changed = 0
+    let failed = 0
+    if (hasGlobal) {
+      let registry
+      try {
+        registry = ctx?.get?.('workspaceRegistry')
+      } catch {
+        registry = undefined
+      }
+      const applied = await applyWorkspaceGlobals(registry, pending)
+      changed = applied.changed
+      failed = applied.failed
+      if (failed === 0) {
+        await commitWorkspaceGlobalsPull(dshHome(), pending).catch(() => {})
+      }
+    }
+    if (failed === 0 && (attached > 0 || changed > 0 || hasGlobal)) {
       await clearWorkspacePending(dshHome())
       invalidateSessionStates()
     }
-    return attached
+    return attached + changed
   })
 }
 
@@ -5075,6 +5278,9 @@ async function runDeleteEverywhereAction(ctx, payload = {}) {
     jobId: typeof payload.jobId === 'string' ? payload.jobId : undefined,
     // По умолчанию чистим только копии хранилищ: durable-сессию удаляет панель.
     skipLocal: payload.includeLocal !== true,
+    // Сетевой резерв не держит панельное удаление: слой «в фоне», синхронизацию
+    // резерва запускает отдельный процесс ниже.
+    backgroundSecondary: true,
     writeTombstones: payload.writeTombstones === true,
     syncMirror: payload.syncMirror === true,
     // attachmentCandidates из HTTP игнорируются: только серверный скан логов.
@@ -5082,6 +5288,14 @@ async function runDeleteEverywhereAction(ctx, payload = {}) {
     by: 'owner',
     ...(typeof payload.project === 'string' && payload.project.trim() !== '' ? { project: payload.project.trim() } : {}),
   })
+  if (report?.layers?.secondary?.status === 'queued') {
+    try {
+      const queued = await queueSecondarySync(home, config)
+      if (queued === false) console.warn('[dsh-sync] резерв не поставлен в очередь после удаления: нет настроек/уже идёт')
+    } catch (error) {
+      console.warn('[dsh-sync] не удалось поставить резерв в очередь после удаления:', error)
+    }
+  }
   if (report.busy === true) return { status: 409, body: mirrorBusyBody(report, { action: 'delete-everywhere' }) }
   if (report.code === 'confirm-required' || report.code === 'delete/plan-invalid' || report.code === 'delete/local-only-disabled' || report.code === 'delete/session-locked' || report.code === 'ledger/corrupt' || report.code === 'mirror/busy') {
     return { status: report.status ?? 409, body: report }
@@ -5942,6 +6156,12 @@ async function archiveLegacyAutoForks(ctx) {
   } catch {
     return 0
   }
+  let config
+  try {
+    config = await loadConfig(home)
+  } catch {
+    return 0
+  }
   const attached = new Set((registry.list?.() ?? []).flatMap(workspace => workspace.sessionIds ?? []))
   const candidates = local.filter(session => {
     const header = session.header ?? {}
@@ -5950,7 +6170,7 @@ async function archiveLegacyAutoForks(ctx) {
     if (header.origin !== undefined) return false
     if (header.delegationDepth !== 0) return false
     if (header.createdAt !== LEGACY_AUTO_FORK_CREATED_AT) return false
-    if (header.cwd !== 'C:\\\\harness' && header.cwd !== 'C:\\harness') return false
+    if (!matchesProjectPath(header.cwd, config)) return false
     if (attached.has(session.id)) return false
     return true
   })
@@ -5980,6 +6200,12 @@ async function archiveLegacyAutoForks(ctx) {
 /** Включить фоновую синхронизацию: первый такт через 10 с, дальше раз в минуту. */
 function startAutomation(ctx) {
   automation.enabled = true
+  try {
+    resumeAutoSyncIfRequested(dshHome())
+    startupBoot(dshHome(), { enabled: startupEnabledFromConfig(dshHome()) })
+  } catch {
+    // индикатор прогресса не должен мешать запуску синхронизации
+  }
   // Чистое состояние на старте плагина: дальше поднимаем сохранённый backoff.
   automation.state = 'idle'
   automation.running = false
@@ -6321,11 +6547,21 @@ export function apply(ctx) {
     }
   }
 
-  route('state', STATE_PATH, async () => {
+route('state', STATE_PATH, async () => {
     // Ответ — из общего снапшота: /sessions не собирает те же данные заново.
     const { value } = await stateSnapshot.get()
     if (value.stateError !== '') throw new Error(value.stateError)
     return json(value.state)
+  })
+
+  // Плашка стартовой сверки: читается очень часто (короткий GET), ничего
+  // не меняет и не запускает синхронизацию. Все решения принимает host.
+  route('startup', STARTUP_PATH, async () => json({ ok: true, ...readStartupState(dshHome()) }))
+  // Компактный индикатор в доке композера: контекст и оценка цены шага.
+  route('context', CONTEXT_PATH, async (request) => {
+    const payload = await body(request)
+    const usage = await contextUsageForSession(dshHome(), payload?.sessionId)
+    return json(usage ?? { ok: false, sessionId: String(payload?.sessionId ?? ''), code: 'context/not-found' })
   })
 
   /** Настройки и снимок центра конфликтов для GET/ответа разрешения. */

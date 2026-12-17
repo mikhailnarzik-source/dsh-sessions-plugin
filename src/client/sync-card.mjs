@@ -462,7 +462,7 @@ import { normalizeDeletionResult, deletionOutcomeTitle, layerStatusLabel } from 
  * Зависимости apply(ctx) (t/publish/refresh/run/save и действия онбординга) и
  * компоненты страницы приходят аргументами, поэтому поведение остаётся прежним.
  */
-export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, ConflictsSection, t, publish, refresh, run, runPlan, save, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
+export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, ConflictsSection, t, publish, refresh, run, runPlan, save, setAutoSync, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
       // Верхний блок «Ручная синхронизация»: три шага и итог последнего запуска.
       const ManualSyncCard = makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan, useState: React.useState });
       /**
@@ -1671,9 +1671,29 @@ if (result?.ok === true) {
                 : null,
               lastError !== '' ? h('span', { style: S.note }, lastError) : null,
               h(
-                'span',
-                { style: S.hint, className: 'dshs-autosync-line' },
-                data?.automation ? automationStateLine(data.automation) : 'Автосинхронизация: приём при старте и раз в 15 минут, отправка при изменениях.',
+                'div',
+                { style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
+                h(
+                  'label',
+                  { style: { display: 'inline-flex', alignItems: 'center', gap: '7px', cursor: state.busy === 'autoSync' ? 'wait' : 'pointer', fontSize: '12px', fontWeight: 600 } },
+                  h('input', {
+                    type: 'checkbox',
+                    role: 'switch',
+                    'aria-label': 'Автосинхронизация',
+                    checked: data?.automation ? (data.automation.enabled !== false && data.automation.state !== 'paused') : (data?.settings?.enabled !== false),
+                    disabled: state.busy === 'autoSync',
+                    onChange: (event) => {
+                      if (typeof setAutoSync === 'function') void setAutoSync(event.target.checked === true);
+                    },
+                    style: { width: '16px', height: '16px', accentColor: 'var(--dsw-alias-brand-primary, #4f8ef7)', cursor: 'inherit' },
+                  }),
+                  state.busy === 'autoSync' ? 'Сохраняем настройку…' : 'Автосинхронизация',
+                ),
+                h(
+                  'span',
+                  { style: S.hint, className: 'dshs-autosync-line' },
+                  data?.automation ? automationStateLine(data.automation) : 'Автосинхронизация: приём при старте и раз в 15 минут, отправка при изменениях.',
+                ),
               ),
               metricsAlert
                 ? h(

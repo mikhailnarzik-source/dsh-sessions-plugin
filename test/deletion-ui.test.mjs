@@ -871,3 +871,102 @@ test('диалог удаления: HTTP 200 с ok:false/overall:partial пок
   assert.match(textOf(tree), /Уже удалено/, 'повтор узнан по alreadyDeleted')
   assert.match(textOf(tree), /нет связи/)
 })
+
+test('фоновое удаление: диалог закрывается сразу, виден индикатор, результат открывается сам', async () => {
+  let jobId = ''
+  let statusMode = 'running'
+  const statusCalls = []
+  const { client, render, dialog } = dialogClient(async (call) => {
+    if (call.url === '/api/session-delete/delete') {
+      const body = JSON.parse(call.body)
+      jobId = body.jobId
+      return { ok: true, background: true, jobId, status: 'running' }
+    }
+    if (call.url === '/api/session-delete/status') {
+      const body = JSON.parse(call.body)
+      statusCalls.push(body)
+      if (statusMode === 'running') return { ok: true, jobId, status: 'running', stage: 'deleting' }
+      return {
+        ok: true,
+        jobId,
+        status: 'done',
+        result: {
+          ok: true,
+          overall: 'done',
+          jobId,
+          title: 'Рабочая сессия',
+          message: 'сессия удалена навсегда',
+          secondaryQueued: true,
+          layers: {
+            ledger: { status: 'done', count: 1 },
+            local: { status: 'skipped' },
+            mirror: { status: 'done' },
+            primary: { status: 'done' },
+            secondary: { status: 'queued', count: 1 },
+            attachments: { status: 'done' },
+            history: { status: 'done' },
+          },
+        },
+      }
+    }
+    return undefined
+  })
+  dialog.setState({
+    open: true,
+    target: { sessionId: 'session-x', displayTitle: 'Рабочая сессия' },
+    step: 'word',
+    draft: 'delete',
+    info: dialogInfo(),
+    error: null,
+    busy: false,
+  })
+  let tree = render()
+  walk(tree).find((node) => node.type === 'button' && textOf(node).trim() === 'Да').props.onClick()
+  await flushAsync()
+  const deleteCalls = postCalls(client, '/api/session-delete/delete')
+  assert.equal(deleteCalls.length, 1)
+  const sent = JSON.parse(deleteCalls[0].body)
+  assert.equal(sent.background, true, 'клиент просит фоновый режим')
+  assert.match(sent.jobId, /^bg-/, 'клиент заранее задаёт jobId, чтобы пережить перезагрузку')
+  assert.equal(jobId, sent.jobId)
+  assert.equal(statusCalls.length >= 1, true, 'статус опрашивается сразу после запуска')
+  assert.equal(statusCalls[0].jobId, jobId)
+  assert.equal(dialog.getState().busy, false)
+
+  // Диалог закрыт, работа не блокируется; внизу только неблокирующий индикатор.
+  tree = render()
+  assert.equal(walk(tree).some((node) => node.props?.role === 'alertdialog'), false, 'блокирующий диалог закрыт')
+  const notice = walk(tree).find((node) => node.props?.['data-background-job'] !== undefined)
+  assert.ok(notice, 'индикатор фонового удаления виден')
+  assert.equal(notice.props.role, 'status')
+  assert.equal(notice.props['data-background-job'], jobId)
+  assert.match(textOf(notice), /Удаление «Рабочая сессия» идёт в фоне/)
+  assert.match(textOf(notice), /результатом откроется автоматически/)
+  assert.equal(client.calls.some((call) => call.url === '/api/session-delete/status'), true)
+
+  // Host закончил: окно результата возвращается само, даже если пользователь
+  // ничего не нажимал. Слой резерва честно помечен «в фоне».
+  statusMode = 'done'
+  await client.exported.__test.deleteDialog.pollBackground()
+  tree = render()
+  const modal = walk(tree).find((node) => node.props?.role === 'alertdialog')
+  assert.ok(modal, 'окно результата открылось автоматически')
+  const text = textOf(modal)
+  assert.match(text, /Удалено навсегда/)
+  assert.match(text, /Удаление завершено/)
+  const layers = walk(modal).filter((node) => classNameOf(node) === 'dshsd-layer')
+  assert.deepEqual(layers.map((layer) => [layer.props['data-layer'], layer.props['data-status']]), [
+    ['local', 'skipped'], ['mirror', 'done'], ['primary', 'done'], ['secondary', 'queued'],
+    ['attachments', 'done'], ['history', 'done'], ['ledger', 'done'],
+  ])
+  assert.match(textOf(layers[3]), /Резервный канал.*в фоне/)
+  assert.equal(walk(modal).some((node) => node.type === 'button' && textOf(node).trim() === 'Повторить'), false, 'для done нет «Повторить»')
+  const close = walk(modal).find((node) => node.type === 'button' && textOf(node).trim() === 'Закрыть')
+  assert.ok(close, 'у успешного результата есть «Закрыть»')
+  close.props.onClick()
+  tree = render()
+  assert.equal(walk(tree).some((node) => node.props?.role === 'alertdialog'), false)
+  assert.equal(walk(tree).some((node) => node.props?.['data-background-job'] !== undefined), false)
+  assert.equal(dialog.getState().background, null)
+  client.exported.__test.deleteDialog.stopBackgroundPolling()
+})

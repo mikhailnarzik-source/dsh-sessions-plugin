@@ -372,3 +372,80 @@ test('удаление: секрет WebDAV/Яндекс.Диска берётс
   const unchanged = await applyDeleteSecrets({ get: () => undefined }, bare)
   assert.deepEqual(unchanged, bare)
 })
+
+async function waitForRun(env, jobId, limit = 400) {
+  let last
+  for (let index = 0; index < limit; index += 1) {
+    last = await env.call('/api/session-delete/status', { jobId })
+    if (last.body.status === 'done') return last
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error(`фоновая задача ${jobId} не завершилась: ${JSON.stringify(last?.body)}`)
+}
+
+test('фон: POST сразу отвечает 202, статус доводит до done с результатом и слоями', async () => {
+  const env = await mountDeleteRoutes()
+  try {
+    const started = await env.call('/api/session-delete/delete', {
+      sessionId: env.parentId,
+      confirm: 'delete',
+      deleteFiles: false,
+      background: true,
+      jobId: 'bg-test-1',
+    })
+    assert.equal(started.status, 202, JSON.stringify(started.body))
+    assert.equal(started.body.background, true)
+    assert.equal(started.body.jobId, 'bg-test-1')
+    assert.equal(started.body.status, 'running')
+
+    const finished = await waitForRun(env, 'bg-test-1')
+    assert.equal(finished.body.status, 'done')
+    assert.equal(finished.body.jobId, 'bg-test-1')
+    assert.equal(finished.body.result.ok, true, JSON.stringify(finished.body.result))
+    assert.equal(finished.body.result.overall, 'done')
+    assert.equal(finished.body.result.jobId, 'bg-test-1', 'jobId фоновой обёртки доходит до отчёта движка')
+    assert.equal(finished.body.result.layers.local.status, 'skipped', 'локальное удаление уже выполнил deleteSession')
+    assert.equal(finished.body.result.layers.secondary.status, 'done', 'папочный резерв удаляется синхронно и успешно')
+    assert.equal(existsSync(env.localParentDir), false, 'локальная сессия удалена')
+    assert.equal(existsSync(env.mirrorParent), false, 'копия зеркала удалена')
+    assert.equal(existsSync(env.replicaParent), false, 'копия резерва удалена')
+    assert.equal(existsSync(join(env.home, 'dsh-sync', 'session-delete-runs', 'bg-test-1.json')), true, 'запись запуска сохранена')
+
+    const missing = await env.call('/api/session-delete/status', { jobId: 'bg-unknown' })
+    assert.equal(missing.status, 404)
+    assert.equal(missing.body.code, 'job/not-found')
+    const invalid = await env.call('/api/session-delete/status', { jobId: '../secret' })
+    assert.equal(invalid.status, 400)
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('фон + WebDAV без пароля: резерв «в фоне», а не падение на 15 секунд', async () => {
+  const previousPassword = process.env.DSH_SYNC_WEBDAV_PASSWORD
+  delete process.env.DSH_SYNC_WEBDAV_PASSWORD
+  const env = await mountDeleteRoutes({ secondaryBackend: 'webdav' })
+  try {
+    const startedAt = Date.now()
+    const started = await env.call('/api/session-delete/delete', {
+      sessionId: env.parentId,
+      confirm: 'delete',
+      background: true,
+      jobId: 'bg-webdav-1',
+    })
+    assert.equal(started.status, 202)
+    const finished = await waitForRun(env, 'bg-webdav-1')
+    assert.ok(Date.now() - startedAt < 5000, 'удаление не ждёт сетевой резерв')
+    assert.equal(finished.body.result.overall, 'done', 'резерв в фоне не делает результат partial')
+    assert.equal(finished.body.result.ok, true)
+    assert.equal(finished.body.result.secondaryQueued, true)
+    assert.equal(finished.body.result.layers.secondary.status, 'queued')
+    assert.equal(finished.body.result.layers.secondary.count, 1, 'локальная копия резерва учтена')
+    assert.equal(existsSync(env.localParentDir), false)
+    assert.equal(existsSync(env.replicaParent), false, 'кеш резерва очищен')
+  } finally {
+    if (previousPassword === undefined) delete process.env.DSH_SYNC_WEBDAV_PASSWORD
+    else process.env.DSH_SYNC_WEBDAV_PASSWORD = previousPassword
+    await env.cleanup()
+  }
+})

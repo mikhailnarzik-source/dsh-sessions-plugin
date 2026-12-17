@@ -20,10 +20,17 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { loadConfig, resolveDshHome } from '../lib/config.mjs'
 import { withMirrorLock } from '../lib/mirror-write.mjs'
 import { appendDeletion, isDeleted, readDeletionLedger } from '../lib/deletion-ledger.mjs'
 import { readSecret, WEBDAV_SECRET, YANDEX_TOKEN_SECRET } from '../lib/secrets.mjs'
+import { queueSecondarySync } from '../lib/replica.mjs'
+import {
+  normalizeDeleteRunId,
+  readDeleteRun,
+  writeDeleteRun,
+} from '../lib/delete-runs.mjs'
 import {
   GIT_HISTORY_WARNING,
   applyDeleteEverywhere,
@@ -39,9 +46,18 @@ export const inject = ['connection', 'sessionPersistence', 'workspaceRegistry']
 
 const INSPECT_PATH = '/api/session-delete/inspect'
 const DELETE_PATH = '/api/session-delete/delete'
+const STATUS_PATH = '/api/session-delete/status'
 
 /** Word the user must type in the last confirmation step. */
 const CONFIRM_WORD = 'delete'
+
+/** Сколько фоновая операция ждёт освобождения лока зеркала. */
+const BACKGROUND_LOCK_WAIT_MS = 10 * 60 * 1000
+/** Если запись «running» давно не обновлялась и в этом процессе её нет — возобновить. */
+const BACKGROUND_RECOVERY_STALE_MS = 30 * 1000
+
+/** Запуски, которые прямо сейчас идут в этом host-процессе. */
+const activeDeleteRuns = new Set()
 
 /** Tool names whose calls name a file they create or modify. */
 const FILE_WRITING_TOOLS = new Set([
@@ -81,6 +97,12 @@ export function apply(ctx) {
     methods: ['POST'],
     requestBody: 'buffered',
     fetch: (request) => handleDelete(ctx, request),
+  })
+  ctx.connection.fetch.register({
+    path: STATUS_PATH,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: (request) => handleStatus(ctx, request),
   })
 }
 
@@ -153,6 +175,137 @@ async function markDeletedInMirror(sessionId, title = '', options = {}) {
   return outcome
 }
 
+/** Отказ фонового запуска в форме, понятной диалогу результата. */
+function backgroundFailure(jobId, requested, code, message) {
+  return {
+    ok: false,
+    code,
+    action: 'delete',
+    overall: 'failed',
+    partial: true,
+    jobId,
+    ids: requested,
+    layers: {},
+    failures: [{ code, message }],
+    message,
+  }
+}
+
+/**
+ * Принять запрос на удаление и сразу вернуть 202.
+ *
+ * Сама работа идёт в фоне; запись `session-delete-runs/<jobId>.json`
+ * переживает перезагрузку страницы и перезапуск DSH. Клиент забирает
+ * результат через STATUS_PATH.
+ */
+async function startBackgroundDelete(ctx, payload, requested, deleteFiles) {
+  const home = resolveDshHome()
+  let jobId = normalizeDeleteRunId(payload.jobId)
+  if (jobId === '') jobId = `del-${Date.now()}-${randomUUID().slice(0, 8)}`
+  const existing = await readDeleteRun(home, jobId)
+  if (existing !== undefined && existing.status === 'running' && activeDeleteRuns.has(jobId)) {
+    return json({ ok: true, background: true, jobId, status: 'running', ids: requested }, 202)
+  }
+  const now = Date.now()
+  const run = {
+    version: 1,
+    kind: 'session-delete',
+    jobId,
+    status: 'running',
+    stage: 'queued',
+    sessionId: requested[0],
+    ids: requested,
+    deleteFiles: deleteFiles === true,
+    title: typeof payload.title === 'string' ? payload.title.slice(0, 200) : '',
+    startedAt: now,
+  }
+  await writeDeleteRun(home, run)
+  scheduleDeleteRun(ctx, run)
+  return json({ ok: true, background: true, jobId, status: 'running', ids: requested }, 202)
+}
+
+/** Поставить выполнение в фон (один активный запуск на jobId в процессе). */
+function scheduleDeleteRun(ctx, run) {
+  const jobId = normalizeDeleteRunId(run?.jobId)
+  if (jobId === '') return false
+  if (activeDeleteRuns.has(jobId)) return false
+  activeDeleteRuns.add(jobId)
+  void runDeleteJob(ctx, jobId)
+    .catch((error) => console.error(`[session-delete] фоновая задача ${jobId}:`, error))
+    .finally(() => activeDeleteRuns.delete(jobId))
+  return true
+}
+
+async function runDeleteJob(ctx, jobId) {
+  const home = resolveDshHome()
+  const stored = await readDeleteRun(home, jobId)
+  if (stored === undefined || stored.status !== 'running') return
+  const requested = normalizeDeleteIds(Array.isArray(stored.ids) && stored.ids.length > 0 ? stored.ids : stored.sessionId)
+  const run = { ...stored, stage: 'deleting' }
+  await writeDeleteRun(home, run)
+  let result
+  try {
+    // Ждём лок зеркала долго: пользователь уже не смотрит в блокирующий
+    // диалог. Дождавшись, удаляем локально/в зеркале/primary; сетевой резерв
+    // уходит в фон и не держит эту операцию.
+    const outcome = await withMirrorLock(
+      home,
+      'session-delete',
+      () => deleteEverywhere(ctx, requested, {
+        deleteFiles: run.deleteFiles === true,
+        jobId,
+        backgroundSecondary: true,
+      }),
+      { waitMs: BACKGROUND_LOCK_WAIT_MS },
+    )
+    if (outcome !== null && typeof outcome === 'object' && outcome.busy === true) {
+      result = backgroundFailure(jobId, requested, 'mirror/busy', 'зеркало занято другой операцией (идёт синхронизация) — удаление не выполнено; запустите его ещё раз позже')
+    } else if (outcome === null || typeof outcome !== 'object') {
+      result = backgroundFailure(jobId, requested, 'delete/failed', 'удаление не выполнено')
+    } else {
+      result = outcome
+      if (typeof result.jobId !== 'string' || result.jobId === '') result = { ...result, jobId }
+    }
+  } catch (error) {
+    console.error(`[session-delete] удаление ${requested.join(', ')} в фоне не удалось:`, error)
+    result = backgroundFailure(jobId, requested, 'delete/failed', error instanceof Error ? error.message : String(error))
+  }
+  const current = await readDeleteRun(home, jobId)
+  await writeDeleteRun(home, {
+    ...(current ?? run),
+    status: 'done',
+    stage: 'done',
+    finishedAt: Date.now(),
+    result,
+  })
+}
+
+/** Статус фонового удаления для опроса из UI. */
+async function handleStatus(ctx, request) {
+  let payload
+  try {
+    payload = await request.json()
+  } catch {
+    return json({ ok: false, code: 'request/invalid', message: 'Malformed JSON body.' }, 400)
+  }
+  const jobId = normalizeDeleteRunId(payload?.jobId)
+  if (jobId === '') {
+    return json({ ok: false, code: 'request/invalid', message: 'A valid jobId is required.' }, 400)
+  }
+  const home = resolveDshHome()
+  const run = await readDeleteRun(home, jobId)
+  if (run === undefined) {
+    return json({ ok: false, code: 'job/not-found', message: 'Фоновая задача не найдена.' }, 404)
+  }
+  // После перезапуска DSH активный запуск продолжит тот, кто первым спросит
+  // статус (если запись успела устареть). Внутри одного процесса защищает Set.
+  if (run.status === 'running' && !activeDeleteRuns.has(jobId)
+    && Date.now() - Number(run.updatedAt ?? run.startedAt ?? 0) >= BACKGROUND_RECOVERY_STALE_MS) {
+    scheduleDeleteRun(ctx, run)
+  }
+  return json({ ok: true, ...run }, 200)
+}
+
 async function handleDelete(ctx, request) {
   const decoded = await decodeRequest(request)
   if (decoded.error !== undefined) return decoded.error
@@ -168,6 +321,9 @@ async function handleDelete(ctx, request) {
   const requested = normalizeDeleteIds(decoded.ids.length > 0 ? decoded.ids : decoded.sessionId)
   if (requested.length === 0) {
     return json({ ok: false, code: 'request/invalid', message: 'A valid sessionId is required.' }, 400)
+  }
+  if (decoded.payload.background === true) {
+    return startBackgroundDelete(ctx, decoded.payload, requested, deleteFiles)
   }
   try {
     if (localOnly) {
@@ -465,10 +621,22 @@ async function deleteEverywhere(ctx, requested, options) {
       deviceId,
       authToken,
       by: 'owner',
+      jobId: typeof options.jobId === 'string' ? options.jobId : undefined,
+      backgroundSecondary: options.backgroundSecondary === true,
       // Резерв не должен держать HTTP-удаление и лок зеркала минутами:
       // локально/зеркало уже удалены, облако — pending для повтора.
       secondaryTimeoutMs: 15_000,
     })
+    // Сетевой резерв удалён из локального кеша; отправку в облако делает
+    // отдельный процесс со своим локом и повторами, не задерживая UI.
+    if (purge?.layers?.secondary?.status === 'queued') {
+      try {
+        const queued = await queueSecondarySync(home, config)
+        if (queued === false) console.warn('[session-delete] резерв не поставлен в очередь: нет настроек/уже идёт')
+      } catch (error) {
+        console.warn('[session-delete] не удалось поставить резерв в очередь:', error)
+      }
+    }
   } else if (deleted.size > 0) {
     purge = {
       ok: false,
@@ -539,6 +707,7 @@ async function deleteEverywhere(ctx, requested, options) {
     markedDescendants,
     layers: purge?.layers,
     overall,
+    secondaryQueued: purge?.secondaryQueued === true || purge?.layers?.secondary?.status === 'queued',
     jobId: purge?.jobId ?? '',
     alreadyDeleted,
     ...(tombstoneMessage === '' ? {} : { mirrorMessage: tombstoneMessage }),
