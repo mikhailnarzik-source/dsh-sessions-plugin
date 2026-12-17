@@ -26,6 +26,7 @@ import { localSessionDir, LOG_NAME } from '../lib/store.mjs'
 import { push, pull } from '../lib/sync.mjs'
 import { markSynced, readLedger, writeLedger } from '../lib/ledger.mjs'
 import {
+  backfillLedgerProvenance,
   backfillProvenanceFromGit,
   emptyProvenance,
   normalizeProvenanceEntry,
@@ -153,6 +154,40 @@ test('ledger: происхождение переживает обычный mar
   markSynced(ledger, 'session-x', stat, { direction: 'push', deviceId: 'device-b', at: '2026-12-17T19:05:00.000Z' })
   assert.equal(ledger.sessions['session-x'].provenance.direction, 'push')
   assert.equal(ledger.sessions['session-x'].provenance.deviceId, 'device-b')
+})
+
+test('ledger: старые синхронизированные записи получают источник из индекса зеркала', () => {
+  const ledger = {
+    sessions: {
+      'session-old': { at: Date.parse('2026-12-17T19:20:00.000Z'), mtimeMs: 1, size: 1 },
+      'session-not-yet-pulled': { at: Date.parse('2026-12-17T19:00:00.000Z'), mtimeMs: 1, size: 1 },
+      'session-own': { at: Date.parse('2026-12-17T19:20:00.000Z'), mtimeMs: 1, size: 1 },
+      'session-known': {
+        at: Date.parse('2026-12-17T19:20:00.000Z'), mtimeMs: 1, size: 1,
+        provenance: { direction: 'pull', deviceId: 'device-kept', at: '2026-12-17T19:15:00.000Z' },
+      },
+    },
+  }
+  const provenance = {
+    version: 1,
+    sessions: {
+      'session-old': { deviceId: 'device-a', at: '2026-12-17T19:10:00.000Z' },
+      'session-not-yet-pulled': { deviceId: 'device-a', at: '2026-12-17T19:30:00.000Z' },
+      'session-own': { deviceId: 'device-b', at: '2026-12-17T18:55:00.000Z' },
+      'session-known': { deviceId: 'device-a', at: '2026-12-17T19:10:00.000Z' },
+    },
+  }
+  const changed = backfillLedgerProvenance(ledger, provenance, { ownDeviceId: 'device-b', at: '2026-12-17T19:25:00.000Z' })
+  assert.equal(changed, 2, 'дополнены только старые записи без метки и не новее локальной синхронизации')
+  assert.deepEqual(ledger.sessions['session-old'].provenance, {
+    direction: 'pull', deviceId: 'device-a', at: '2026-12-17T19:20:00.000Z', sourceAt: '2026-12-17T19:10:00.000Z',
+  })
+  assert.equal(ledger.sessions['session-not-yet-pulled'].provenance, undefined, 'ещё не полученную версию не подписываем')
+  assert.deepEqual(ledger.sessions['session-own'].provenance, {
+    direction: 'push', deviceId: 'device-b', at: '2026-12-17T18:55:00.000Z',
+  }, 'собственная отправка — push')
+  assert.equal(ledger.sessions['session-known'].provenance.deviceId, 'device-kept', 'существующая метка не перезаписывается')
+  assert.equal(backfillLedgerProvenance(ledger, provenance, { ownDeviceId: 'device-b' }), 0, 'повторный проход ничего не меняет')
 })
 
 // --- интеграция push/pull и история ----------------------------------------
