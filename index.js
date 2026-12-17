@@ -4085,6 +4085,22 @@ async function sessionStates(ctx) {
       // но признак `isFork` и бейдж остаются.
       const isFork = session.isFork === true
       const forkOf = isFork && typeof session.parent === 'string' ? session.parent : ''
+      // Происхождение последней синхронизированной версии (для подписи в UI).
+      // Старые ledger без поля дают null — интерфейс просто ничего не добавляет.
+      const rawProvenance = ledgerRecord?.provenance
+      const provenance = rawProvenance !== null && typeof rawProvenance === 'object'
+        && (rawProvenance.direction === 'pull' || rawProvenance.direction === 'push')
+        && typeof rawProvenance.deviceId === 'string' && rawProvenance.deviceId.trim() !== ''
+        && typeof rawProvenance.at === 'string' && rawProvenance.at !== ''
+        ? {
+            direction: rawProvenance.direction,
+            deviceId: rawProvenance.deviceId.trim(),
+            at: rawProvenance.at,
+            ...(typeof rawProvenance.sourceAt === 'string' && rawProvenance.sourceAt !== ''
+              ? { sourceAt: rawProvenance.sourceAt }
+              : {}),
+          }
+        : null
       sessions.push({
         id: session.id,
         title: resolvedTitle.title,
@@ -4107,6 +4123,7 @@ async function sessionStates(ctx) {
         syncedAt: typeof ledgerRecord?.at === 'number' && Number.isFinite(ledgerRecord.at)
           ? new Date(ledgerRecord.at).toISOString()
           : null,
+        ...(provenance === null ? {} : { provenance }),
         cloudCopy,
         // Группа «родитель + субагенты»: связь приходит из заголовка лога,
         // остальные поля (groupId/children/орфан) считаются одним проходом ниже.

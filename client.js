@@ -908,6 +908,58 @@
     return text.replace("T", " ").replace("Z", "").slice(0, 16);
   };
 
+  // src/client/provenance.mjs
+  function normalizeProvenance(value) {
+    if (value === null || typeof value !== "object") return null;
+    if (value.direction !== "pull" && value.direction !== "push") return null;
+    const deviceId = typeof value.deviceId === "string" ? value.deviceId.trim() : "";
+    if (deviceId === "" || typeof value.at !== "string" || value.at === "") return null;
+    if (Number.isNaN(new Date(value.at).getTime())) return null;
+    return { direction: value.direction, deviceId, at: value.at };
+  }
+  function formatMoment2(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    try {
+      return date.toLocaleString("ru-RU", {
+        day: "2-digit",
+        month: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit"
+      });
+    } catch {
+      return date.toISOString().slice(0, 16).replace("T", " ");
+    }
+  }
+  function describeProvenance(value) {
+    const item = normalizeProvenance(value);
+    if (item === null) return "";
+    const moment = formatMoment2(item.at);
+    const tail = moment === "" ? "" : ` · ${moment}`;
+    if (item.direction === "pull") {
+      return `получено из зеркала с ${item.deviceId} (pull)${tail}`;
+    }
+    return `отправлено в зеркало (push)${tail}`;
+  }
+  function describeHistoryProvenance(value) {
+    if (value === null || typeof value !== "object") return "";
+    const parts = [];
+    const pulled = Array.isArray(value.pulledFrom) ? value.pulledFrom : [];
+    for (const item of pulled) {
+      const deviceId = typeof item?.deviceId === "string" ? item.deviceId.trim() : "";
+      const sessions = Number(item?.sessions);
+      if (deviceId === "" || !Number.isFinite(sessions) || sessions <= 0) continue;
+      parts.push(`получено: ${deviceId} (${Math.trunc(sessions)}, pull)`);
+    }
+    const pushed = value.pushedBy;
+    const pushedId = typeof pushed?.deviceId === "string" ? pushed.deviceId.trim() : "";
+    const pushedSessions = Number(pushed?.sessions);
+    if (pushedId !== "" && Number.isFinite(pushedSessions) && pushedSessions > 0) {
+      parts.push(`отправлено: ${pushedId} (${Math.trunc(pushedSessions)}, push)`);
+    }
+    return parts.join(" · ");
+  }
+
   // src/client/sync-summary.mjs
   var toNumber = (value) => {
     const number = Number(value ?? 0);
@@ -3070,13 +3122,14 @@
               "div",
               { style: { display: "flex", flexDirection: "column", gap: 2 } },
               h("span", { style: S.label }, "Последние запуски"),
-              ...data.history.slice(-3).reverse().map(
-                (entry, index) => h(
+              ...data.history.slice(-3).reverse().map((entry, index) => {
+                const origin = describeHistoryProvenance(entry.provenance);
+                return h(
                   "span",
                   { key: `h${index}`, style: entry.ok ? S.meta : S.error },
-                  `${new Date(entry.at).toLocaleString("ru-RU", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })} — ${entry.ok ? "ok" : "ошибка"}: ${entry.message}${(entry.skippedLocal ?? 0) > 0 ? ` · локальных пропущено: ${entry.skippedLocal}` : ""}`
-                )
-              )
+                  `${new Date(entry.at).toLocaleString("ru-RU", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })} — ${entry.ok ? "ok" : "ошибка"}: ${entry.message}${(entry.skippedLocal ?? 0) > 0 ? ` · локальных пропущено: ${entry.skippedLocal}` : ""}${origin === "" ? "" : ` · ${origin}`}`
+                );
+              })
             ) : null,
             h("span", { style: S.hint }, "После приёма новых сессий перезапустите DSH — список обновляется при старте."),
             data?.automation ? h(
@@ -4631,6 +4684,8 @@
       if (session?.mode === "local") sync = "синхронизация отключена, данные только здесь";
       else if (session?.syncedAt) sync = `последняя синхронизация ${formatMoment(session.syncedAt)}`;
       const parts = [`${modeLabel} сессия`, stateLabel, sync];
+      const origin = describeProvenance(session?.provenance);
+      if (origin !== "") parts.push(origin);
       if (size !== "") parts.push(`размер ${size}`);
       if (session?.mode === "local" && session?.cloudCopy === true) parts.push("в облаке есть копия");
       return parts.join(" · ");
@@ -4662,7 +4717,10 @@
       const size = formatBytesShort(session?.bytes);
       if (size !== "") parts.push(size);
       const second = parts.join(" · ");
-      return second === "" ? [first] : [first, second];
+      const lines = second === "" ? [first] : [first, second];
+      const origin = describeProvenance(session?.provenance);
+      if (origin !== "") lines.splice(1, 0, origin);
+      return lines;
     }
     function syncCloudShape(session, spec, code) {
       const percent = Math.max(0, Math.min(100, Number(spec.percent) || 0));
@@ -6589,6 +6647,7 @@
             const missingCount = Number(session.childrenMissingCount ?? 0) || 0;
             const groupSize = Number(session.groupSize ?? 1) || 1;
             const rule = ruleById.get(String(session.id));
+            const origin = describeProvenance(session.provenance);
             return h(
               "div",
               {
@@ -6636,6 +6695,15 @@
                   { style: { ...S.meta, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
                   `${badge.title}${label.folder === "" ? "" : ` · ${label.folder}`}${missingCount > 0 ? ` · в облаке ещё ${missingCount}` : ""}`
                 ),
+                origin !== "" ? h(
+                  "span",
+                  {
+                    key: "origin",
+                    className: "dshs-session-origin",
+                    style: { ...S.meta, whiteSpace: "normal", overflowWrap: "anywhere" }
+                  },
+                  origin
+                ) : null,
                 // Локальная сессия, у которой в облаке осталась копия:
                 // подсказка и отдельное действие с подтверждением.
                 isLocal && session.cloudCopy === true ? h(

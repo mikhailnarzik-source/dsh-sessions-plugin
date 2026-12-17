@@ -12,6 +12,7 @@
 import { SESSION_MODE_PATH, SESSION_CLOUD_COPY_PATH, LOCAL_ONLY_MIGRATION_PATH, PROFILE_PATH } from './constants.mjs';
 import { post, explain } from './api.mjs';
 import { formatBytesShort, formatMbValue } from './format.mjs';
+import { describeProvenance } from './provenance.mjs';
 
 export const LOCAL_ONLY_CONFIRM_KEY = 'dsh-sync.localOnlyConfirmed';
 
@@ -798,6 +799,9 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
                 const groupSize = Number(session.groupSize ?? 1) || 1;
                 // M6: правило этой сессии (щит, лимит, владелец, чужое изменение).
                 const rule = ruleById.get(String(session.id));
+                // Откуда пришла последняя синхронизированная версия (pull/push),
+                // если движок уже записал происхождение для этой сессии.
+                const origin = describeProvenance(session.provenance);
                 return h(
                   'div',
                   {
@@ -851,6 +855,17 @@ export function makeModes({ h, React, createPortal, S, CloudModeIcon, LocalModeI
                       { style: { ...S.meta, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
                       `${badge.title}${label.folder === '' ? '' : ` · ${label.folder}`}${missingCount > 0 ? ` · в облаке ещё ${missingCount}` : ''}`,
                     ),
+                    origin !== ''
+                      ? h(
+                          'span',
+                          {
+                            key: 'origin',
+                            className: 'dshs-session-origin',
+                            style: { ...S.meta, whiteSpace: 'normal', overflowWrap: 'anywhere' },
+                          },
+                          origin,
+                        )
+                      : null,
                     // Локальная сессия, у которой в облаке осталась копия:
                     // подсказка и отдельное действие с подтверждением.
                     isLocal && session.cloudCopy === true

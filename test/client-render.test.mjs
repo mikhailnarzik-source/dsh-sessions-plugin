@@ -2064,3 +2064,62 @@ test('P1: draftFromConfig не схлопывает webdav/yandex в git и не
   assert.equal(exported.__test.storageDirtyOf(clean, saved), false, 'без изменений бейджа нет')
   assert.equal(exported.__test.storageDirtyOf({ ...clean, backend: 'git' }, saved), true, 'смена backend — изменение')
 })
+
+// ---- происхождение версии: устройство, направление, время в UI --------------
+test('метки происхождения: подсказка, строка сессии и история запусков', () => {
+  const provenance = { direction: 'pull', deviceId: 'device-laptop', at: '2026-12-17T19:05:00.000Z' }
+  const session = {
+    id: 'session-origin',
+    title: 'Пришла с ноутбука',
+    projectId: 'harness',
+    path: 'C:\\work\\project',
+    mode: 'cloud',
+    state: 'green',
+    badge: 'synced',
+    attached: true,
+    bytes: 2048,
+    syncedAt: '2026-12-17T19:05:30.000Z',
+    provenance,
+  }
+  const tip = exported.__test.indicatorTip(session, {})
+  assert.match(tip, /получено из зеркала с device-laptop \(pull\)/, 'полная подсказка называет устройство и направление')
+  assert.match(tip, /\d{2}\.\d{2}, \d{2}:\d{2}/, 'в полной подсказке есть время')
+  const lines = exported.__test.indicatorTipLines(session, {})
+  assert.equal(lines.length, 3, 'с происхождением добавляется отдельная строка')
+  assert.equal(lines[0], 'Облачная · синхронизирована')
+  assert.match(lines[1], /получено из зеркала с device-laptop \(pull\) · \d{2}\.\d{2}, \d{2}:\d{2}/)
+  assert.match(lines[2], /^(?:\d{2}\.\d{2}|\d{2}:\d{2}) · 2,0 КБ$/)
+  assert.equal(exported.__test.indicatorTipLines({ ...session, provenance: undefined }, {}).length, 2, 'без метки подсказка прежняя — две строки')
+
+  exported.__test.setHostState({
+    ...readyState,
+    history: [{
+      at: '2026-12-17T19:06:00.000Z',
+      ok: true,
+      message: 'принято: 1, обновлено: 0, конфликтов: 0; отправлено: 1',
+      provenance: {
+        pulledFrom: [{ deviceId: 'device-laptop', sessions: 1 }],
+        pushedBy: { deviceId: 'device-desktop', sessions: 1 },
+      },
+    }],
+  })
+  exported.__test.setSessionStates({
+    ok: true,
+    syncing: false,
+    states: { 'session-origin': 'green' },
+    sessions: [session],
+    modes: { local: 0, cloud: 1 },
+    unattached: 0,
+    workspaces: [],
+    cloud: { offline: false, ok: true, at: null, message: '', skippedLocal: 0 },
+    attachAvailable: true,
+  })
+  const originTree = resolveNode(main.component({}))
+  const originNodes = walk(originTree)
+  const originText = originNodes.map(textOf).join('\n')
+  assert.ok(originNodes.some(node => node.props?.className === 'dshs-session-origin'), 'строка происхождения есть в списке сессий')
+  assert.match(originText, /получено из зеркала с device-laptop \(pull\) · \d{2}\.\d{2}, \d{2}:\d{2}/, 'строка сессии показывает источник и время')
+  assert.match(originText, /получено: device-laptop \(1, pull\)/, 'история запусков показывает pulledFrom')
+  assert.match(originText, /отправлено: device-desktop \(1, push\)/, 'история запусков показывает pushedBy')
+  assert.doesNotMatch(originText, /undefined/, 'в подписях нет undefined')
+})

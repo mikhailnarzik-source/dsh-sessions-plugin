@@ -10,6 +10,7 @@
  */
 import { post } from './api.mjs';
 import { formatBytesShort, formatMoment } from './format.mjs';
+import { describeProvenance } from './provenance.mjs';
 
 // --- геометрия подсказки индикатора -----------------------------------------
 // Подсказка живёт внутри левой панели: ширина не больше 220 px и не больше
@@ -442,6 +443,8 @@ export function makeSessions({ h, React, labels }) {
       if (session?.mode === 'local') sync = 'синхронизация отключена, данные только здесь';
       else if (session?.syncedAt) sync = `последняя синхронизация ${formatMoment(session.syncedAt)}`;
       const parts = [`${modeLabel} сессия`, stateLabel, sync];
+      const origin = describeProvenance(session?.provenance);
+      if (origin !== '') parts.push(origin);
       if (size !== '') parts.push(`размер ${size}`);
       if (session?.mode === 'local' && session?.cloudCopy === true) parts.push('в облаке есть копия');
       return parts.join(' · ');
@@ -470,10 +473,11 @@ export function makeSessions({ h, React, labels }) {
     }
 
     /**
-     * Компактная подсказка индикатора, максимум две строки:
-     * «Облачная · синхронизирована» / «15:16 · 7,8 МБ». Первая строка — режим
-     * из host-словаря modes и короткий код состояния; вторая — момент и размер.
-     * Полные формулировки (для aria-label) собирает indicatorTip.
+     * Компактная подсказка индикатора: «Облачная · синхронизирована»,
+     * затем происхождение версии (если известно), затем момент и размер.
+     * Первая строка — режим из host-словаря modes и короткий код состояния;
+     * без происхождения остаются две строки. Полные формулировки (для
+     * aria-label) собирает indicatorTip.
      */
     function indicatorTipLines(session, data) {
       const code = indicatorStateOf(session, data);
@@ -488,7 +492,10 @@ export function makeSessions({ h, React, labels }) {
       const size = formatBytesShort(session?.bytes);
       if (size !== '') parts.push(size);
       const second = parts.join(' · ');
-      return second === '' ? [first] : [first, second];
+      const lines = second === '' ? [first] : [first, second];
+      const origin = describeProvenance(session?.provenance);
+      if (origin !== '') lines.splice(1, 0, origin);
+      return lines;
     }
 
     /**

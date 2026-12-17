@@ -13,6 +13,7 @@
 import { ATTACHMENTS_RETENTION_DEFAULT_DAYS, ATTACHMENTS_RETENTION_MAX_DAYS, BLANK_QUARANTINE_DEFAULT_HOURS, BLANK_QUARANTINE_MAX_HOURS, BLANK_QUARANTINE_PATH, CREATE_REPO_PATH, DIAG_PATH, DUPLICATES_PATH, DUPLICATES_QUARANTINE_PATH, GC_PATH, PRUNE_PATH, SECONDARY_INIT_CANCEL_PATH, SECONDARY_INIT_PATH, SECONDARY_PROBE_PATH, UPDATE_APPLY_PATH, UPDATE_PATH } from './constants.mjs';
 import { post, explain } from './api.mjs';
 import { formatBytesShort, shortSha, shortSessionId } from './format.mjs';
+import { describeHistoryProvenance } from './provenance.mjs';
 import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summarizePlan, skipReasonsOf, skipReasonsText, SYNC_REASON_HINT } from './sync-summary.mjs';
 import { normalizeDeletionResult, deletionOutcomeTitle, layerStatusLabel } from './deletion-result.mjs';
 
@@ -2330,13 +2331,14 @@ if (result?.ok === true) {
                   'div',
                   { style: { display: 'flex', flexDirection: 'column', gap: 2 } },
                   h('span', { style: S.label }, 'Последние запуски'),
-                  ...data.history.slice(-3).reverse().map((entry, index) =>
-                    h(
+                  ...data.history.slice(-3).reverse().map((entry, index) => {
+                    const origin = describeHistoryProvenance(entry.provenance);
+                    return h(
                       'span',
                       { key: `h${index}`, style: entry.ok ? S.meta : S.error },
-                      `${new Date(entry.at).toLocaleString('ru-RU', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })} — ${entry.ok ? 'ok' : 'ошибка'}: ${entry.message}${(entry.skippedLocal ?? 0) > 0 ? ` · локальных пропущено: ${entry.skippedLocal}` : ''}`,
-                    ),
-                  ),
+                      `${new Date(entry.at).toLocaleString('ru-RU', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })} — ${entry.ok ? 'ok' : 'ошибка'}: ${entry.message}${(entry.skippedLocal ?? 0) > 0 ? ` · локальных пропущено: ${entry.skippedLocal}` : ''}${origin === '' ? '' : ` · ${origin}`}`,
+                    );
+                  }),
                 )
               : null,
             h('span', { style: S.hint }, 'После приёма новых сессий перезапустите DSH — список обновляется при старте.'),
