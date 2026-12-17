@@ -43,7 +43,8 @@ import {
   collectSecondaryPrunePlan,
 } from './lib/delete-everywhere.mjs'
 import { planPermanentDelete } from './lib/permanent-delete.mjs'
-import { deriveSubagentTitles, resolveSessionTitle, resolveTombstoneTitle } from './lib/titles.mjs'
+import { deriveSubagentTitles, resolveSessionTitle, resolveTombstoneTitle, titleOfLog } from './lib/titles.mjs'
+import { projectionCacheFile, projectionIdentityOf, projectionRecordMatchesHeader } from './lib/projection-cache.mjs'
 import { acceptLocalVersion, acceptRemoteVersion, collectDuplicateGroups, createForkFromRemote, quarantineDuplicates, quarantineSessionCopies } from './lib/sync.mjs'
 import {
   CONFLICTS_FILE,
@@ -2235,6 +2236,13 @@ async function runSyncWithToken(ctx, action, options = {}, githubToken = '') {
           viaChild.message = `${viaChild.message}; привязано из зеркала: ${queued}`
           await updateLastRun({ ...viaChild })
         }
+        // Новые/обновлённые сессии уже в кеше на диске; обновляем и память
+        // storage-domain, иначе sidebar покажет «Без названия» до открытия.
+        try {
+          await repairProjectionTitles(ctx, home)
+        } catch {
+          // кеш производный — не повод проваливать синхронизацию
+        }
         const deletedIds = viaChild.pull?.deletedIds ?? []
         if (deletedIds.length > 0) {
           const detached = await detachSessions(ctx, deletedIds)
@@ -2348,6 +2356,11 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
       if (attached > 0) messages.push(`привязано к рабочему пространству: ${attached}`)
       const queued = await applyWorkspacePending(ctx, config)
       if (queued > 0) messages.push(`привязано из зеркала: ${queued}`)
+      try {
+        await repairProjectionTitles(ctx, home)
+      } catch {
+        // кеш производный — не повод проваливать синхронизацию
+      }
       if ((result.pull.localSkipped ?? 0) > 0) messages.push(`локальных сессий пропущено: ${result.pull.localSkipped}`)
       // D2: копия уже была локально — второй не создавали, причина `duplicate`.
       if ((result.pull.duplicatesSkipped ?? 0) > 0) messages.push(`пропущено копий-дублей при импорте: ${result.pull.duplicatesSkipped}`)
@@ -4865,7 +4878,10 @@ async function attachAllProjects(ctx, config) {
       if (path === '') continue
       try {
         const located = await localSessionsFor(ctx, dshHome(), path)
-        const ids = located.sessions.filter(session => !session.parent).map(session => session.id)
+        // Корневые сессии и форки: автофорк при развилке — полноценная сессия
+        // пользователя, он не должен оставаться в «Разгруппировано». Субагенты
+        // (origin=subagent) сюда не попадают: isFork для них false.
+        const ids = located.sessions.filter(session => !session.parent || session.isFork === true).map(session => session.id)
         attached += await attachSessions(ctx, path, ids)
       } catch {
         // один проект не должен мешать остальным
@@ -4972,6 +4988,90 @@ async function attachSessions(ctx, projectPath, sessionIds) {
     }
   }
   return attached
+}
+
+/**
+ * Починить строки `title` в кеше проекций DSH для холодных сессий.
+ *
+ * Список слева берёт имя из `session_projcache`: если записи нет (или её
+ * title пуст), до открытия сессии показывается «Без названия». После
+ * приёма/разрешения конфликта обновляем строку в памяти и на диске через
+ * штатный storage-domain (таблица `sessions`), не трогая живые сессии:
+ * достаточно заголовка, если он уже совпадает с логом.
+ *
+ * @returns {Promise<number>} сколько записей кеша исправлено
+ */
+export async function repairProjectionTitles(ctx, home = dshHome(), options = {}) {
+  let facility
+  try {
+    facility = ctx?.get?.('storageDomain')
+  } catch {
+    return 0
+  }
+  let table
+  try {
+    table = facility?.get?.('session_projcache')?.table?.('sessions')
+  } catch {
+    table = undefined
+  }
+  if (table === undefined || table === null || typeof table.get !== 'function' || typeof table.put !== 'function') return 0
+  let snapshots = []
+  try {
+    const persistence = ctx?.get?.('sessionPersistence')
+    if (persistence !== undefined && persistence !== null && typeof persistence.list === 'function') {
+      snapshots = (await persistence.list()) ?? []
+    }
+  } catch {
+    return 0
+  }
+  const wanted = Array.isArray(options?.ids) && options.ids.length > 0 ? new Set(options.ids) : null
+  let repaired = 0
+  for (const snapshot of snapshots) {
+    const header = snapshot?.header
+    const path = snapshot?.location?.path
+    if (header === null || header === undefined || typeof header.id !== 'string' || typeof path !== 'string') continue
+    // Субагенты в списке не показываются — их названия не нужны.
+    if (header.origin === 'subagent') continue
+    if (wanted !== null && !wanted.has(header.id)) continue
+    let logTitle = ''
+    try {
+      logTitle = await titleOfLog(path)
+    } catch {
+      continue
+    }
+    if (logTitle === '') continue
+    const normalized = logTitle.replace(/\s+/g, ' ').trim().slice(0, 160)
+    let current
+    try {
+      current = table.get(header.id)
+    } catch {
+      current = undefined
+    }
+    if (current !== undefined && current !== null && current.rows?.title?.val === normalized) continue
+    let record = null
+    try {
+      const parsed = JSON.parse(await readFile(projectionCacheFile(home, header.id), 'utf8'))
+      if (projectionRecordMatchesHeader(parsed?.record, header)) record = parsed.record
+    } catch {
+      record = null
+    }
+    let next
+    if (record !== null && record.rows?.title?.val === normalized) {
+      next = record
+    } else {
+      next = {
+        identity: record?.identity ?? projectionIdentityOf(header),
+        rows: { ...(record?.rows ?? {}), title: { ver: 1, seq: -1, val: normalized } },
+      }
+    }
+    try {
+      await table.put(header.id, next)
+      repaired += 1
+    } catch {
+      // сбой одной записи не должен останавливать остальные
+    }
+  }
+  return repaired
 }
 
 /** Подхватить проекты из метаданных зеркала, сопоставив их с локальными путями. */
@@ -6285,6 +6385,14 @@ function startAutomation(ctx) {
     }, 4_000)
     legacyForkCleanup.unref?.()
 
+    // Страховка списка: если кеш проекций какой-то холодной сессии остался
+    // без title (старая версия плагина, ручная чистка), возвращаем название
+    // из лога до того, как пользователь её откроет.
+    const titleRepair = setTimeout(() => {
+      void repairProjectionTitles(ctx, dshHome()).catch(() => {})
+    }, 5_000)
+    titleRepair.unref?.()
+
     // Немедленная отправка после завершённого хода: раньше автоотправка ждала
     // до 60 с такта и 5 минут лимита, поэтому закрытый сразу после работы DSH
     // мог не успеть запушить сессию. Теперь turn/end сбрасывает окно и через
@@ -6704,6 +6812,20 @@ route('state', STATE_PATH, async () => {
         message: `Конфликт не разрешён: ${message}`,
         ...conflictsSnapshot(await readConflicts(home), config),
       }, 400)
+    }
+    try {
+      // Созданную копию сразу привязываем к тому же рабочему пространству
+      // (иначе она появится в «Разгруппировано»), а title в кеше проекций
+      // обновляем, чтобы список показал имя без открытия сессии.
+      if (resolution === 'fork' && typeof action?.forkId === 'string' && action.forkId !== '') {
+        const projectPath = config?.projects?.[projectId]?.path
+        if (typeof projectPath === 'string' && projectPath !== '') {
+          await attachSessions(ctx, projectPath, [action.forkId])
+        }
+      }
+      await repairProjectionTitles(ctx, home)
+    } catch {
+      // вспомогательные шаги не отменяют разрешение конфликта
     }
     const note = resolution === 'remote'
       ? `принята версия из зеркала${typeof action?.backup === 'string' && action.backup !== '' ? ' (бэкап локальной копии сделан)' : ''}`

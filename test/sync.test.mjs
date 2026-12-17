@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { canonicalCwd, defaultConfig, loadConfig, saveConfig } from '../lib/config.mjs'
 import { localSessionDir, canonicalize, remapTo, splitLog } from '../lib/store.mjs'
 import { applyDeletions, pull, push } from '../lib/sync.mjs'
+import { decodeFrame, frameSlices } from '../lib/frames.mjs'
 
 // --- helpers ---------------------------------------------------------------
 
@@ -162,7 +163,18 @@ test('расхождение сохраняет обе стороны: лока�
     const fork = await readFile(join(localSessionDir(env.homeB, env.projectPathB, forkId), 'session.v4.jsonl.zstd'))
     assert.equal(splitLog(fork).header.id, forkId)
     assert.equal(splitLog(fork).header.cwd, env.projectPathB)
-    assert.deepEqual(splitLog(fork).tail, splitLog(fromA).tail)
+    // Содержимое удалённой версии сохранено целиком; сверху — событие
+    // session/title с пометкой «копия», чтобы в списке не было двух «Сессия».
+    const remoteTail = splitLog(fromA).tail
+    const forkTail = splitLog(fork).tail
+    assert.ok(forkTail.length > remoteTail.length)
+    assert.deepEqual(forkTail.subarray(0, remoteTail.length), remoteTail)
+    const slices = frameSlices(fork)
+    const lastLine = decodeFrame(fork, ...slices[slices.length - 1]).toString('utf8').trim().split('\n').pop()
+    const lastEvent = JSON.parse(lastLine)
+    assert.equal(lastEvent.type, 'session/title')
+    assert.match(lastEvent.data.title, /^Сессия · копия \d{2}\.\d{2} \d{2}:\d{2}$/)
+    assert.equal(lastEvent.seq, 2)
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }
