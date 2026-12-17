@@ -641,6 +641,26 @@ test('host: /state показывает пустых, настройку час�
   }
 })
 
+test('host: /state не считает объявленную локальную сессию ожидающей отправки', async () => {
+  const env = await makeHostEnv()
+  await mkdir(join(env.home, 'dsh-sync'), { recursive: true })
+  await writeFile(join(env.home, 'dsh-sync', 'local-only.json'), JSON.stringify({
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    sessions: { [env.fullId]: { declaredBy: 'test', at: new Date().toISOString(), reason: 'owner' } },
+  }))
+  let boot
+  try {
+    boot = await bootPlugin(env, { snapshots: env.snapshots })
+    const state = await callRoute(boot.routes, '/api/dsh-sync/state', { method: 'GET' })
+    assert.equal(state.status, 200)
+    assert.equal(state.body.status.onlyLocal, 0, 'локальная навсегда не ждёт отправки')
+  } finally {
+    boot?.dispose()
+    await env.cleanup()
+  }
+})
+
 test('host: настройка blankQuarantineHours сохраняется через /config', async () => {
   const env = await makeHostEnv()
   let boot

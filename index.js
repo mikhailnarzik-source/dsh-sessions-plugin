@@ -1185,6 +1185,12 @@ async function readState(ctx) {
   }
   const blankSet = new Set(blankIds)
   const blankHours = normalizeBlankQuarantineHours(config.blankQuarantineHours)
+  // Объявленные «локальными навсегда» сессии push не отправляет. Они не
+  // должны попадать в счётчик «ждут отправки»: иначе панель обещает отправку,
+  // которой по объявлению не будет.
+  const declaredLocalIds = new Set(
+    (await localOnlyState({ home, config }).catch(() => ({ ids: [] }))).ids.map(normalizeSessionId),
+  )
   // Группы «родитель + субагенты» — по заголовкам локальных сессий, без чтения
   // логов: этого достаточно для счётчиков в шапке карточки.
   const groupStats = computeSessionGroupStats(located.sessions.map(session => ({
@@ -1202,7 +1208,9 @@ async function readState(ctx) {
       mirror = mirrored.length
       const localIds = new Set(mine.map(session => session.id))
       const mirrorIds = new Set(mirrored.map(session => session.id))
-      onlyLocal = mine.filter(session => !mirrorIds.has(session.id) && !blankSet.has(session.id)).length
+      onlyLocal = mine.filter(session => !mirrorIds.has(session.id)
+        && !blankSet.has(session.id)
+        && !declaredLocalIds.has(normalizeSessionId(session.id))).length
       onlyMirror = mirrored.filter(session => !localIds.has(session.id)).length
       // Субагенты: сессии с родителем в заголовке. «Доступны» — те, что уже
       // лежат локально. Заголовок уже разобран при чтении списка — байты лога
