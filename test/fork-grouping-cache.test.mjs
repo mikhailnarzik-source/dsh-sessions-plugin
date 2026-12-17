@@ -233,12 +233,22 @@ test('repairProjectionTitles: возвращает title в память storage
       get: key => tableMemory.get(key),
       put: async (key, value) => { tableMemory.set(key, value) },
     }
+    const emitted = []
+    const freshSummary = {
+      sessionId: id,
+      updatedAt: 1,
+      running: false,
+      blank: false,
+      projections: { kind: 'cached', asOfSeq: -1, values: { title: 'Первое имя' } },
+    }
     const ctx = {
+      emit(name, payload) { emitted.push({ name, payload }) },
       get(name) {
         if (name === 'storageDomain') return { get: domain => (domain === 'session_projcache' ? { table: () => table } : undefined) }
         if (name === 'sessionPersistence') {
           return { list: async () => [{ header, location: { path } }, { header: headerFor(PATH_A, subId, { origin: 'subagent' }), location: { path } }] }
         }
+        if (name === 'sessionController') return { list: async () => ({ items: [freshSummary, { sessionId: subId }] }) }
         return undefined
       },
     }
@@ -248,7 +258,10 @@ test('repairProjectionTitles: возвращает title в память storage
     assert.equal(rec.rows.sessionListMetadata.val.blank, false)
     assert.equal(rec.rows.marker.val, 'keep', 'полная запись с диска перенесена целиком')
     assert.equal(tableMemory.has(subId), false, 'субагент не трогается')
+    assert.deepEqual(emitted.map(entry => [entry.name, entry.payload.sessionId]), [['api-session/added', id]], 'список получает свежую сводку только по исправленной сессии')
+    assert.equal(emitted[0].payload.projections.values.title, 'Первое имя')
     assert.equal(await repairProjectionTitles(ctx, home), 0, 'повторный вызов ничего не меняет')
+    assert.equal(emitted.length, 1, 'без исправлений событие не отправляется')
   } finally {
     await rm(root, { recursive: true, force: true })
   }

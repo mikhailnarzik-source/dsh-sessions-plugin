@@ -5026,6 +5026,7 @@ export async function repairProjectionTitles(ctx, home = dshHome(), options = {}
   }
   const wanted = Array.isArray(options?.ids) && options.ids.length > 0 ? new Set(options.ids) : null
   let repaired = 0
+  const repairedIds = new Set()
   for (const snapshot of snapshots) {
     const header = snapshot?.header
     const path = snapshot?.location?.path
@@ -5067,8 +5068,27 @@ export async function repairProjectionTitles(ctx, home = dshHome(), options = {}
     try {
       await table.put(header.id, next)
       repaired += 1
+      repairedIds.add(header.id)
     } catch {
       // сбой одной записи не должен останавливать остальные
+    }
+  }
+  // table.put меняет только хранилище; открытый список слева обновляется по
+  // событию api-session/added. Берём свежие сводки у контроллера сессий: его
+  // list() заново читает title из только что обновлённой памяти.
+  if (repairedIds.size > 0) {
+    try {
+      const controller = ctx?.get?.('sessionController')
+      if (controller !== undefined && controller !== null && typeof controller.list === 'function' && typeof ctx?.emit === 'function') {
+        const result = await controller.list({}, AbortSignal.timeout(15_000))
+        for (const summary of result?.items ?? []) {
+          if (summary !== null && summary !== undefined && repairedIds.has(summary.sessionId)) {
+            ctx.emit('api-session/added', summary)
+          }
+        }
+      }
+    } catch {
+      // Уведомление — вспомогательный шаг: записи уже лежат в хранилище.
     }
   }
   return repaired
