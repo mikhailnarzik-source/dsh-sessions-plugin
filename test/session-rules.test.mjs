@@ -653,3 +653,56 @@ test('Q8 writeRulesProfile/readRulesProfile: копия в зеркале и о�
     await rm(env.root, { recursive: true, force: true })
   }
 })
+
+test('Q9 tombstone: удаление правила переживает merge, повторное создание новее — побеждает', async () => {
+  const env = await makeEnvironment()
+  try {
+    const id = `session-${randomUUID()}`
+    const created = await setSessionRule({
+      home: env.homeA, sessionId: id, patch: { protect: true }, now: '2026-12-18T10:00:00.000Z',
+    })
+    const staleRules = normalizeRules(JSON.parse(JSON.stringify(created.rules)))
+    await writeRulesProfile({ repoDir: env.shared, rules: created.rules })
+
+    const cleared = await clearSessionRule({ home: env.homeA, sessionId: id, now: '2026-12-18T10:05:00.000Z' })
+    assert.equal(cleared.rules.sessions[id], undefined)
+    assert.equal(cleared.rules.deleted[id].updatedAt, '2026-12-18T10:05:00.000Z', 'удаление оставило надгробие')
+    const reread = await readSessionRules(env.homeA)
+    assert.equal(reread.sessions[id], undefined)
+    assert.ok(reread.deleted[id], 'надгробие сохраняется на диске')
+    await writeRulesProfile({ repoDir: env.shared, rules: cleared.rules })
+
+    // Второе устройство со старым локальным правилом получает удаление из зеркала.
+    await writeSessionRules(env.homeB, staleRules)
+    const mergedB = await mergeRulesFromProfile({ home: env.homeB, repoDir: env.shared })
+    assert.equal(mergedB.rules.sessions[id], undefined, 'старое правило не воскресает после merge')
+    assert.ok(mergedB.rules.deleted[id], 'надгробие перенесено на второе устройство')
+
+    // Прямой merge со старым правилом, включая равное updatedAt: удаление сильнее.
+    const equalStale = normalizeRules({ sessions: { [id]: { protect: true, updatedAt: '2026-12-18T10:05:00.000Z' } } })
+    const tied = mergeSessionRules(cleared.rules, equalStale)
+    assert.equal(tied.rules.sessions[id], undefined, 'при равном updatedAt удаление сильнее')
+    assert.ok(tied.rules.deleted[id])
+    assert.ok(tied.conflicts.some(item => item.id === id && item.winner === 'local' && item.reason === 'deleted'))
+
+    // Осознанное создание правила на втором устройстве позже — побеждает надгробие.
+    const recreated = await setSessionRule({
+      home: env.homeB, sessionId: id, patch: { protect: false }, now: '2026-12-18T11:00:00.000Z',
+    })
+    assert.ok(recreated.rules.sessions[id])
+    assert.equal(recreated.rules.deleted[id], undefined, 'новая запись снимает надгробие')
+    const revived = mergeSessionRules(recreated.rules, cleared.rules)
+    assert.ok(revived.rules.sessions[id], 'более новое правило переживает старое надгробие')
+    assert.equal(revived.rules.deleted[id], undefined)
+
+    await writeRulesProfile({ repoDir: env.shared, rules: recreated.rules })
+    const mergedA = await mergeRulesFromProfile({ home: env.homeA, repoDir: env.shared })
+    assert.ok(mergedA.rules.sessions[id], 'первое устройство принимает новое правило')
+    assert.equal(mergedA.rules.deleted[id], undefined)
+
+    const legacy = normalizeRules({ sessions: { [id]: { protect: true } } })
+    assert.deepEqual(legacy.deleted, {}, 'старый файл без deleted читается')
+  } finally {
+    await rm(env.root, { recursive: true, force: true })
+  }
+})

@@ -1,10 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createWebdavBackend, parsePropfind } from '../lib/webdav.mjs'
+import { uploadProgressPath } from '../lib/progress.mjs'
 
 /** Поддельный WebDAV: дерево в памяти, ответы PROPFIND в формате Яндекса. */
 function fakeWebdav() {
@@ -322,6 +323,44 @@ test('WebDAV: прерванный листинг продолжается с с
     assert.equal(disk.files.has('/dsh-sync/.dsh-webdav-listing.json'), false)
     await third.clearListingCheckpoint()
     assert.equal((await readdir(cache)).includes('.dsh-webdav-listing.json'), false, 'после успешной сверки checkpoint очищается')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    delete globalThis.fetch
+  }
+})
+
+test('WebDAV: правка файла того же размера выгружается, неизменный файл — нет', async () => {
+  const disk = fakeWebdav()
+  globalThis.fetch = disk.handler
+  const root = await mkdtemp(join(tmpdir(), 'dsh-webdav-same-size-'))
+  const cache = join(root, 'replica-webdav')
+  const file = join(cache, 'attachments', 'a.bin')
+  const rel = 'attachments/a.bin'
+  const target = `/dsh-sync/${rel}`
+  try {
+    await mkdir(join(cache, 'attachments'), { recursive: true })
+    await writeFile(file, 'AAAA')
+    const base = { backend: 'webdav', repoDir: cache, webdavLogin: 'user', webdavPassword: 'app-pass', webdavPath: 'dsh-sync' }
+    const backend = createWebdavBackend({ ...base, retryBaseMs: 1 })
+    const first = await backend.commit()
+    assert.equal(first.uploaded, 1)
+    assert.equal(disk.files.get(target).toString('utf8'), 'AAAA')
+
+    await writeFile(file, 'BBBB')
+    const changed = await backend.commit()
+    assert.equal(changed.uploaded, 1, 'правка того же размера выгружается')
+    assert.equal(disk.files.get(target).toString('utf8'), 'BBBB')
+    assert.equal((await backend.commit()).uploaded, 0, 'без изменений файл повторно не грузится')
+
+    // Старая числовая запись прогресса: изменённый локальный файл новее облачной копии.
+    const progress = JSON.parse(await readFile(uploadProgressPath(cache), 'utf8'))
+    progress.files[rel] = 4
+    await writeFile(uploadProgressPath(cache), JSON.stringify(progress))
+    await writeFile(file, 'CCCC')
+    await utimes(file, new Date(), new Date(Date.now() + 5000))
+    const legacy = await backend.commit()
+    assert.equal(legacy.uploaded, 1, 'старая запись прогресса не скрывает изменённый файл')
+    assert.equal(disk.files.get(target).toString('utf8'), 'CCCC')
   } finally {
     await rm(root, { recursive: true, force: true })
     delete globalThis.fetch

@@ -5,11 +5,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createFolderBackend, retryIo, transientIoError } from '../lib/folder.mjs'
+import { uploadProgressPath } from '../lib/progress.mjs'
 
 async function makeRoot() {
   return mkdtemp(join(tmpdir(), 'dsh-folder-'))
@@ -166,4 +167,42 @@ test('без папки облака бэкенд говорит об этом �
     () => createFolderBackend({ repoDir: '/tmp/cache' }),
     /не задана папка облака/,
   )
+})
+
+test('папка-бэкенд замечает правку файла того же размера (SHA-256 и старая запись прогресса)', async () => {
+  const root = await makeRoot()
+  const cloud = join(root, 'cloud')
+  const cache = join(root, 'cache')
+  const rel = 'attachments/a.bin'
+  const local = join(cache, 'attachments', 'a.bin')
+  const remote = join(cloud, 'attachments', 'a.bin')
+  try {
+    await writeTree(cache, { [rel]: 'AAAA' })
+    const backend = createFolderBackend({ folderDir: cloud, repoDir: cache, retryBaseMs: 1 })
+    const first = await backend.commit()
+    assert.equal(first.uploaded, 1)
+    assert.equal(await readFile(remote, 'utf8'), 'AAAA')
+    const progress = JSON.parse(await readFile(uploadProgressPath(cache), 'utf8'))
+    assert.equal(progress.files[rel].size, 4)
+    assert.match(progress.files[rel].sha256, /^[0-9a-f]{64}$/, 'после выгрузки сохранён SHA-256')
+
+    await writeFile(local, 'BBBB')
+    const changed = await backend.commit()
+    assert.equal(changed.uploaded, 1, 'правка того же размера выгружается')
+    assert.equal(await readFile(remote, 'utf8'), 'BBBB')
+    const unchanged = await backend.commit()
+    assert.equal(unchanged.uploaded, 0, 'без изменений файл повторно не грузится')
+
+    // Старый числовой прогресс без хеша: правку ловим по mtime локального файла.
+    const oldProgress = JSON.parse(await readFile(uploadProgressPath(cache), 'utf8'))
+    oldProgress.files[rel] = 4
+    await writeFile(uploadProgressPath(cache), JSON.stringify(oldProgress))
+    await writeFile(local, 'CCCC')
+    await utimes(local, new Date(), new Date(Date.now() + 5000))
+    const legacy = await backend.commit()
+    assert.equal(legacy.uploaded, 1, 'старая запись прогресса не скрывает изменённый файл')
+    assert.equal(await readFile(remote, 'utf8'), 'CCCC')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
