@@ -16,7 +16,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PLACEHOLDER, WEBDAV_SECRET, YANDEX_TOKEN_SECRET, hasSecret, readSecret, writeSecret } from './lib/secrets.mjs'
+import { PLACEHOLDER, WEBDAV_SECRET, WEBDAV_SECONDARY_SECRET, YANDEX_TOKEN_SECRET, hasSecret, readSecret, writeSecret } from './lib/secrets.mjs'
 import { mkdtemp, open, rm } from 'node:fs/promises'
 import { readFile as readFileText } from 'node:fs/promises'
 
@@ -162,6 +162,7 @@ import { hasChanges, setAuthToken } from './lib/git.mjs'
 import { MIRROR_BUSY_CODE, mirrorLockBusy, withMirrorLock } from './lib/mirror-write.mjs'
 import { collectOnboarding } from './lib/onboarding.mjs'
 import { SNAPSHOT_TTL_MS, createStateSnapshot, fileSignature } from './lib/state-snapshot.mjs'
+import { attachRunChild, beginActiveRun, cancelActiveRuns, finishActiveRun, terminateProcessTree } from './lib/active-runs.mjs'
 import { STATE_FILE, readAutomationStateSync, writeAutomationState } from './lib/sync-state.mjs'
 
 export const name = 'dsh-sync'
@@ -175,7 +176,8 @@ const METRICS_PATH = '/api/dsh-sync/metrics'
 const CONFLICTS_PATH = '/api/dsh-sync/conflicts'
 const CONFLICTS_RESOLVE_PATH = '/api/dsh-sync/conflicts/resolve'
 const CONFIG_PATH = '/api/dsh-sync/config'
-const RUN_PATH = '/api/dsh-sync/run'
+  const RUN_PATH = '/api/dsh-sync/run'
+  const CANCEL_PATH = '/api/dsh-sync/cancel'
 // План «Проверить»: только чтение, ничего не меняет.
 const PLAN_PATH = '/api/dsh-sync/plan'
 // Подтверждённые удаления: единственный путь удаления из зеркала.
@@ -631,14 +633,11 @@ async function runCapture(command, args, options = {}) {
         windowsHide: true,
         shell: false,
       })
+      options.onSpawn?.(child)
       const timer = options.timeoutMs === undefined
         ? undefined
         : setTimeout(() => {
-            try {
-              child.kill()
-            } catch {
-              // уже завершился
-            }
+            terminateProcessTree(child)
             resolvePromise({ code: -2, message: 'timeout' })
           }, options.timeoutMs)
       child.on('error', (error) => {
@@ -1600,6 +1599,7 @@ async function localSessionsFor(ctx, home, projectPath) {
 
 /** Понятная ошибка, если хранилище секретов DSH недоступно (plaintext не пишем). */
 const SECRET_STORE_REQUIRED = 'Хранилище секретов DSH недоступно: пароль WebDAV нельзя сохранить открытым текстом в dsh-sync.json. Включите сейф/credential store DSH (Settings → Plugins) и сохраните настройки снова.'
+const YANDEX_SECRET_STORE_REQUIRED = 'Хранилище секретов DSH недоступно: OAuth-токен Яндекс.Диска нельзя сохранить открытым текстом в dsh-sync.json. Включите сейф/credential store DSH (Settings → Plugins) и сохраните настройки снова.'
 
 /** Сохранить параметры, введённые в карточке. */
 async function saveSettings(ctx, payload) {
@@ -1666,15 +1666,12 @@ async function saveSettings(ctx, payload) {
     config.repoDir = folder !== '' && folder !== join(home, 'dsh-sync', 'repo') ? folder : cacheDefault
     const token = typeof payload.yandexToken === 'string' ? payload.yandexToken.trim() : ''
     if (token !== '') {
-      // OAuth-токен — секрет: сначала в хранилище секретов, в файл не пишем.
+      // OAuth-токен — секрет: только в хранилище секретов, plaintext-fallback
+      // для новых значений убран. Старые файлы читаются как раньше и мигрируют
+      // при первом доступном запуске сейфа.
       const stored = await writeSecret(ctx, token, YANDEX_TOKEN_SECRET)
-      if (stored) {
-        delete config.yandexToken
-      } else {
-        // Хранилища секретов нет (старый профиль) — прежнее поведение. Токен
-        // всё равно не отдаётся в /state, только флаг «сохранён».
-        config.yandexToken = token
-      }
+      if (!stored) throw new Error(YANDEX_SECRET_STORE_REQUIRED)
+      delete config.yandexToken
       config.yandexTokenStored = true
     } else {
       config.yandexTokenStored = config.yandexTokenStored === true
@@ -1785,17 +1782,18 @@ async function saveSettings(ctx, payload) {
         else if (previous?.webdavLogin) secondary.webdavLogin = previous.webdavLogin
         if (password !== '' && password !== PLACEHOLDER) {
           // Пароль резерва — только в хранилище секретов; plaintext-фолбэка нет.
-          const saved = await writeSecret(ctx, password)
+          const saved = await writeSecret(ctx, password, WEBDAV_SECONDARY_SECRET)
           if (saved === false) throw new Error(SECRET_STORE_REQUIRED)
           delete secondary.webdavPassword
           secondary.passwordStored = true
         } else {
-          secondary.passwordStored = await hasSecret(ctx)
+          secondary.passwordStored = await hasSecret(ctx, WEBDAV_SECONDARY_SECRET)
+            || (previous?.passwordStored === true && await hasSecret(ctx, WEBDAV_SECRET))
         }
         if (previous?.webdavPassword !== undefined && secondary.webdavPassword === undefined) {
           // Старое значение из файла переносим в хранилище и убираем из файла.
           // Хранилища нет — не перезаписываем файл с секретом молча.
-          const savedOld = await writeSecret(ctx, previous.webdavPassword)
+          const savedOld = await writeSecret(ctx, previous.webdavPassword, WEBDAV_SECONDARY_SECRET)
           if (savedOld === false) throw new Error(SECRET_STORE_REQUIRED)
           delete secondary.webdavPassword
           secondary.passwordStored = true
@@ -1904,7 +1902,32 @@ async function runViaChild(action, extraEnv = {}, options = {}) {
   }
 
   const started = Date.now()
-  const result = await runCapture(node.path, args, { env: { ...node.env, ...versionEnv }, timeoutMs: 600_000 })
+  const activeRun = beginActiveRun(action)
+  let result
+  try {
+    result = await runCapture(node.path, args, {
+      env: { ...node.env, ...versionEnv },
+      timeoutMs: 600_000,
+      onSpawn: child => attachRunChild(activeRun, child),
+    })
+  } finally {
+    finishActiveRun(activeRun)
+  }
+  if (activeRun.cancelled === true) {
+    const cancelled = {
+      ok: false,
+      cancelled: true,
+      code: 'sync/cancelled',
+      at: new Date().toISOString(),
+      action,
+      mode: 'child',
+      message: 'Синхронизация отменена пользователем',
+      nodePath: node.path,
+      durationMs: Date.now() - started,
+    }
+    if (options?.record !== false) await writeLastRun(cancelled)
+    return cancelled
+  }
   const line = result.stdout.trim().split('\n').filter(part => part.trim().startsWith('{')).pop()
 
   let parsed
@@ -2023,11 +2046,19 @@ function backendLabel(backend, config) {
  */
 async function applySecret(ctx, config) {
   const stored = await readSecret(ctx)
+  const storedSecondary = await readSecret(ctx, WEBDAV_SECONDARY_SECRET)
   if (stored !== undefined) {
-    if (config.secondary !== undefined) {
-      config.secondary = { ...config.secondary, webdavPassword: stored }
-    }
     if (config.backend === 'webdav') config.webdavPassword = stored
+  }
+  if (storedSecondary !== undefined) {
+    if (config.secondary !== undefined) {
+      config.secondary = { ...config.secondary, webdavPassword: storedSecondary }
+    }
+  } else if (stored !== undefined && config.secondary?.backend === 'webdav' && config.secondary?.passwordStored !== false) {
+    // Старая версия хранила оба пароля в одном слоте (побеждал последний
+    // записанный). Копируем его резерву и дальше храним пароли раздельно.
+    config.secondary = { ...config.secondary, webdavPassword: stored, passwordStored: true }
+    await writeSecret(ctx, stored, WEBDAV_SECONDARY_SECRET)
   }
   // OAuth-токен Яндекс.Диска: сейф профиля важнее файла настроек.
   const token = await readSecret(ctx, YANDEX_TOKEN_SECRET)
@@ -2095,10 +2126,12 @@ async function migrateSecret(ctx) {
     if (!existsSync(configPath)) return
     const config = await loadConfig(home)
     const changed = { webdav: false, yandex: false }
-    const webdavValues = [config.webdavPassword, config.secondary?.webdavPassword]
-      .filter((value) => typeof value === 'string' && value !== '')
-    for (const value of webdavValues) {
-      if ((await writeSecret(ctx, value)) === false) return
+    if (typeof config.webdavPassword === 'string' && config.webdavPassword !== '') {
+      if ((await writeSecret(ctx, config.webdavPassword, WEBDAV_SECRET)) === false) return
+      changed.webdav = true
+    }
+    if (typeof config.secondary?.webdavPassword === 'string' && config.secondary.webdavPassword !== '') {
+      if ((await writeSecret(ctx, config.secondary.webdavPassword, WEBDAV_SECONDARY_SECRET)) === false) return
       changed.webdav = true
     }
     // OAuth-токен Яндекс.Диска — тоже секрет: переносим в сейф, если он есть.
@@ -7454,6 +7487,21 @@ return json(failed, 500)
     } catch (error) {
       return json({ ok: false, message: error instanceof Error ? error.message : String(error) }, 500)
     }
+  })
+
+  // «Отменить» во время ручного обмена: завершаем уже запущенный дочерний
+  // процесс синхронизации, а не только ожидание ответа в браузере.
+  route('run-cancel', CANCEL_PATH, async (request) => {
+    let payload = {}
+    try { payload = await body(request) } catch { /* тело необязательно */ }
+    const result = cancelActiveRuns(typeof payload.reason === 'string' ? payload.reason : 'кнопка «Отменить»')
+    return json({
+      ok: true,
+      cancelled: result.cancelled,
+      killed: result.killed,
+      count: result.count,
+      message: result.cancelled ? 'Синхронизация отменена' : 'Активной синхронизации нет',
+    })
   })
 
   // «Проверить»: план обмена, только чтение. Ничего не удаляет, не пишет и не

@@ -11,6 +11,7 @@
   var CONFLICTS_RESOLVE_PATH = "/api/dsh-sync/conflicts/resolve";
   var CONFIG_PATH = "/api/dsh-sync/config";
   var RUN_PATH = "/api/dsh-sync/run";
+  var RUN_CANCEL_PATH = "/api/dsh-sync/cancel";
   var ATTACHMENTS_RETENTION_DEFAULT_DAYS = 30;
   var ATTACHMENTS_RETENTION_MAX_DAYS = 3650;
   var BLANK_QUARANTINE_DEFAULT_HOURS = 24;
@@ -8239,12 +8240,14 @@
       if (activeRun === null) return false;
       const controller = activeRun;
       activeRun = null;
+      void post(RUN_CANCEL_PATH, { reason: "кнопка «Отменить»" }, { timeoutMs: 5e3 }).catch(() => {
+      });
       controller.abort();
       publish({
         busy: "",
         runCanCancel: false,
         error: "",
-        notice: "Ожидание остановлено. Синхронизация может продолжаться на сервере — панель обновится, когда он закончит.",
+        notice: "Ожидание остановлено. Запрос на отмену синхронизации отправлен на сервер.",
         syncResult: null
       });
       return true;

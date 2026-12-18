@@ -250,3 +250,98 @@ test('webdav-пароль: хранилище доступно — пароль 
     await rm(env.root, { recursive: true, force: true })
   }
 })
+
+test('основной и резервный WebDAV хранят пароли в разных слотах и не затирают друг друга', async () => {
+  const env = await makeEnvironment()
+  const stored = new Map()
+  const boot = await bootPlugin({
+    home: env.home,
+    credentials: {
+      set: async (key, value) => {
+        stored.set(key, value)
+      },
+      resolve: async (key) => (stored.has(key) ? { value: stored.get(key) } : undefined),
+    },
+  })
+  try {
+    const primary = await boot.call('/api/dsh-sync/config', {
+      backend: 'webdav',
+      webdavLogin: 'main-user',
+      webdavPassword: 'main-secret',
+      webdavPath: 'dsh-sync',
+      projectId: 'alpha',
+      projectPath: env.projectPath,
+    })
+    assert.equal(primary.status, 200, `основной пароль сохранён: ${primary.body?.message ?? ''}`)
+    const secondary = await boot.call('/api/dsh-sync/config', {
+      secondaryBackend: 'webdav',
+      secondaryLogin: 'reserve-user',
+      secondaryPassword: 'reserve-secret',
+      secondaryPath: 'dsh-sync-backup',
+      projectId: 'alpha',
+      projectPath: env.projectPath,
+    })
+    assert.equal(secondary.status, 200, `пароль резерва сохранён: ${secondary.body?.message ?? ''}`)
+    assert.equal(stored.get('DSH_SYNC_WEBDAV_PASSWORD'), 'main-secret', 'пароль основного канала на месте')
+    assert.equal(stored.get('DSH_SYNC_WEBDAV_SECONDARY_PASSWORD'), 'reserve-secret', 'пароль резерва в отдельном слоте')
+    const saved = await readFile(join(env.home, 'dsh-sync.json'), 'utf8')
+    assert.equal(saved.includes('main-secret'), false)
+    assert.equal(saved.includes('reserve-secret'), false)
+  } finally {
+    boot.dispose()
+    await rm(env.root, { recursive: true, force: true })
+  }
+})
+
+test('OAuth-токен Яндекса: без хранилища секретов — ошибка, plaintext не пишется', async () => {
+  const env = await makeEnvironment()
+  const boot = await bootPlugin({ home: env.home, credentials: undefined })
+  try {
+    const answer = await boot.call('/api/dsh-sync/config', {
+      backend: 'yandex',
+      yandexToken: 'oauth-secret-token',
+      yandexPath: 'dsh-sync',
+      projectId: 'alpha',
+      projectPath: env.projectPath,
+    })
+    assert.equal(answer.status, 500, 'сохранение отклонено')
+    assert.match(answer.body.message, /OAuth-токен.*нельзя сохранить открытым текстом/)
+    const saved = await readFile(join(env.home, 'dsh-sync.json'), 'utf8')
+    assert.equal(saved.includes('oauth-secret-token'), false, 'токен не попал в dsh-sync.json')
+    assert.equal(JSON.parse(saved).backend, 'folder', 'настройки не переключились на yandex')
+  } finally {
+    boot.dispose()
+    await rm(env.root, { recursive: true, force: true })
+  }
+})
+
+test('OAuth-токен Яндекса: хранилище доступно — токен уходит в сейф, не в файл', async () => {
+  const env = await makeEnvironment()
+  const stored = new Map()
+  const boot = await bootPlugin({
+    home: env.home,
+    credentials: {
+      set: async (key, value) => {
+        stored.set(key, value)
+      },
+      resolve: async (key) => (stored.has(key) ? { value: stored.get(key) } : undefined),
+    },
+  })
+  try {
+    const answer = await boot.call('/api/dsh-sync/config', {
+      backend: 'yandex',
+      yandexToken: 'oauth-vault-token',
+      yandexPath: 'dsh-sync',
+      projectId: 'alpha',
+      projectPath: env.projectPath,
+    })
+    assert.equal(answer.status, 200, `настройки сохранены: ${answer.body?.message ?? ''}`)
+    assert.equal(stored.get('DSH_SYNC_YANDEX_TOKEN'), 'oauth-vault-token')
+    const saved = await readFile(join(env.home, 'dsh-sync.json'), 'utf8')
+    assert.equal(saved.includes('oauth-vault-token'), false)
+    assert.equal(JSON.parse(saved).yandexTokenStored, true)
+  } finally {
+    boot.dispose()
+    await rm(env.root, { recursive: true, force: true })
+  }
+})

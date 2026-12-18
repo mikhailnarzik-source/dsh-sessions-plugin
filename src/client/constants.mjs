@@ -12,6 +12,7 @@ export const CONFLICTS_PATH = '/api/dsh-sync/conflicts';
 export const CONFLICTS_RESOLVE_PATH = '/api/dsh-sync/conflicts/resolve';
 export const CONFIG_PATH = '/api/dsh-sync/config';
 export const RUN_PATH = '/api/dsh-sync/run';
+export const RUN_CANCEL_PATH = '/api/dsh-sync/cancel';
     // «Хранить вложения в облаке (дней)»: 0 — не хранить, максимум 3650.
 export const ATTACHMENTS_RETENTION_DEFAULT_DAYS = 30;
 export const ATTACHMENTS_RETENTION_MAX_DAYS = 3650;

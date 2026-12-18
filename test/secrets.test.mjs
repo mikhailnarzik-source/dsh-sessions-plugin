@@ -68,7 +68,8 @@ const checks = []
 checks.push(['пароль основного хранилища убран из файла', saved.webdavPassword === undefined])
 checks.push(['пароль резерва убран из файла', saved.secondary?.webdavPassword === undefined])
 checks.push(['в настройках осталась отметка', saved.secondary?.passwordStored === true])
-checks.push(['секрет записан в хранилище', store.get('DSH_SYNC_WEBDAV_PASSWORD') === 'пароль-резерва'])
+checks.push(['пароль основного хранилища в своём слоте', store.get('DSH_SYNC_WEBDAV_PASSWORD') === 'старый-пароль'])
+checks.push(['пароль резерва в отдельном слоте', store.get('DSH_SYNC_WEBDAV_SECONDARY_PASSWORD') === 'пароль-резерва'])
 checks.push(['кеш резерва сохранён', saved.secondary?.repoDir?.endsWith('webdav-cache') === true])
 
 // Сохранение через маршрут: новый пароль тоже не должен попасть в файл.
@@ -82,7 +83,8 @@ const result = await response.json()
 const afterSave = JSON.parse(fs.readFileSync(configPath, 'utf8'))
 checks.push(['сохранение прошло', result.ok === true])
 checks.push(['новый пароль не попал в файл', afterSave.secondary?.webdavPassword === undefined])
-checks.push(['новый пароль в хранилище', store.get('DSH_SYNC_WEBDAV_PASSWORD') === 'новый-пароль'])
+checks.push(['новый пароль резерва в своём слоте', store.get('DSH_SYNC_WEBDAV_SECONDARY_PASSWORD') === 'новый-пароль'])
+checks.push(['пароль основного не затёрт резервом', store.get('DSH_SYNC_WEBDAV_PASSWORD') === 'старый-пароль'])
 
 let failed = 0
 for (const [name, ok] of checks) {

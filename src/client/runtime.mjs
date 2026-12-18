@@ -7,7 +7,7 @@
  * (refresh/save/run/онбординг) живут здесь же, потому что не зависят от ctx.
  * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
  */
-import { STATE_PATH, CONFIG_PATH, RUN_PATH, PLAN_PATH, CONFLICTS_RESOLVE_PATH, LOCAL_ONLY_MIGRATION_PATH, PROFILE_APPLY_PATH, ONBOARDING_PATH } from './constants.mjs';
+import { STATE_PATH, CONFIG_PATH, RUN_PATH, RUN_CANCEL_PATH, PLAN_PATH, CONFLICTS_RESOLVE_PATH, LOCAL_ONLY_MIGRATION_PATH, PROFILE_APPLY_PATH, ONBOARDING_PATH } from './constants.mjs';
 import { post, get, explain, TIMEOUT_STATE_MS, TIMEOUT_RUN_MS } from './api.mjs';
 import { pushSyncAlert } from './notify.mjs';
 import { summarizeSync, summarizePlan } from './sync-summary.mjs';
@@ -27,11 +27,7 @@ import { createDeletePlugin } from './delete-plugin.mjs';
  * синхронизации и шаги онбординга. Маршруты — host-части /api/dsh-sync/*.
  */
 function makeActions({ publish, store, refreshSessionStates }) {
-      /**
-       * Активный ручной обмен: позволяет отменить ОЖИДАНИЕ ответа кнопкой.
-       * Host-синхронизация при этом не прерывается (это отдельный процесс) —
-       * UI честно говорит, что состояние обновится после её завершения.
-       */
+      /** Активный ручной обмен: кнопка прекращает и ожидание, и работу host. */
       let activeRun = null;
       const beginRun = (busy) => {
         const controller = new AbortController();
@@ -44,19 +40,20 @@ function makeActions({ publish, store, refreshSessionStates }) {
         publish({ runCanCancel: false });
       };
       /**
-       * «Отменить» ручной обмен: останавливаем только ожидание в браузере.
-       * Возвращает true, если что-то ждали.
+       * «Отменить» ручной обмен: просим host завершить дочерний процесс и
+       * сразу перестаём ждать ответа в браузере. Возвращает true, если ждали.
        */
       const cancelRun = () => {
         if (activeRun === null) return false;
         const controller = activeRun;
         activeRun = null;
+        void post(RUN_CANCEL_PATH, { reason: 'кнопка «Отменить»' }, { timeoutMs: 5_000 }).catch(() => {});
         controller.abort();
         publish({
           busy: '',
           runCanCancel: false,
           error: '',
-          notice: 'Ожидание остановлено. Синхронизация может продолжаться на сервере — панель обновится, когда он закончит.',
+          notice: 'Ожидание остановлено. Запрос на отмену синхронизации отправлен на сервер.',
           syncResult: null,
         });
         return true;
