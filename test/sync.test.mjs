@@ -10,9 +10,8 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 
 import { canonicalCwd, defaultConfig, loadConfig, saveConfig } from '../lib/config.mjs'
-import { localSessionDir, canonicalize, remapTo, splitLog } from '../lib/store.mjs'
+import { listLocalSessions, localSessionDir, canonicalize, remapTo, splitLog } from '../lib/store.mjs'
 import { applyDeletions, pull, push } from '../lib/sync.mjs'
-import { decodeFrame, frameSlices } from '../lib/frames.mjs'
 
 // --- helpers ---------------------------------------------------------------
 
@@ -136,7 +135,7 @@ test('дописанные события приезжают fast-forward без
   }
 })
 
-test('расхождение сохраняет обе стороны: локальная остаётся, удалённая приезжает fork-сессией', async () => {
+test('расхождение не создаёт копию: локальная остаётся, конфликт уходит в центр', async () => {
   const env = await makeEnvironment()
   try {
     const id = `session-${randomUUID()}`
@@ -154,27 +153,17 @@ test('расхождение сохраняет обе стороны: лока�
 
     const result = await pull({ home: env.homeB, config: env.configB })
     assert.equal(result.conflicts, 1)
-    assert.equal(result.forkIds.length, 1)
+    assert.equal((result.forkIds ?? []).length, 0, 'автофорк больше не создаётся')
 
     const localKept = await readFile(join(localSessionDir(env.homeB, env.projectPathB, id), 'session.v4.jsonl.zstd'))
     assert.deepEqual(splitLog(localKept).tail, splitLog(fromB).tail)
 
-    const forkId = result.forkIds[0].to
-    const fork = await readFile(join(localSessionDir(env.homeB, env.projectPathB, forkId), 'session.v4.jsonl.zstd'))
-    assert.equal(splitLog(fork).header.id, forkId)
-    assert.equal(splitLog(fork).header.cwd, env.projectPathB)
-    // Содержимое удалённой версии сохранено целиком; сверху — событие
-    // session/title с пометкой «копия», чтобы в списке не было двух «Сессия».
-    const remoteTail = splitLog(fromA).tail
-    const forkTail = splitLog(fork).tail
-    assert.ok(forkTail.length > remoteTail.length)
-    assert.deepEqual(forkTail.subarray(0, remoteTail.length), remoteTail)
-    const slices = frameSlices(fork)
-    const lastLine = decodeFrame(fork, ...slices[slices.length - 1]).toString('utf8').trim().split('\n').pop()
-    const lastEvent = JSON.parse(lastLine)
-    assert.equal(lastEvent.type, 'session/title')
-    assert.match(lastEvent.data.title, /^Сессия · копия \d{2}\.\d{2} \d{2}:\d{2}$/)
-    assert.equal(lastEvent.seq, 2)
+    const detail = (result.conflictDetails ?? []).find(item => item.id === id)
+    assert.ok(detail, 'конфликт записан в сводку приёма')
+    assert.equal(detail.kind, 'divergence')
+    assert.match(String(detail.message), /центре конфликтов/)
+    const localIds = (await listLocalSessions(env.homeB)).map(session => session.id)
+    assert.deepEqual(localIds, [id], 'новая копия в локальном сторе не появилась')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }

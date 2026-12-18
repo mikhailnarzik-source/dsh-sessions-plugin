@@ -4,14 +4,14 @@
  * Проверяем два регресса:
  * 1. После pull (импорт/переименование) кеш проекций DSH сохраняет/обновляет
  *    title — иначе холодный список показывает «Без названия» до открытия.
- * 2. Автофорк при развилке привязывается к рабочему пространству исходной
- *    сессии и получает отличимое имя, а не висит в «Разгруппировано».
+ * 2. Расхождение версий больше не создаёт автофорк-дубль: локальная ветка
+ *    остаётся, а конфликт попадает в inbox центра конфликтов. Ручной fork
+ *    по-прежнему привязывается к пространству и получает отличимое имя.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
@@ -19,7 +19,7 @@ import { zstdCompressSync } from 'node:zlib'
 import { defaultConfig, saveConfig } from '../lib/config.mjs'
 import { listLocalSessions, localSessionDir } from '../lib/store.mjs'
 import { createForkFromRemote, pull, push } from '../lib/sync.mjs'
-import { readWorkspacePending } from '../lib/workspace.mjs'
+import { ingestPullConflicts, readConflicts } from '../lib/conflicts.mjs'
 import { projectionCacheFile, writeProjectionCacheAfterWrite } from '../lib/projection-cache.mjs'
 import { decodeFrame, frameSlices } from '../lib/frames.mjs'
 import { repairProjectionTitles } from '../index.js'
@@ -144,7 +144,7 @@ test('pull: импорт и переименование сохраняют titl
   }
 })
 
-test('pull: автофорк привязан к рабочему пространству и назван «копия»', async () => {
+test('pull: расхождение не создаёт копию, а ставит конфликт в inbox', async () => {
   const env = await makeEnvironment()
   try {
     const id = `session-${randomUUID()}`
@@ -159,25 +159,25 @@ test('pull: автофорк привязан к рабочему простра
     await writeLocal(env.homeB, PATH_B, id, fromB)
     await push({ home: env.homeA, config: env.configA })
     const result = await pull({ home: env.homeB, config: env.configB })
-    assert.equal((result.forkIds ?? []).length, 1, 'создан ровно один автофорк')
+    assert.equal(result.conflicts, 1)
+    assert.equal((result.forkIds ?? []).length, 0, 'автофорк больше не создаётся')
+    const localIds = (await listLocalSessions(env.homeB)).map(session => session.id)
+    assert.deepEqual(localIds, [id], 'в локальном сторе осталась только исходная ветка')
+    const kept = await readFile(join(localSessionDir(env.homeB, PATH_B, id), LOG_NAME))
+    assert.deepEqual(kept, fromB, 'локальная ветка не тронута')
 
-    const forkId = result.forkIds[0].to
-    const forkDir = localSessionDir(env.homeB, PATH_B, forkId)
-    const forkBytes = await readFile(join(forkDir, LOG_NAME))
-    const last = lastEventOf(forkBytes)
-    assert.equal(last.type, 'session/title')
-    assert.match(last.data.title, /^Первое имя · копия \d{2}\.\d{2} \d{2}:\d{2}$/)
-    assert.equal(last.data.source.kind, 'user')
+    const detail = (result.conflictDetails ?? []).find(item => item.id === id)
+    assert.ok(detail, 'конфликт записан в сводку приёма')
+    assert.equal(detail.kind, 'divergence')
+    assert.match(String(detail.message), /центре конфликтов/)
 
-    const cache = await readCache(env.homeB, forkId)
-    assert.equal(cache.record.rows.title.val, last.data.title, 'у копии сразу есть имя в кеше списка')
-
-    const pending = await readWorkspacePending(env.homeB)
-    const target = pending.pendingAttach.flatMap(item => item.sessionIds ?? [])
-    assert.ok(target.includes(forkId), 'копия попала в очередь привязки к рабочему пространству')
-    const item = pending.pendingAttach.find(entry => entry.sessionIds.includes(forkId))
-    assert.equal(item.workspaceId, 'ws-b')
-    assert.equal(item.path, PATH_B)
+    const ingested = await ingestPullConflicts(env.homeB, { conflictDetails: result.conflictDetails }, env.configB)
+    assert.equal(ingested.added, 1, 'конфликт попал в постоянный inbox')
+    const inbox = await readConflicts(env.homeB)
+    const item = inbox.items.find(entry => entry.id === id)
+    assert.ok(item)
+    assert.equal(item.kind, 'divergence')
+    assert.equal(item.status, 'open', 'пользователь ещё не выбирал версию')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }

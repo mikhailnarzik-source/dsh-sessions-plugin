@@ -2,8 +2,8 @@
  * P0: шторм автофорков и ручной resolve `fork`.
  *
  * Проверяем:
- * - два pull подряд на разошедшуюся сессию создают ровно один форк; второй
- *   pull не плодит копии, а пишет conflict с forkExists;
+ * - расхождение больше не создаёт автофорк: локальная ветка остаётся, оба
+ *   pull подряд не плодят копии, а конфликт лежит в inbox;
  * - header форка после remapTo: parentSession = источник, origin отсутствует;
  * - ручной createForkFromRemote дважды возвращает один и тот же forkId и не
  *   создаёт второй форк; id сравниваются в формах raw/prefixed.
@@ -23,6 +23,7 @@ import { listLocalSessions, localSessionDir, splitLog } from '../lib/store.mjs'
 import { rewriteHeader } from '../lib/format.mjs'
 import { createForkFromRemote, pull, push } from '../lib/sync.mjs'
 import { sameSessionId } from '../lib/session-modes.mjs'
+import { ingestPullConflicts, readConflicts } from '../lib/conflicts.mjs'
 
 const PROJECT = 'alpha'
 const PATH_A = process.platform === 'win32' ? 'C:\\work\\alpha' : '/work/alpha'
@@ -92,7 +93,7 @@ async function forksOf(home, sourceId) {
   })
 }
 
-test('два pull подряд на разошедшуюся сессию создают ровно один форк', async () => {
+test('два pull подряд на разошедшуюся сессию не создают копий; конфликт в inbox', async () => {
   const env = await makeEnvironment()
   try {
     const id = `session-${randomUUID()}`
@@ -109,23 +110,21 @@ test('два pull подряд на разошедшуюся сессию соз
 
     const first = await pull({ home: env.homeB, config: env.configB })
     assert.equal(first.conflicts, 1)
-    assert.equal((first.forkIds ?? []).length, 1, 'первый pull создал форк')
-    const forkId = first.forkIds[0].to
-    const forkBytes = await readFile(join(localSessionDir(env.homeB, PATH_B, forkId), LOG_NAME))
-    const forkHeader = splitLog(forkBytes).header
-    assert.equal(forkHeader.id, forkId)
-    assert.equal(forkHeader.parentSession, id, 'parentSession = источник')
-    assert.equal(forkHeader.origin, undefined, 'origin отсутствует — это форк, не субагент')
-    assert.equal((await forksOf(env.homeB, id)).length, 1)
+    assert.equal((first.forkIds ?? []).length, 0, 'первый pull не создал копию')
+    assert.equal((await forksOf(env.homeB, id)).length, 0, 'форков в проекте нет')
+    const detail = (first.conflictDetails ?? []).find(item => item.id === id)
+    assert.ok(detail, 'конфликт записан')
+    assert.equal(detail.kind, 'divergence')
+    assert.match(String(detail.message), /центре конфликтов/)
+    const ingested = await ingestPullConflicts(env.homeB, { conflictDetails: first.conflictDetails }, env.configB)
+    assert.equal(ingested.added, 1, 'конфликт попал в inbox')
 
     const second = await pull({ home: env.homeB, config: env.configB })
-    assert.equal((second.forkIds ?? []).length, 0, 'второй pull не создал ещё один форк')
-    assert.equal(second.forkSkipped, 1)
+    assert.equal((second.forkIds ?? []).length, 0, 'второй pull не создал копию')
     assert.equal(second.conflicts, 1)
-    const detail = (second.conflictDetails ?? []).find(item => item.id === id)
-    assert.ok(detail, 'конфликт записан')
-    assert.equal(detail.forkExists, forkId, 'conflict ссылается на существующий форк')
-    assert.equal((await forksOf(env.homeB, id)).length, 1, 'в проекте ровно один форк')
+    assert.equal((await forksOf(env.homeB, id)).length, 0, 'после двух pull форков нет')
+    const inbox = await readConflicts(env.homeB)
+    assert.equal(inbox.items.filter(item => item.id === id && item.status === 'open').length, 1, 'конфликт не размножается')
     // Исходная локальная ветка не тронута.
     const localKept = await readFile(join(localSessionDir(env.homeB, PATH_B, id), LOG_NAME))
     assert.deepEqual(splitLog(localKept).tail, splitLog(fromB).tail)
