@@ -2185,7 +2185,7 @@
       };
       const fieldStyle = { ...S.input, colorScheme: themeScheme(), width: "100%", boxSizing: "border-box", minWidth: 0 };
       const rowStyle = { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end", minWidth: 0 };
-      const fieldWrap = { ...S.field, flex: "1 1 280px", minWidth: 0 };
+      const fieldWrap = S.field;
       const canApply = check?.ok === true && check.applied !== true;
       return h(
         "div",

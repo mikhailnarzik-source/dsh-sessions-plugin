@@ -2190,6 +2190,12 @@ test('архив: в «Ещё» есть «Забрать всё», провер
   assert.equal(passphraseInput.props.type, 'password', 'пароль скрыт при вводе')
   assert.equal(passphraseInput.props.value, '', 'пароль не подставляется из состояния')
   assert.match(passphraseInput.props.placeholder, /пароль не сохраняется/)
+  const archiveLabels = all.filter(node => node.type === 'label' && (node.children ?? []).some(child => typeof child?.props?.className === 'string' && child.props.className.includes('dshs-archive')))
+  assert.ok(archiveLabels.length >= 3, 'подписи полей архива найдены')
+  for (const label of archiveLabels) {
+    assert.equal(label.props.style?.flex, undefined, 'подпись в колонке не получает flex-basis 280px и не растягивается по вертикали')
+    assert.equal(label.props.style?.flexBasis, undefined)
+  }
   assert.equal(applyButton, undefined, 'до dry-run кнопки восстановления нет')
   assert.equal(exportButton.props.type, 'button')
   assert.equal(checkButton.props.type, 'button')
