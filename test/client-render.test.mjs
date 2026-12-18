@@ -2123,3 +2123,75 @@ test('метки происхождения: подсказка, строка с
   assert.match(originText, /отправлено: device-desktop \(1, push\)/, 'история запусков показывает pushedBy')
   assert.doesNotMatch(originText, /undefined/, 'в подписях нет undefined')
 })
+
+// ---- «Куда уходят данные»: карточка приватности в «Обзоре» -----------------
+test('приватность: «Куда уходят данные» показывает хранилище, резерв, состав передачи и предупреждение о шифровании', () => {
+  exported.__test.setHostState(readyState)
+  let all = walk(resolveNode(main.component({})))
+  let card = all.find(node => typeof node.props?.className === 'string' && node.props.className.includes('dshs-privacy-note'))
+  assert.ok(card, 'карточка «Куда уходят данные» есть в «Обзоре»')
+  let text = textOf(card)
+  assert.match(text, /Куда уходят данные/)
+  assert.match(text, /Основное хранилище — Git: https:\/\/github\.com\/user\/dsh-sessions\.git/)
+  assert.match(text, /Резервная копия — папка: C:\\cloud\\dsh-sync-backup/)
+  assert.match(text, /вложения — включены/)
+  assert.match(text, /настройки профиля — включены/)
+  assert.match(text, /привязка к рабочим пространствам — включена/)
+  assert.match(text, /Пароли, OAuth-токены, пароль приложения и credential store плагин не синхронизирует/)
+  assert.match(text, /без шифрования/)
+  assert.match(text, /режим «только локально»/)
+  assert.equal(card.props['data-privacy-configured'], 'true')
+
+  // Введённые в адрес логин/пароль и query не должны попадать в видимый текст.
+  exported.__test.setHostState({
+    ...readyState,
+    config: { ...readyState.config, remote: 'https://user:top-secret@github.com/user/dsh-sessions.git?token=query-secret' },
+  })
+  all = walk(resolveNode(main.component({})))
+  card = all.find(node => typeof node.props?.className === 'string' && node.props.className.includes('dshs-privacy-note'))
+  text = textOf(card)
+  assert.match(text, /Git: https:\/\/github\.com\/user\/dsh-sessions\.git/)
+  assert.doesNotMatch(text, /top-secret|query-secret|user:/, 'секреты из remote не показываются в карточке')
+
+  // Ненастроенная синхронизация: честно «никуда не отправляются», без ложного хранилища и предупреждения о зеркале.
+  exported.__test.setHostState({
+    ...readyState,
+    ready: false,
+    config: { ...readyState.config, backend: 'git', remote: '', repoDir: '', secondary: { backend: 'none' } },
+  })
+  all = walk(resolveNode(main.component({})))
+  card = all.find(node => typeof node.props?.className === 'string' && node.props.className.includes('dshs-privacy-note'))
+  text = textOf(card)
+  assert.equal(card.props['data-privacy-configured'], 'false')
+  assert.match(text, /Синхронизация не настроена — данные никуда не отправляются/)
+  assert.doesNotMatch(text, /без шифрования|github\.com/)
+  exported.__test.setHostState(readyState)
+})
+
+test('архив: в «Ещё» есть «Забрать всё», проверка архива и восстановление без перезаписи', () => {
+  exported.__test.setHostState(readyState)
+  const all = walk(resolveNode(main.component({})))
+  const archive = all.find(node => typeof node.props?.className === 'string' && node.props.className.includes('dshs-archive'))
+  assert.ok(archive, 'блок «Архив и восстановление» отрисован в панели')
+  const text = textOf(archive)
+  assert.match(text, /Забрать всё/)
+  assert.match(text, /Проверить архив/)
+  assert.match(text, /существующие не перезаписываются/i)
+  assert.match(text, /Восстановление/)
+  assert.match(text, /Пароль архива/)
+  const exportInput = all.find(node => node.props?.className === 'dshs-archive-export-path')
+  const passphraseInput = all.find(node => node.props?.className === 'dshs-archive-passphrase')
+  const hasClass = (node, name) => typeof node.props?.className === 'string' && node.props.className.split(/\s+/).includes(name)
+  const exportButton = all.find(node => node.type === 'button' && hasClass(node, 'dshs-archive-export'))
+  const checkButton = all.find(node => node.type === 'button' && hasClass(node, 'dshs-archive-check'))
+  const applyButton = all.find(node => node.type === 'button' && hasClass(node, 'dshs-archive-apply'))
+  assert.ok(exportInput && exportButton && checkButton, 'поля и кнопки архива на месте')
+  assert.ok(passphraseInput, 'поле пароля архива на месте')
+  assert.equal(passphraseInput.props.type, 'password', 'пароль скрыт при вводе')
+  assert.equal(passphraseInput.props.value, '', 'пароль не подставляется из состояния')
+  assert.match(passphraseInput.props.placeholder, /пароль не сохраняется/)
+  assert.equal(applyButton, undefined, 'до dry-run кнопки восстановления нет')
+  assert.equal(exportButton.props.type, 'button')
+  assert.equal(checkButton.props.type, 'button')
+  assert.equal(checkButton.props.disabled, true, 'пустой путь — проверка недоступна')
+})

@@ -31,6 +31,7 @@ import { classifyReserveError, probeWebdav } from './lib/webdav.mjs'
 import { sameFolder } from './lib/folder.mjs'
 import { backupProgress, uploadProgressPath } from './lib/progress.mjs'
 import { apply as applyDeletePlugin } from './delete/index.js'
+import { exportSessionArchive, importSessionArchive } from './lib/archive.mjs'
 import { matchProjectPath } from './lib/mirror-meta.mjs'
 import { listLocalSessions, listMirrorSessionsCached, localSessionDir, remapTo, sessionsOfProject, splitLog } from './lib/store.mjs'
 import { decodeFrame, frameSlices } from './lib/frames.mjs'
@@ -44,6 +45,7 @@ import {
 } from './lib/delete-everywhere.mjs'
 import { planPermanentDelete } from './lib/permanent-delete.mjs'
 import { deriveSubagentTitles, resolveSessionTitle, resolveTombstoneTitle, titleOfLog } from './lib/titles.mjs'
+import { rememberAppliedTitles, titlesToApply } from './lib/session-meta.mjs'
 import { projectionCacheFile, projectionIdentityOf, projectionRecordMatchesHeader } from './lib/projection-cache.mjs'
 import { acceptLocalVersion, acceptRemoteVersion, collectDuplicateGroups, createForkFromRemote, quarantineDuplicates, quarantineSessionCopies } from './lib/sync.mjs'
 import {
@@ -181,6 +183,8 @@ const PRUNE_PATH = '/api/dsh-sync/prune'
 // GC: без confirm — план старых бэкапов/карантина, с confirm:true — уборка.
 const GC_PATH = '/api/dsh-sync/gc'
 const CREATE_REPO_PATH = '/api/dsh-sync/create-repo'
+const ARCHIVE_EXPORT_PATH = '/api/dsh-sync/archive/export'
+const ARCHIVE_IMPORT_PATH = '/api/dsh-sync/archive/import'
 const DIAG_PATH = '/api/dsh-sync/diagnostics'
 const SESSIONS_PATH = '/api/dsh-sync/sessions'
 const NOTIFICATIONS_PATH = '/api/dsh-sync/notifications'
@@ -2290,6 +2294,12 @@ async function runSyncWithToken(ctx, action, options = {}, githubToken = '') {
           viaChild.message = `${viaChild.message}; ${localOnly.warning}`
         }
       }
+      try {
+        const metaApplied = await applySessionMetaTitles(ctx, home, config)
+        if (metaApplied > 0) viaChild.metaTitlesApplied = metaApplied
+      } catch {
+        // названия — метаданные: сбой применения не отменяет обмен
+      }
       // Строка отчёта «групп: N, субагентов: M, сирот: K» — по локальному
       // составу сессий: дочерний процесс считает только обмен, а не группы.
       decorateSessionGroupReport(viaChild, await localGroupEntries(ctx, home, config))
@@ -2312,6 +2322,12 @@ async function runSyncWithToken(ctx, action, options = {}, githubToken = '') {
       ...mirrorBusyBody(hostResult, { action, at: new Date().toISOString(), mode: 'host' }),
       durationMs: Number(hostResult.waitedMs ?? 0) || 0,
     })
+  }
+  try {
+    const metaApplied = await applySessionMetaTitles(ctx, home, config)
+    if (metaApplied > 0) hostResult.metaTitlesApplied = metaApplied
+  } catch {
+    // названия — метаданные: сбой применения не отменяет обмен
   }
   // P2: алерты и по host-пути (дочернего Node нет) — данные уже в last-run.
   void evaluateAlerts(home, { config }).catch(() => {})
@@ -5010,6 +5026,103 @@ async function attachSessions(ctx, projectPath, sessionIds) {
  *
  * @returns {Promise<number>} сколько записей кеша исправлено
  */
+/**
+ * Применить победителей LWW-журнала названий к локальным сессиям.
+ *
+ * Открытую сессию переименовывает штатный sessionTitle.rename (он же пишет
+ * session/title в лог). Закрытую — через sessionPersistence.open(id, 'write'):
+ * единственный писатель, без гонки с живым логом. В CLI/без ctx ничего не
+ * делает: название применится при следующем запуске DSH или синхронизации.
+ */
+export async function applySessionMetaTitles(ctx, home = dshHome(), config = undefined) {
+  let pending
+  try {
+    const cfg = config ?? await loadConfig(home)
+    pending = await titlesToApply({ home, repoDir: cfg.repoDir })
+  } catch {
+    return 0
+  }
+  if (pending.length === 0) return 0
+  const sessionsSvc = ctx?.get?.('sessions')
+  const titleSvc = ctx?.get?.('sessionTitle')
+  const persistence = ctx?.get?.('sessionPersistence')
+  if (persistence === undefined || persistence === null) return 0
+  const applied = []
+  for (const item of pending) {
+    let done = false
+    let session
+    try {
+      session = sessionsSvc?.get?.(item.id)
+    } catch {
+      session = undefined
+    }
+    if (session !== undefined && session !== null && typeof titleSvc?.rename === 'function') {
+      try {
+        titleSvc.rename(session, item.title)
+        done = true
+      } catch {
+        done = false
+      }
+    }
+    if (!done && typeof persistence.open === 'function') {
+      let handle
+      try {
+        handle = await persistence.open(item.id, 'write')
+        let nextSeq = 0
+        let count
+        try {
+          if (typeof persistence.stat === 'function') {
+            const snapshot = await persistence.stat(item.id)
+            if (Number.isFinite(snapshot?.eventCount)) count = snapshot.eventCount
+          }
+        } catch {
+          count = undefined
+        }
+        if (Number.isFinite(count)) {
+          nextSeq = count
+        } else {
+          const read = await handle.read()
+          const events = Array.isArray(read?.events) ? read.events : []
+          nextSeq = events.reduce((max, event) => Math.max(max, Number(event?.seq) || 0), -1) + 1
+        }
+        await handle.append([{
+          type: 'session/title',
+          seq: nextSeq,
+          time: Date.now(),
+          data: { title: item.title, messageSeqs: [], source: { kind: 'user' } },
+        }])
+        await handle.flush()
+        done = true
+      } catch {
+        done = false
+      } finally {
+        if (handle !== undefined && typeof handle.close === 'function') {
+          try {
+            await handle.close()
+          } catch {
+            // закрытие — уже после результата append
+          }
+        }
+      }
+    }
+    if (done) applied.push({ id: item.id, register: item.register })
+  }
+  if (applied.length > 0) {
+    try {
+      await rememberAppliedTitles(home, applied)
+    } catch {
+      // база обновится при следующем push; название уже в логе
+    }
+    invalidateSessionStates()
+    try {
+      await repairProjectionTitles(ctx, home)
+    } catch {
+      // кеш проекций — вспомогательный
+    }
+  }
+  return applied.length
+}
+
 export async function repairProjectionTitles(ctx, home = dshHome(), options = {}) {
   let facility
   try {
@@ -6420,7 +6533,16 @@ function startAutomation(ctx) {
     // без title (старая версия плагина, ручная чистка), возвращаем название
     // из лога до того, как пользователь её откроет.
     const titleRepair = setTimeout(() => {
-      void repairProjectionTitles(ctx, dshHome()).catch(() => {})
+      void (async () => {
+        try {
+          const repairHome = dshHome()
+          const repairConfig = await loadConfig(repairHome)
+          await applySessionMetaTitles(ctx, repairHome, repairConfig)
+        } catch {
+          // применение названий — вспомогательный шаг
+        }
+        await repairProjectionTitles(ctx, dshHome()).catch(() => {})
+      })()
     }, 5_000)
     titleRepair.unref?.()
 
@@ -7358,6 +7480,93 @@ return json(failed, 500)
       return json(result, status)
     } catch (error) {
       return json({ ok: false, message: error instanceof Error ? error.message : String(error) }, 500)
+    }
+  })
+
+  // «Забрать всё» и «Восстановить из архива» из панели. Экспорт пишет ZIP
+  // только в новый файл; восстановление всегда идёт в текущий dshHome и
+  // сначала выполняется как dry-run. Для записи нужен явный apply:true;
+  // существующие файлы не перезаписываются.
+  const cleanArchivePath = (value) => {
+    let raw = typeof value === 'string' ? value.trim() : ''
+    if (raw.length >= 2 && ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")))) {
+      raw = raw.slice(1, -1).trim()
+    }
+    if (raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\')) raw = join(homedir(), raw.slice(1))
+    return raw
+  }
+  route('archive-export', ARCHIVE_EXPORT_PATH, async (request) => {
+    const payload = await body(request)
+    const outPath = cleanArchivePath(payload?.outPath)
+    const passphrase = typeof payload?.passphrase === 'string' ? payload.passphrase : ''
+    try {
+      let target = outPath
+      if (target === '') {
+        // Своё имя с секундами и суффиксом: два экспорта подряд не перезапишут
+        // друг друга, даже если API по умолчанию выбрал бы то же имя.
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')
+        const dir = join(dshHome(), 'dsh-sync', 'exports')
+        const ext = passphrase !== '' ? '.zip.enc' : '.zip'
+        target = join(dir, `dsh-sessions-export-${stamp}${ext}`)
+        for (let n = 2; existsSync(target); n += 1) target = join(dir, `dsh-sessions-export-${stamp}-${n}${ext}`)
+      }
+      if (existsSync(target)) {
+        return json({ ok: false, code: 'archive/exists', message: 'Файл уже существует. Укажите другое имя, чтобы не перезаписать его.' }, 409)
+      }
+      const result = await exportSessionArchive({ home: dshHome(), outPath: target, passphrase })
+      return json({
+        ok: true,
+        path: result.path,
+        encrypted: result.encrypted === true,
+        archiveBytes: result.archiveBytes,
+        files: result.files,
+        sessions: result.sessions,
+        attachments: result.attachments,
+        attachmentMissing: result.attachmentMissing,
+        workspaceIncluded: result.workspaceIncluded,
+        createdAt: result.manifest?.createdAt ?? '',
+        pluginVersion: result.manifest?.pluginVersion ?? '',
+      })
+    } catch (error) {
+      return json({ ok: false, message: error instanceof Error ? error.message : String(error) }, 400)
+    }
+  })
+  route('archive-import', ARCHIVE_IMPORT_PATH, async (request) => {
+    const payload = await body(request)
+    const archivePath = cleanArchivePath(payload?.archivePath)
+    if (archivePath === '') return json({ ok: false, message: 'Укажите путь к архиву.' }, 400)
+    if (!existsSync(archivePath)) return json({ ok: false, message: 'Архив не найден по указанному пути.' }, 400)
+    const apply = payload?.apply === true
+    const passphrase = typeof payload?.passphrase === 'string' ? payload.passphrase : ''
+    try {
+      const result = await importSessionArchive({ archivePath, targetHome: dshHome(), apply, overwrite: false, passphrase })
+      const manifest = result.manifest && typeof result.manifest === 'object'
+        ? {
+            createdAt: result.manifest.createdAt ?? '',
+            pluginVersion: result.manifest.pluginVersion ?? '',
+            attachments: result.manifest.attachments ?? '',
+            counts: result.manifest.counts ?? null,
+            workspaceIncluded: result.manifest.workspaceIncluded === true,
+            missingAttachments: Array.isArray(result.manifest.missingAttachments) ? result.manifest.missingAttachments.length : 0,
+          }
+        : null
+      return json({
+        ok: result.ok === true,
+        applied: result.applied === true,
+        dryRun: result.dryRun === true,
+        encrypted: result.encrypted === true,
+        code: typeof result.code === 'string' ? result.code : '',
+        message: result.message ?? '',
+        problems: Array.isArray(result.problems) ? result.problems.slice(0, 10) : [],
+        manifest,
+        plannedWrites: Array.isArray(result.plannedWrites) ? result.plannedWrites.length : 0,
+        skippedExisting: Array.isArray(result.skippedExisting) ? result.skippedExisting.length : 0,
+        written: Array.isArray(result.written) ? result.written.length : 0,
+        workspaceSkipped: result.workspaceSkipped === true,
+        workspaceAlternate: typeof result.workspaceAlternate === 'string' ? result.workspaceAlternate : '',
+      })
+    } catch (error) {
+      return json({ ok: false, message: error instanceof Error ? error.message : String(error) }, 400)
     }
   })
 

@@ -852,6 +852,169 @@ SHA-256, счётчики, `sessionIds`, `missingAttachments`) и `manifest.sha2
 файлы. По умолчанию `--to` — текущий каталог DSH. После восстановления нужен
 перезапуск DSH.
 
+### Парольное шифрование архива (1.6.11)
+
+`lib/archive-crypto.mjs`: контейнер `DSHSAE01` (8 байт) + длина заголовка
+(uint32 LE) + JSON-заголовок + ciphertext + 16-байтовый тег GCM.
+Заголовок: format `dsh-sessions-archive-encrypted`, version 1, cipher
+`aes-256-gcm`, kdf `scrypt`, kdfParams `{N:32768,r:8,p:1}`, salt (16 байт,
+base64), iv (12 байт, base64). Header-bytes вместе с magic и длиной идут в
+AAD; ключ 32 байта — `scrypt(passphrase, salt, 32, {N,r,p,maxmem:64MB})`.
+`encryptArchiveFile` пишет `prefix`, затем шифртекст, затем тег во временный
+файл рядом и делает `rename`; при ошибке временный файл удаляется.
+`decryptArchiveFile` проверяет длину заголовка (≤64 КБ) и параметры KDF до
+scrypt, затем потоково расшифровывает; при неверном теге — ошибка
+«неверный пароль или файл повреждён», временный ZIP удаляется.
+`isEncryptedArchive` читает только magic.
+
+`lib/archive.mjs`: у export/import/inspect появился необязательный
+`passphrase`. У export при непустом пароле ZIP сначала пишется в
+`mkdtemp(tmpdir())`, затем шифруется в `finalOut`; имя по умолчанию
+получает `.enc`; возвращается `encrypted`. `importSessionArchive` при
+зашифрованном файле без пароля возвращает `{ok:false, encrypted:true,
+code:'archive/password-required', message:'Архив зашифрован — нужен пароль.'}`,
+с неверным/повреждённым — `code:'archive/bad-password'` и сообщение без
+деталей; с верным — расшифровывает во временный ZIP, вызывает обычный
+импорт (с проверкой manifest SHA-256) и удаляет временный каталог в
+`finally`; результат получает `encrypted:true`. `inspectSessionArchive`
+поддерживает пароль аналогично. Без `passphrase` поведение прежнее.
+
+CLI: `export --encrypt` требует `DSH_ARCHIVE_PASSPHRASE` (флаг `encrypt`
+в `BOOLEAN_FLAGS`); `import` передаёт переменную как `passphrase`. Пароль не
+печатается. Host-маршруты `archive/export` и `archive/import` передают
+`payload.passphrase` в API, возвращают `encrypted`, но никогда не пароль;
+для зашифрованного экспорта без пути имя по умолчанию `.zip.enc`.
+UI `ArchiveSection`: одно поле `type=password` на экспорт/проверку/apply;
+оно не хранится, сбрасывает `check` при изменении и очищается после apply.
+Тесты `test/archive-crypto.test.mjs` (шифртекст без открытого текста, нет
+пароля в файле/ответах, без/неверный пароль, dry-run/apply, подмена тега,
+шифртекста, соли, длины и обрезка, CLI с env) + расширения
+`archive-routes.test.mjs` и `client-render.test.mjs`.
+
+**Граница:** шифруется только переносимый архив. Зеркало синхронизации,
+git-история и локальный `~/.dsh` остаются без шифрования плагина; это не
+E2EE обмена. Предупреждения в `privacy-audit.mjs` и карточке «Куда уходят
+данные» дополнены явной оговоркой.
+
+### Архив и восстановление из панели (1.6.10)
+
+Вкладка «Ещё» → карточка «Архив и восстановление» (`ArchiveSection` в
+`src/client/sync-card.mjs`). Состояние локальное: путь экспорта, путь
+импорта, `busy` (`export`/`check`/`apply`), заметки и результат проверки.
+Поток: «Забрать всё» → `POST /api/dsh-sync/archive/export {outPath?}`;
+успех показывает путь, сессии, вложения, файлы, размер, число ненайденных
+вложений и подставляет путь в поле импорта. «Проверить архив» →
+`POST /api/dsh-sync/archive/import {archivePath, apply:false}` (dry-run,
+ничего не пишет; при успехе появляется кнопка «Восстановить»).
+«Восстановить» → тот же маршрут с `apply:true, overwrite:false`; после
+успеха просит перезапустить DSH. Изменение пути импорта сбрасывает план.
+Оба запроса используют `TIMEOUT_RUN_MS` (600 с), т.к. архив может быть
+большим.
+
+Host-маршруты в `index.js`:
+- `archive/export`: пустой путь → уникальное имя
+  `dsh-sync/exports/dsh-sessions-export-<timestamp>[-N].zip`; путь с `~`
+  разворачивается, окружающие кавычки снимаются; существующий файл → 409
+  `archive/exists` (без перезаписи); ответ — только сводка и путь, без
+  manifest.
+- `archive/import`: только `targetHome = dshHome()`, `overwrite:false`;
+  пустой/несуществующий путь → 400 с `ok:false`; ответ — `ok, applied,
+  dryRun, message, problems (до 10), manifest-сводка (createdAt,
+  pluginVersion, attachments, counts, workspaceIncluded,
+  missingAttachments-число), plannedWrites/skippedExisting/written-числа,
+  workspaceSkipped, workspaceAlternate`. Полный список файлов не
+  возвращается.
+- `importSessionArchive` теперь возвращает `workspaceSkipped` и в
+  успешном apply-ответе (раньше только в dry-run). Тесты:
+  `test/archive-routes.test.mjs` (экспорт, отказ перезаписи, dry-run без
+  записи, apply, сохранение текущего workspace и файл рядом) и рендер
+  карточки в `test/client-render.test.mjs`.
+
+### Модельные тесты синхронизации на 3 устройства (1.6.9)
+
+`test/sync-model.test.mjs` — детерминированный mulberry32-генератор на два
+seed, по 70 операций: `create` (новая сессия с заголовком), `append`
+(единственный писатель сообщений — без истинных развилок логов), `rename`
+(любое устройство с локальной копией), `push`/`pull` (folder-бэкенд,
+prune:false), permanent-delete (`applyDeletions(confirm:true)` после
+удаления локали) и возврат офлайн-устройства со старой копией (push не
+воскрешает, pull убирает). После каждого sync модель применяет LWW-титулы
+(`titlesToApply` + append `session/title` + `rememberAppliedTitles`), как
+это делает host. В конце — два круга push/pull по всем устройствам, затем
+инварианты: `listMirrorSessions` и `listLocalSessions` равны живым id;
+сообщения равны модели; `titleOfLog` равен победителю `readSessionMeta` и
+входит в множество назначенных названий; `readConflicts.items` пуст;
+удалённые id отсутствуют локально и в зеркале.
+
+Модель выявила, что устройство, только принимавшее pull и не делавшее push,
+не имело базы `appliedTitles` — его следующее переименование перенималось
+за устаревшее. В `lib/session-meta.mjs` добавлена
+`reconcileSessionMetaBaselines({home,repoDir})`: в конце `pull()` (main
+return) она запоминает победителя, если локальный `titleOfLog` уже совпал,
+поднимает `clock` до `merged.maxN` и пишет state; ошибка идёт в
+`summary.sessionMetaError`. Прямой тест — в `session-meta.test.mjs`.
+Restore после permanent-delete не поддерживается намеренно; проверяется
+отсутствие воскрешения старой копией.
+
+### Автослияние названий и метаданных (1.6.8)
+
+`lib/session-meta.mjs` — LWW-журнал названий по устройствам:
+`meta/<deviceKey>.json` (`version`, `deviceId`, `clock`, `entries.<id>.title =
+{value, stamp:{n, at, by}}`). Штамп упорядочен полностью:
+`compareMetaStamps` — counter → at → by; при одинаковых часах победа
+детерминирована на всех машинах. Имя файла безопасно
+(`sessionMetaFileKey` хеширует произвольный deviceId). Журнал — аддитивный:
+`readSessionMeta` сливает все `meta/*.json`, `pushSessionMeta` пишет только
+свой файл; чужой не перезаписывается. Локальная база —
+`dsh-sync/session-meta-state.json` (`clock`, `appliedTitles`): без неё
+существующий победитель перенимается, а не перезаписывается старым локальным
+названием; после применения host вызывает `rememberAppliedTitles`.
+
+`lib/plan-utils.mjs` `semanticEvents` пропускает `session/title`: сравнение
+логов (`logRelation`, план, `unique-branches`) больше не считает разницу
+названий развилкой; сравнение байтов/дописывание хвоста в `push` остались
+прежними. `push()` в `lib/sync.mjs` после workspace вызывает
+`pushSessionMeta` и кладёт итог в `summary.sessionMeta` (ошибка — в
+`sessionMetaError`, отправку не отменяет).
+
+В `index.js` `applySessionMetaTitles(ctx, home, config)` читает
+`titlesToApply` и применяет победителя: живая сессия — `sessionTitle.rename`,
+закрытая — `sessionPersistence.open(id,'write')`, `append` события
+`session/title` (seq = `stat.eventCount` или последний seq + 1), `flush`,
+`close`; затем `rememberAppliedTitles`, `invalidateSessionStates`,
+`repairProjectionTitles`. Вызывается после sync в host- и child-путях и в
+стартовом `titleRepair` через 5 с. В CLI без ctx названия применит
+следующий запуск DSH/синхронизации. Закрепление/архив — существующий
+`workspace-global.json` (`lib/workspace-globals.mjs`); тегов в DSH 0.3.0-rc.4
+нет. Тесты — `test/session-meta.test.mjs`,
+`test/session-meta-apply.test.mjs`.
+
+### Аудит приватности и карточка «Куда уходят данные» (1.6.7)
+
+`lib/privacy-audit.mjs` экспортирует `auditPrivacy({home})` и
+`redactRemoteAddress`; CLI — `dsh-sync privacy [--json]`. Отчёт строится
+только из чтения: маршрут (основное хранилище/резерв), слои
+(`attachments`, `profile`, `workspace`), счётчики файлов, проверенные и
+пропущенные файлы, находки и предупреждения. Проверяются `profile/**`,
+`docs/**`, `deletions/**` и служебные JSON в корне зеркала: имена вроде
+`browser-secrets.env`, `*.pem`, `credentials*`; форматы GitHub-токенов,
+`sk-…`, приватных ключей, `Authorization`, JSON-полей `token/password/...`,
+реальных URL с логином и паролем; значения секретов из локальных настроек
+(сравнение без вывода значений); `vault.json` должен быть зашифрован
+(salt/iv/tag/data). Содержимое `sessions/**` и `attachments/**` не
+сканируется; это явно указано в предупреждении. Плейсхолдеры из примеров
+(`https://user:token@host`) не считаются утечкой.
+
+В `src/client/sync-card.mjs` добавлены `redactPrivacyAddress` и
+`privacyFactsOf`; в «Обзоре» после ручного обмена рендерится карточка
+`#dshs-sync-privacy` («Куда уходят данные»): основное хранилище (Git-адрес
+очищен от userinfo/query/hash), резерв, состав передачи, «без шифрования»,
+предупреждение о незашифрованных сессиях/вложениях и строка про
+`dsh-sync privacy`. При ненастроенной синхронизации показывается «данные
+никуда не отправляются». Тест — в `test/client-render.test.mjs`;
+`test/privacy-audit.test.mjs` покрывает чистое зеркало, утечки, отсутствие
+зеркала, редакцию адресов и CLI.
+
 ### Проекты и направление обмена: pullOnly (P0-3)
 
 Запись `config.projects[<id>]` описывает зеркало и локальный путь проекта:

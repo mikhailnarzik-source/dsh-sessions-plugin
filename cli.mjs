@@ -44,13 +44,14 @@ import {
 } from './lib/delete-everywhere.mjs'
 import { planPermanentDelete } from './lib/permanent-delete.mjs'
 import { exportSessionArchive, importSessionArchive } from './lib/archive.mjs'
+import { auditPrivacy } from './lib/privacy-audit.mjs'
 
 const VALUE_FLAGS = new Set(['home', 'remote', 'repo', 'branch', 'path', 'title', 'project', 'backend', 'months', 'yandex-token', 'yandex-path', 'id', 'out', 'to'])
 /** Флаги-переключатели без значения: всё остальное с `--` — неизвестный флаг. */
 const BOOLEAN_FLAGS = new Set([
   'dry-run', 'prune', 'no-prune', 'attachments', 'save', 'confirm', 'pull-only',
   'all', 'json', 'apply', 'help', 'version', 'allow-only-copy',
-  'archive-unique', 'allow-unique', 'overwrite', 'no-attachments', 'all-attachments',
+  'archive-unique', 'allow-unique', 'overwrite', 'no-attachments', 'all-attachments', 'encrypt',
 ])
 /** Сколько ждём чужой лок в CLI, прежде чем честно отказать (мс). */
 const CLI_LOCK_WAIT_MS = (() => {
@@ -66,7 +67,7 @@ const CLI_EXIT_USAGE = 2
 const KNOWN_COMMANDS = new Set([
   'init', 'project', 'deleted', 'restore', 'plan', 'duplicates', 'prune', 'delete',
   'delete-everywhere', 'secondary', 'rules', 'gc', 'push', 'pull', 'status', 'compact',
-  'repair', 'prune-attachments', 'device', 'diagnostics', 'verify', 'export', 'import', 'help', 'version',
+  'repair', 'prune-attachments', 'device', 'diagnostics', 'verify', 'privacy', 'export', 'import', 'help', 'version',
 ])
 
 /** Подписи-синонимы: `--dryrun` — то же, что `--dry-run`. */
@@ -1076,21 +1077,62 @@ async function cmdSecondary(sub, rest, opts) {
 }
 
 /**
+ * `dsh-sync privacy [--json]` — прочитать зеркало и показать, куда уходят
+ * данные и не похоже ли что-то в профиле/служебных файлах на секрет.
+ */
+async function cmdPrivacy(opts) {
+  const report = await auditPrivacy({ home: home(opts) })
+  if (opts.json === true) {
+    console.log(JSON.stringify(report, null, 2))
+    if (report.ok !== true) process.exitCode = 1
+    return
+  }
+  console.log('Аудит приватности dsh-sessions')
+  console.log(`Хранилище: ${report.mirror.label}`)
+  console.log(`Зеркало: ${report.mirror.dir}${report.mirror.exists ? '' : ' (ещё не создано)'}`)
+  console.log(`Резерв: ${report.secondary === null ? 'не настроен' : report.secondary.label}`)
+  console.log(`В зеркале: файлов ${report.counts.totalFiles}; сессий ${report.counts.sessionFiles}; вложений ${report.counts.attachmentFiles}; профиль ${report.counts.profileFiles}`)
+  console.log(`Синхронизируется: сессии; вложения — ${report.layers.attachments ? 'включены' : 'выключены'}; профиль — ${report.layers.profile ? 'включён' : 'выключен'}; workspace — ${report.layers.workspace ? 'включён' : 'выключен'}`)
+  console.log('Пароли, OAuth-токены и credential store плагин в зеркало не отправляет.')
+  console.log('Шифрование содержимого: нет — сессии и вложения лежат в хранилище открытым текстом. Нужен приватный репозиторий/папка.')
+  console.log(`Проверено файлов: ${report.scannedFiles}; локальных значений секретов сверено: ${report.checkedLocalSecretValues}`)
+  for (const note of report.notes) console.log(`  примечание: ${note}`)
+  for (const warning of report.warnings) console.log(`  внимание: ${warning}`)
+  if (report.findings.length === 0) {
+    console.log('Результат: подозрительных файлов и секретов в проверенных файлах зеркала не найдено.')
+    return
+  }
+  console.log(`Результат: найдено проблем — ${report.findings.length}; проверьте файлы ниже (значения секретов не печатаются):`)
+  for (const finding of report.findings) console.log(`  ${finding.path}: ${finding.message}`)
+  process.exitCode = 1
+}
+
+/**
  * `dsh-sync export [--out <zip>] [--project <id>] [--no-attachments|--all-attachments]`
  * — переносимый локальный архив без сети и без плагина для чтения.
  */
 async function cmdExport(opts) {
   const dshHome = home(opts)
+  // Пароль не принимается аргументом (он остался бы в истории процессов) —
+  // только из окружения. Он не печатается и не пишется в архив.
+  const passphrase = typeof process.env.DSH_ARCHIVE_PASSPHRASE === 'string' ? process.env.DSH_ARCHIVE_PASSPHRASE : ''
+  if (opts.encrypt === true && passphrase === '') {
+    console.error('для --encrypt задайте пароль в переменной окружения DSH_ARCHIVE_PASSPHRASE')
+    process.exitCode = CLI_EXIT_USAGE
+    return
+  }
   const result = await exportSessionArchive({
     home: dshHome,
     outPath: opts.out,
     project: typeof opts.project === 'string' ? opts.project : '',
     attachments: opts['no-attachments'] === true ? 'none' : (opts['all-attachments'] === true ? 'all' : 'referenced'),
+    passphrase: opts.encrypt === true ? passphrase : '',
   })
   if (opts.json === true) {
     console.log(JSON.stringify({
       ok: result.ok,
       path: result.path,
+      encrypted: result.encrypted === true,
       archiveBytes: result.archiveBytes,
       files: result.files,
       sessions: result.sessions,
@@ -1102,6 +1144,7 @@ async function cmdExport(opts) {
     return
   }
   console.log(`архив: ${result.path}`)
+  if (result.encrypted === true) console.log('шифрование: включено (AES-256-GCM, ключ из пароля через scrypt); пароль не сохраняется')
   console.log(`файлов: ${result.files}; сессий: ${result.sessions}; вложений: ${result.attachments}; размер: ${(result.archiveBytes / 1048576).toFixed(1)} MB`)
   console.log(`workspace.json: ${result.workspaceIncluded ? 'включён' : 'не найден'}; manifest: ${result.manifest.files.length} файлов с SHA-256`)
   if (result.attachmentMissing > 0) console.log(`внимание: не найдено вложений, упомянутых в логах: ${result.attachmentMissing}`)
@@ -1118,11 +1161,13 @@ async function cmdImportArchive(sub, rest, opts) {
     return
   }
   const targetHome = typeof opts.to === 'string' && opts.to !== '' ? opts.to : home(opts)
+  const passphrase = typeof process.env.DSH_ARCHIVE_PASSPHRASE === 'string' ? process.env.DSH_ARCHIVE_PASSPHRASE : ''
   const result = await importSessionArchive({
     archivePath,
     targetHome,
     apply: opts.apply === true,
     overwrite: opts.overwrite === true,
+    passphrase,
   })
   if (opts.json === true) {
     console.log(JSON.stringify(result, null, 2))
@@ -1137,6 +1182,7 @@ async function cmdImportArchive(sub, rest, opts) {
     return
   }
   console.log(result.message)
+  if (result.encrypted === true) console.log('архив зашифрован; расшифровка выполнена во временный файл, пароль не сохраняется')
   const manifest = result.manifest
   console.log(`архив: сессий ${manifest.counts?.sessions ?? '?'}, вложений ${manifest.counts?.attachments ?? '?'}, файлов ${manifest.counts?.files ?? '?'}; создан ${manifest.createdAt ?? '?'}`)
   if (result.dryRun === true) {
@@ -1176,11 +1222,13 @@ function printUsage() {
   console.log('  dsh-sync delete <id...> [--confirm] — удалить навсегда: локально, зеркало, _deleted, резерв,')
   console.log('                             вложения, карантины, бэкапы; без --confirm — только план')
   console.log('                             уникальные ветки: --archive-unique (сначала архив) или --allow-unique (без архива)')
-  console.log('  dsh-sync export [--out <zip>] [--project <id>] [--no-attachments|--all-attachments]')
+  console.log('  dsh-sync export [--out <zip>] [--project <id>] [--no-attachments|--all-attachments] [--encrypt]')
+  console.log('                             --encrypt: пароль из DSH_ARCHIVE_PASSPHRASE, ZIP шифруется AES-256-GCM/scrypt')
   console.log('                             — локальный архив: сессии, вложения, workspace, manifest SHA-256;')
   console.log('                               по умолчанию вложения только из экспортируемых сессий')
-  console.log('  dsh-sync import <zip> [--to <каталог DSH>] [--apply] [--overwrite]')
+  console.log('  dsh-sync import <zip> [--to <каталог DSH>] [--apply] [--overwrite] (пароль зашифрованного архива — DSH_ARCHIVE_PASSPHRASE)')
   console.log('                             — проверить архив (без --apply) или восстановить отсутствующие файлы')
+  console.log('  dsh-sync privacy [--json]   — аудит: куда уходят данные и нет ли секретов в зеркале')
   console.log('  dsh-sync secondary prune [--confirm] — лишние каталоги резерва (нет в зеркале/удалены)')
   console.log('  dsh-sync deleted — список удалённых сессий в карантине')
   console.log('  dsh-sync restore <id> | --all — вернуть сессию из карантина')
@@ -1223,6 +1271,7 @@ async function main() {
 
   if (command === 'export') return cmdExport(opts)
   if (command === 'import') return cmdImportArchive(sub, rest, opts)
+  if (command === 'privacy') return cmdPrivacy(opts)
   if (command === 'init') return cmdInit(opts)
   if (command === 'project') return cmdProject(sub, rest, opts)
   if (command === 'deleted') return cmdDeleted(opts)

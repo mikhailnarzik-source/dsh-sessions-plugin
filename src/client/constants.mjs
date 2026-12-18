@@ -25,6 +25,9 @@ export const PLAN_PATH = '/api/dsh-sync/plan';
     // Подтверждённые удаления: единственный путь удаления из зеркала.
 export const PRUNE_PATH = '/api/dsh-sync/prune';
 export const CREATE_REPO_PATH = '/api/dsh-sync/create-repo';
+// Архив: экспорт ZIP и восстановление (dry-run без apply; запись — apply:true).
+export const ARCHIVE_EXPORT_PATH = '/api/dsh-sync/archive/export';
+export const ARCHIVE_IMPORT_PATH = '/api/dsh-sync/archive/import';
 export const DIAG_PATH = '/api/dsh-sync/diagnostics';
 export const UPDATE_PATH = '/api/dsh-sync/update';
 export const UPDATE_APPLY_PATH = '/api/dsh-sync/update/apply';

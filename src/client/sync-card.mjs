@@ -10,8 +10,8 @@
  * вне factory). reserveStatusOf/reserveErrorText/storageDirtyOf — чистые
  * помощники, их можно импортировать напрямую.
  */
-import { ATTACHMENTS_RETENTION_DEFAULT_DAYS, ATTACHMENTS_RETENTION_MAX_DAYS, BLANK_QUARANTINE_DEFAULT_HOURS, BLANK_QUARANTINE_MAX_HOURS, BLANK_QUARANTINE_PATH, CREATE_REPO_PATH, DIAG_PATH, DUPLICATES_PATH, DUPLICATES_QUARANTINE_PATH, GC_PATH, PRUNE_PATH, SECONDARY_INIT_CANCEL_PATH, SECONDARY_INIT_PATH, SECONDARY_PROBE_PATH, UPDATE_APPLY_PATH, UPDATE_PATH } from './constants.mjs';
-import { post, explain } from './api.mjs';
+import { ARCHIVE_EXPORT_PATH, ARCHIVE_IMPORT_PATH, ATTACHMENTS_RETENTION_DEFAULT_DAYS, ATTACHMENTS_RETENTION_MAX_DAYS, BLANK_QUARANTINE_DEFAULT_HOURS, BLANK_QUARANTINE_MAX_HOURS, BLANK_QUARANTINE_PATH, CREATE_REPO_PATH, DIAG_PATH, DUPLICATES_PATH, DUPLICATES_QUARANTINE_PATH, GC_PATH, PRUNE_PATH, SECONDARY_INIT_CANCEL_PATH, SECONDARY_INIT_PATH, SECONDARY_PROBE_PATH, UPDATE_APPLY_PATH, UPDATE_PATH } from './constants.mjs';
+import { post, explain, TIMEOUT_RUN_MS } from './api.mjs';
 import { formatBytesShort, shortSha, shortSessionId } from './format.mjs';
 import { describeHistoryProvenance } from './provenance.mjs';
 import { syncResultTone, syncResultText, syncResultNext, syncProjectLines, summarizePlan, skipReasonsOf, skipReasonsText, SYNC_REASON_HINT } from './sync-summary.mjs';
@@ -457,6 +457,74 @@ import { normalizeDeletionResult, deletionOutcomeTitle, layerStatusLabel } from 
         if (parts.length <= 2) return text;
         return `…/${parts.slice(-2).join('/')}`;
       }
+
+/** Адрес хранилища без логина/пароля и query — чтобы не светить токены в UI. */
+export function redactPrivacyAddress(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (text === '') return '';
+  try {
+    const url = new URL(text);
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      url.username = '';
+      url.password = '';
+      url.search = '';
+      url.hash = '';
+      return url.toString().replace(/\/$/, '');
+    }
+  } catch {
+    // scp-подобный адрес или путь
+  }
+  return text;
+}
+
+/**
+ * «Куда уходят данные» для «Обзора»: основное хранилище, резерв, состав
+ * передачи и честное предупреждение, что шифрования содержимого нет.
+ * Секреты из config сюда не попадают; адрес очищается от userinfo.
+ */
+export function privacyFactsOf(data) {
+  const cfg = data?.config;
+  if (cfg === null || cfg === undefined || typeof cfg !== 'object') {
+    return { loading: true, configured: false, primary: '', secondary: '', secondaryConfigured: false, attachments: false, profile: false, workspace: false };
+  }
+  const backend = cfg.backend ?? 'git';
+  let primary = '';
+  let primaryConfigured = false;
+  if (backend === 'folder') {
+    primary = typeof cfg.repoDir === 'string' && cfg.repoDir.trim() !== '' ? `облачная папка: ${cfg.repoDir}` : '';
+    primaryConfigured = primary !== '';
+  } else if (backend === 'webdav') {
+    primary = `Яндекс.Диск (WebDAV)${cfg.webdavPath ? ` /${cfg.webdavPath}` : ''}`;
+    primaryConfigured = Boolean(cfg.webdavLogin) || cfg.webdavPasswordStored === true;
+  } else if (backend === 'yandex') {
+    primary = `Яндекс.Диск (API)${cfg.yandexPath ? ` /${cfg.yandexPath}` : ''}`;
+    primaryConfigured = cfg.yandexTokenStored === true;
+  } else {
+    const remote = redactPrivacyAddress(cfg.remote);
+    primaryConfigured = remote !== '';
+    primary = remote !== ''
+      ? `Git: ${remote}`
+      : (data?.ready === true && cfg.repoDir ? `локальный Git-репозиторий: ${cfg.repoDir}` : '');
+  }
+  const secondary = cfg.secondary;
+  const secondaryBackend = secondary?.backend ?? 'none';
+  let secondaryLabel = '';
+  if (secondaryBackend === 'folder') secondaryLabel = `папка: ${secondary?.folderDir ?? ''}`.trim();
+  else if (secondaryBackend === 'git') secondaryLabel = `Git: ${redactPrivacyAddress(secondary?.remote) || secondary?.repoDir || ''}`.trim();
+  else if (secondaryBackend === 'webdav') secondaryLabel = 'Яндекс.Диск (WebDAV)';
+  else if (secondaryBackend === 'yandex') secondaryLabel = 'Яндекс.Диск (API)';
+  const secondaryConfigured = secondaryBackend !== 'none' && secondaryLabel !== '';
+  return {
+    loading: false,
+    configured: primaryConfigured || secondaryConfigured,
+    primary,
+    secondary: secondaryLabel,
+    secondaryConfigured,
+    attachments: cfg.attachments === true,
+    profile: cfg.profile?.enabled !== false,
+    workspace: cfg.workspace?.enabled !== false,
+  };
+}
 
 /**
  * Фабрика карточки: отдаёт компоненты и помощники в замыкание index.mjs.
@@ -920,6 +988,252 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, outline: 'none' },
           },
           children,
+        );
+      }
+
+      /**
+       * Архив и восстановление: «Забрать всё» собирает ZIP на host-части,
+       * «Проверить архив» показывает план без записи, «Восстановить» —
+       * отдельное подтверждение, которое пишет только отсутствующие файлы
+       * в текущий dshHome и не перезаписывает существующие.
+       */
+      function ArchiveSection() {
+        const [exportPath, setExportPath] = React.useState('');
+        const [importPath, setImportPath] = React.useState('');
+        const [passphrase, setPassphrase] = React.useState('');
+        const [busy, setBusy] = React.useState('');
+        const [exportNote, setExportNote] = React.useState(null);
+        const [importNote, setImportNote] = React.useState(null);
+        const [check, setCheck] = React.useState(null);
+
+        const errorText = (error) => (error instanceof Error ? error.message : String(error));
+        const message = (note) => {
+          if (note === null) return null;
+          const color = note.tone === 'error'
+            ? 'var(--dsw-alias-state-error-primary, #d1242f)'
+            : note.tone === 'ok'
+              ? 'var(--dsw-alias-state-success-primary, #2f9e44)'
+              : undefined;
+          return h(
+            'div',
+            {
+              role: note.tone === 'error' ? 'alert' : 'status',
+              'aria-live': 'polite',
+              style: { ...S.note, color, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', minWidth: 0 },
+            },
+            note.text,
+            note.sub ? h('span', { style: { ...S.hint, display: 'block', overflowWrap: 'anywhere' } }, note.sub) : null,
+          );
+        };
+
+        const handleExport = async () => {
+          if (busy !== '') return;
+          setBusy('export');
+          setExportNote(null);
+          try {
+            const result = await post(ARCHIVE_EXPORT_PATH, { outPath: exportPath.trim(), passphrase }, { timeoutMs: TIMEOUT_RUN_MS });
+            if (result?.ok !== true) {
+              setExportNote({ tone: 'error', text: result?.message || 'Не удалось собрать архив.' });
+              return;
+            }
+            setExportPath(result.path || exportPath);
+            setImportPath(result.path || '');
+            setCheck(null);
+            setImportNote(null);
+            const missing = Number(result.attachmentMissing ?? 0);
+            setExportNote({
+              tone: 'ok',
+              text: `Архив готов: ${result.path}`,
+              sub: `${result.encrypted === true ? 'Архив зашифрован (AES-256-GCM). ' : 'Архив не зашифрован. '}Сессий: ${result.sessions}, вложений: ${result.attachments}, файлов: ${result.files}, размер: ${formatBytesShort(result.archiveBytes)}${missing > 0 ? `; не найдено вложений: ${missing}` : ''}.`,
+            });
+          } catch (error) {
+            setExportNote({ tone: 'error', text: errorText(error) });
+          } finally {
+            setBusy('');
+          }
+        };
+
+        const handleCheck = async () => {
+          if (busy !== '') return;
+          const archivePath = importPath.trim();
+          if (archivePath === '') {
+            setImportNote({ tone: 'error', text: 'Укажите путь к архиву.' });
+            return;
+          }
+          setBusy('check');
+          setImportNote(null);
+          setCheck(null);
+          try {
+            const result = await post(ARCHIVE_IMPORT_PATH, { archivePath, apply: false, passphrase }, { timeoutMs: TIMEOUT_RUN_MS });
+            if (result?.ok !== true) {
+              const problems = Array.isArray(result?.problems) && result.problems.length > 0 ? result.problems.join('\n') : '';
+              setImportNote({ tone: 'error', text: result?.message || 'Архив не прошёл проверку.', sub: problems });
+              return;
+            }
+            setCheck(result);
+            const counts = result.manifest?.counts ?? null;
+            const parts = [];
+            if (counts) parts.push(`В архиве: сессий ${counts.sessions}, вложений ${counts.attachments}, файлов ${counts.files}, размер ${formatBytesShort(counts.bytes)}.`);
+            parts.push(`Будет записано файлов: ${result.plannedWrites}; уже существуют и будут пропущены: ${result.skippedExisting}.`);
+            const sub = [];
+            if (result.workspaceSkipped) sub.push('Текущий workspace.json не будет заменён: версия из архива сохранится рядом как workspace.from-archive.json.');
+            if (Number(result.manifest?.missingAttachments ?? 0) > 0) sub.push(`В архиве не хватало вложений: ${result.manifest.missingAttachments}.`);
+            setImportNote({ tone: 'ok', text: `Проверка пройдена. ${parts.join(' ')}`, sub: sub.join(' ') });
+          } catch (error) {
+            setImportNote({ tone: 'error', text: errorText(error) });
+          } finally {
+            setBusy('');
+          }
+        };
+
+        const handleApply = async () => {
+          if (busy !== '' || check?.ok !== true || check.applied === true) return;
+          setBusy('apply');
+          setImportNote(null);
+          try {
+            const result = await post(ARCHIVE_IMPORT_PATH, { archivePath: importPath.trim(), apply: true, passphrase }, { timeoutMs: TIMEOUT_RUN_MS });
+            if (result?.ok !== true) {
+              const stopped = Number(result?.written ?? 0);
+              setImportNote({
+                tone: 'error',
+                text: result?.message || 'Восстановление не выполнено.',
+                sub: stopped > 0 ? `Успело записаться файлов: ${stopped}. Проверьте сообщение и при необходимости повторите проверку и восстановление.` : '',
+              });
+              return;
+            }
+            setCheck((current) => (current ? { ...current, applied: true } : current));
+            setPassphrase('');
+            const sub = ['Перезапустите DSH, чтобы восстановленные сессии и вложения появились в интерфейсе.'];
+            if (result.workspaceSkipped) sub.push('Текущий workspace.json не заменён; версия из архива сохранена рядом как workspace.from-archive.json.');
+            if (typeof result.workspaceAlternate === 'string' && result.workspaceAlternate !== '') sub.push(`Файл из архива: ${result.workspaceAlternate}`);
+            setImportNote({
+              tone: 'ok',
+              text: `Восстановление выполнено: записано файлов ${result.written}, пропущено существующих ${result.skippedExisting}.`,
+              sub: sub.join(' '),
+            });
+          } catch (error) {
+            setImportNote({ tone: 'error', text: errorText(error) });
+          } finally {
+            setBusy('');
+          }
+        };
+
+        const fieldStyle = { ...S.input, colorScheme: themeScheme(), width: '100%', boxSizing: 'border-box', minWidth: 0 };
+        const rowStyle = { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end', minWidth: 0 };
+        const fieldWrap = { ...S.field, flex: '1 1 280px', minWidth: 0 };
+        const canApply = check?.ok === true && check.applied !== true;
+        return h(
+          'div',
+          { className: 'dshs-archive', style: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 } },
+          h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 } },
+            h(
+              'label',
+              { style: fieldWrap },
+              h('span', { style: S.label }, 'Куда сохранить архив (необязательно)'),
+              h('input', {
+                className: 'dshs-archive-export-path',
+                style: fieldStyle,
+                type: 'text',
+                value: exportPath,
+                placeholder: 'по умолчанию: папка DSH / dsh-sync / exports / dsh-sessions-export-….zip',
+                disabled: busy !== '',
+                onChange: (event) => setExportPath(event.target.value),
+                'aria-label': 'Путь для сохранения архива',
+              }),
+            ),
+            h(
+              'label',
+              { style: fieldWrap },
+              h('span', { style: S.label }, 'Пароль архива (необязательно)'),
+              h('input', {
+                className: 'dshs-archive-passphrase',
+                style: fieldStyle,
+                type: 'password',
+                value: passphrase,
+                autoComplete: 'new-password',
+                placeholder: 'если задан — ZIP шифруется AES-256-GCM; пароль не сохраняется',
+                disabled: busy !== '',
+                onChange: (event) => {
+                  setPassphrase(event.target.value);
+                  setCheck(null);
+                  setImportNote(null);
+                },
+                'aria-label': 'Пароль архива (необязательно)',
+              }),
+            ),
+            h(
+              'div',
+              { style: rowStyle },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dshs-btn-primary dshs-archive-export',
+                  style: S.primary,
+                  disabled: busy !== '',
+                  onClick: () => void handleExport(),
+                },
+                busy === 'export' ? 'Собираем архив…' : 'Забрать всё',
+              ),
+              h('span', { style: S.hint }, 'Один ZIP: сессии, нужные вложения и профиль. Остановите синхронизацию на время экспорта.'),
+            ),
+            message(exportNote),
+          ),
+          h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, borderTop: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,0.25))', paddingTop: 10 } },
+            h(
+              'label',
+              { style: fieldWrap },
+              h('span', { style: S.label }, 'Путь к архиву для восстановления'),
+              h('input', {
+                className: 'dshs-archive-import-path',
+                style: fieldStyle,
+                type: 'text',
+                value: importPath,
+                placeholder: 'вставьте путь к ZIP; после экспорта он подставится сам',
+                disabled: busy !== '',
+                onChange: (event) => {
+                  setImportPath(event.target.value);
+                  setCheck(null);
+                  setImportNote(null);
+                },
+                'aria-label': 'Путь к архиву для восстановления',
+              }),
+            ),
+            h(
+              'div',
+              { style: rowStyle },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dshs-archive-check',
+                  style: S.button,
+                  disabled: busy !== '' || importPath.trim() === '',
+                  onClick: () => void handleCheck(),
+                },
+                busy === 'check' ? 'Проверяем архив…' : 'Проверить архив',
+              ),
+              canApply
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dshs-btn-primary dshs-archive-apply',
+                      style: S.primary,
+                      disabled: busy !== '',
+                      onClick: () => void handleApply(),
+                    },
+                    busy === 'apply' ? 'Восстанавливаем…' : 'Восстановить',
+                  )
+                : null,
+              h('span', { style: S.hint }, 'Проверка ничего не меняет. Восстановление пишет только отсутствующие файлы в текущий DSH; существующие не перезаписываются.'),
+            ),
+            message(importNote),
+          ),
         );
       }
 
@@ -1574,6 +1888,7 @@ if (result?.ok === true) {
           : 'Синхронизация ещё не запускалась.';
         const metrics = data?.metrics;
         const metricsAlert = metrics?.alert ?? metrics?.pendingAlert ?? null;
+        const privacy = privacyFactsOf(data);
 
         // «Требует внимания»: только реальные поводы, каждый ведёт в свою вкладку.
         const attention = [];
@@ -1715,6 +2030,49 @@ if (result?.ok === true) {
           // Пользователь не находил кнопки в карточке «План и синхронизация»
           // ниже настроек, поэтому ручной обмен стоит первым.
           h(ManualSyncCard, null),
+          privacy.loading
+            ? null
+            : h(
+                'section',
+                {
+                  id: 'dshs-sync-privacy',
+                  className: 'dshs-privacy-note dshs-sync-card',
+                  'aria-label': 'Куда уходят данные',
+                  'data-privacy-configured': privacy.configured ? 'true' : 'false',
+                  style: {
+                    ...S.card,
+                    gap: 8,
+                    ...(privacy.configured ? { borderColor: 'rgba(200,140,0,0.32)' } : {}),
+                  },
+                },
+                h(
+                  'div',
+                  { style: { ...S.cardHead, flexWrap: 'wrap', gap: 8 } },
+                  h('span', { style: S.accent }),
+                  h('h2', { style: S.cardTitle }, 'Куда уходят данные'),
+                  privacy.configured
+                    ? h('span', { style: { ...S.badge, background: 'rgba(200,140,0,0.16)', color: 'var(--dsw-alias-state-warn-primary, #b35c00)' } }, 'без шифрования')
+                    : null,
+                ),
+                privacy.configured
+                  ? [
+                      h('span', { key: 'primary', className: 'dshs-privacy-primary', style: S.note }, `Основное хранилище — ${privacy.primary || 'не задано'}`),
+                      h('span', { key: 'secondary', style: S.note }, privacy.secondaryConfigured ? `Резервная копия — ${privacy.secondary}` : 'Резервная копия не настроена.'),
+                      h(
+                        'span',
+                        { key: 'layers', style: S.hint },
+                        `Передаются сообщения сессий; вложения — ${privacy.attachments ? 'включены' : 'выключены'}; настройки профиля — ${privacy.profile ? 'включены' : 'выключены'}; привязка к рабочим пространствам — ${privacy.workspace ? 'включена' : 'выключена'}.`,
+                      ),
+                      h('span', { key: 'secrets', style: S.hint }, 'Пароли, OAuth-токены, пароль приложения и credential store плагин не синхронизирует.'),
+                      h(
+                        'span',
+                        { key: 'warning', className: 'dshs-privacy-warning', style: { ...S.hint, color: 'var(--dsw-alias-state-warn-primary, #b35c00)' } },
+                        'Сессии и вложения лежат в хранилище без шифрования плагина — используйте приватный репозиторий или папку; для чувствительных сессий выбирайте режим «только локально». Экспортный ZIP можно зашифровать паролем в «Ещё» → «Архив и восстановление»: это защищает архив, но не зеркало.',
+                      ),
+                    ]
+                  : h('span', { style: S.note }, 'Синхронизация не настроена — данные никуда не отправляются. Локальный экспорт архива работает без неё.'),
+                h('span', { key: 'audit', style: S.hint }, 'Проверить зеркало на секреты: dsh-sync privacy'),
+              ),
             openConflicts > 0 ? h('div', { id: 'dshs-sync-conflicts', tabIndex: -1, style: { minWidth: 0 } }, h(ConflictsSection, { conflicts: data?.conflicts ?? null })) : null,
             attention.length > 0
               ? h(
@@ -2736,6 +3094,14 @@ if (result?.ok === true) {
               : null,
             updateNote !== '' ? h('span', { style: S.note }, updateNote) : null,
             h('span', { style: S.hint }, 'Проверка обновлений идёт раз в 6 часов; установленная версия применяется при следующем запуске DSH.'),
+          ),
+          h(
+            Card,
+            {
+              title: 'Архив и восстановление',
+              hint: '«Забрать всё» собирает сессии, вложения и профиль в один ZIP. Восстановление сначала проверяет архив и показывает план, затем по отдельной кнопке пишет только отсутствующие файлы; существующие не перезаписываются.',
+            },
+            h(ArchiveSection, null),
           ),
           // --- служебные карточки идут внутри «Дополнительно» ---------------
           external?.found
