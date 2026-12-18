@@ -360,73 +360,6 @@ test('P0-3: чекбокс «Только принимать (pull-only)» и с
   assert.match(storageText, /только приём/, 'пометка «только приём» у алиаса')
 })
 
-test('секции-карточки с заголовками и единым оформлением', () => {
-  // M3: страница перестроена из 12 карточек в 4 основных + 2 аккордеона;
-  // служебные секции остались вложенными карточками внутри «Дополнительно».
-  const titles = ['Хранилище', 'План и синхронизация', 'Сессии и режим', 'Резервный канал', 'Дополнительно', 'Опасная зона', 'Проверка окружения', 'Обслуживание', 'Удалить сессии по плану', 'Удалить дубли', 'Удалить пустые сессии', 'Убрать старые бэкапы и кэши', 'Профиль']
-  for (const title of titles) {
-    const heading = nodes.find((node) => node.type === 'h2' && textOf(node).trim() === title)
-    assert.ok(heading, `секция «${title}» есть на странице`)
-  }
-  assert.ok(styleNodes.length >= 5, `карточек минимум 5, а не ${styleNodes.length}`)
-  for (const card of styleNodes) {
-    assert.equal(card.props.style.borderRadius, 14, 'у всех карточек одинаковый радиус')
-    assert.equal(card.props.style.padding, '16px 18px', 'у всех карточек одинаковые поля')
-    assert.match(String(card.props.style.border), /--dsw-alias-border/, 'границы из токенов темы')
-    assert.ok(walk(card).some((child) => child.type === 'h2'), 'у каждой карточки есть заголовок')
-  }
-})
-
-test('поля настроек и кнопки сохранены', () => {
-  for (const label of [
-    'Тип хранилища',
-    'Адрес репозитория с сессиями (приватный)',
-    'Путь к проекту на этом компьютере',
-    'Идентификатор проекта (одинаковый на всех устройствах)',
-    'Синхронизировать вложения (картинки и файлы из чата)',
-    'Хранить вложения в облаке (дней)',
-    'Папка облака для резерва',
-  ]) {
-    assert.ok(texts.includes(label), `поле «${label}» на месте`)
-  }
-
-  const selects = nodes.filter((node) => node.type === 'select')
-  assert.ok(selects.length >= 1, 'есть выбор основного хранилища')
-  const backends = selects[0].children.map((option) => option?.props?.value)
-  assert.deepEqual(backends, ['git', 'folder', 'webdav', 'yandex'], 'все типы хранилищ сохранены')
-
-  for (const label of ['Синхронизировать', 'Принять', 'Отправить', 'Сохранить', 'Создать репозиторий', 'Диагностика', 'Сверить']) {
-    assert.ok(buttonTexts.includes(label), `кнопка «${label}» на месте`)
-  }
-  // 1.1.10: старые «Только отправить»/«Только принять» переименованы в
-  // «Отправить»/«Принять», чтобы совпадать с блоком «Ручная синхронизация».
-  assert.equal(buttonTexts.includes('Только принять'), false, 'старое имя «Только принять» убрано')
-  assert.equal(buttonTexts.includes('Только отправить'), false, 'старое имя «Только отправить» убрано')
-})
-
-test('карточка «Резервный канал»: переключатель folder/webdav, статус и «Сверить»', () => {
-  const card = nodes.find((node) => node.type === 'section' && textOf(node).includes('Резервный канал'))
-  assert.ok(card, 'карточка «Резервный канал» есть на странице')
-  assert.match(textOf(card), /Папка облака \(рекомендуется\)/, 'папка облака предложена как рекомендуемый вариант')
-  assert.match(textOf(card), /WebDAV/, 'WebDAV оставлен как вариант')
-  assert.match(textOf(card), /Сначала сверка/, 'без сверки видно предупреждение «Сначала сверка»')
-  assert.match(textOf(card), /папка облака: C:\\cloud\\dsh-sync-backup/, 'показан выбранный путь облака')
-
-  const toggles = walk(card).filter((node) => node.type === 'button' && node.props['aria-pressed'] !== undefined)
-  assert.ok(toggles.length >= 2, 'переключатель резерва — кнопки-чипы')
-  for (const toggle of toggles) {
-    assert.equal(toggle.props.style.height, 32, 'переключатель — 32 px')
-    assert.equal(toggle.props.style.borderRadius, 10, 'переключатель — радиус 10')
-  }
-  const folderToggle = toggles.find((node) => textOf(node).includes('Папка облака'))
-  assert.equal(folderToggle.props['aria-pressed'], 'true', 'папка облака выбрана')
-  const webdavToggle = toggles.find((node) => textOf(node).includes('WebDAV'))
-  assert.equal(webdavToggle.props['aria-pressed'], 'false', 'WebDAV не выбран')
-  const compare = nodes.find((node) => node.type === 'button' && textOf(node).trim() === 'Сверить')
-  assert.ok(compare, 'кнопка «Сверить» на месте')
-  assert.equal(compare.props.disabled, false, 'при сохранённых настройках сверка доступна')
-})
-
 test('проверка окружения: строки с зелёными точками', () => {
   for (const title of ['Node.js', 'git', 'Папка проекта', 'Репозиторий зеркала']) {
     assert.ok(texts.includes(title), `строка проверки «${title}» есть`)
@@ -2031,41 +1964,6 @@ test('удаление файлов: только opt-in «без копии», 
   assert.match(source, /protectedFiles/, 'хост-поле protectedFiles читается')
 })
 // ---- P1 (task-107): черновик «Хранилища» из /state --------------------------
-test('P1: draftFromConfig не схлопывает webdav/yandex в git и не тащит секреты', () => {
-  const draftFromConfig = exported.__test.draftFromConfig
-  assert.equal(typeof draftFromConfig, 'function', 'чистый маппинг доступен тестам')
-
-  const webdav = draftFromConfig({
-    backend: 'webdav',
-    webdavLogin: 'narzik',
-    webdavPath: 'dsh-sync-backup',
-    webdavPasswordStored: true,
-    branch: 'main',
-  }, {})
-  assert.equal(webdav.backend, 'webdav', 'backend webdav сохранён')
-  assert.equal(webdav.webdavLogin, 'narzik')
-  assert.equal(webdav.webdavPath, 'dsh-sync-backup')
-  assert.equal(webdav.webdavPassword, '', 'пароля в черновике нет — только флаг')
-  assert.equal(webdav.webdavPasswordStored, true, 'флаг «пароль сохранён»')
-
-  const yandex = draftFromConfig({ backend: 'yandex', yandexPath: 'dsh', yandexTokenStored: true }, {})
-  assert.equal(yandex.backend, 'yandex', 'backend yandex сохранён')
-  assert.equal(yandex.yandexToken, '', 'токена в черновике нет')
-  assert.equal(yandex.yandexTokenStored, true)
-
-  assert.equal(draftFromConfig({ backend: 'folder' }, {}).backend, 'folder')
-  assert.equal(draftFromConfig({ backend: 'git' }, {}).backend, 'git')
-  assert.equal(draftFromConfig({ backend: 'неизвестно' }, {}).backend, 'git', 'неизвестный бэкенд — git')
-
-  // Черновик совпадает с сохранённым — бейджа «есть изменения» нет; смена
-  // backend делает карточку «грязной».
-  const saved = { backend: 'webdav', branch: 'main', webdavLogin: 'narzik', webdavPath: 'dsh-sync' }
-  const clean = draftFromConfig(saved, {})
-  assert.equal(exported.__test.storageDirtyOf(clean, saved), false, 'без изменений бейджа нет')
-  assert.equal(exported.__test.storageDirtyOf({ ...clean, backend: 'git' }, saved), true, 'смена backend — изменение')
-})
-
-// ---- происхождение версии: устройство, направление, время в UI --------------
 test('метки происхождения: подсказка, строка сессии и история запусков', () => {
   const provenance = { direction: 'pull', deviceId: 'device-laptop', at: '2026-12-17T19:05:00.000Z' }
   const session = {
@@ -2125,49 +2023,6 @@ test('метки происхождения: подсказка, строка с
 })
 
 // ---- «Куда уходят данные»: карточка приватности в «Обзоре» -----------------
-test('приватность: «Куда уходят данные» показывает хранилище, резерв, состав передачи и предупреждение о шифровании', () => {
-  exported.__test.setHostState(readyState)
-  let all = walk(resolveNode(main.component({})))
-  let card = all.find(node => typeof node.props?.className === 'string' && node.props.className.includes('dshs-privacy-note'))
-  assert.ok(card, 'карточка «Куда уходят данные» есть в «Обзоре»')
-  let text = textOf(card)
-  assert.match(text, /Куда уходят данные/)
-  assert.match(text, /Основное хранилище — Git: https:\/\/github\.com\/user\/dsh-sessions\.git/)
-  assert.match(text, /Резервная копия — папка: C:\\cloud\\dsh-sync-backup/)
-  assert.match(text, /вложения — включены/)
-  assert.match(text, /настройки профиля — включены/)
-  assert.match(text, /привязка к рабочим пространствам — включена/)
-  assert.match(text, /Пароли, OAuth-токены, пароль приложения и credential store плагин не синхронизирует/)
-  assert.match(text, /без шифрования/)
-  assert.match(text, /режим «только локально»/)
-  assert.equal(card.props['data-privacy-configured'], 'true')
-
-  // Введённые в адрес логин/пароль и query не должны попадать в видимый текст.
-  exported.__test.setHostState({
-    ...readyState,
-    config: { ...readyState.config, remote: 'https://user:top-secret@github.com/user/dsh-sessions.git?token=query-secret' },
-  })
-  all = walk(resolveNode(main.component({})))
-  card = all.find(node => typeof node.props?.className === 'string' && node.props.className.includes('dshs-privacy-note'))
-  text = textOf(card)
-  assert.match(text, /Git: https:\/\/github\.com\/user\/dsh-sessions\.git/)
-  assert.doesNotMatch(text, /top-secret|query-secret|user:/, 'секреты из remote не показываются в карточке')
-
-  // Ненастроенная синхронизация: честно «никуда не отправляются», без ложного хранилища и предупреждения о зеркале.
-  exported.__test.setHostState({
-    ...readyState,
-    ready: false,
-    config: { ...readyState.config, backend: 'git', remote: '', repoDir: '', secondary: { backend: 'none' } },
-  })
-  all = walk(resolveNode(main.component({})))
-  card = all.find(node => typeof node.props?.className === 'string' && node.props.className.includes('dshs-privacy-note'))
-  text = textOf(card)
-  assert.equal(card.props['data-privacy-configured'], 'false')
-  assert.match(text, /Синхронизация не настроена — данные никуда не отправляются/)
-  assert.doesNotMatch(text, /без шифрования|github\.com/)
-  exported.__test.setHostState(readyState)
-})
-
 test('архив: в «Ещё» есть «Забрать всё», проверка архива и восстановление без перезаписи', () => {
   exported.__test.setHostState(readyState)
   const all = walk(resolveNode(main.component({})))

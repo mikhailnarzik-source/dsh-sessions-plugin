@@ -468,7 +468,7 @@ test('доступность: тосты role=status/aria-live, UpdateDialog rol
   assert.ok(popover, 'popover отрисован')
   assert.equal(popover.props.role, 'dialog')
   assert.equal(popover.props['aria-label'], 'Состояние синхронизации')
-  assert.ok(walk(popover).filter((node) => node.props?.role === 'progressbar').length >= 2, 'в popover есть прогрессбары')
+  assert.ok(walk(popover).filter((node) => node.props?.role === 'progressbar').length >= 1, 'в popover есть прогрессбар основного хранилища')
   const css = badgeClient.styles.join('\n')
   assert.match(css, /\.dshs-sync-badge:focus-visible\{/, 'focus-visible у плашки оформлен')
   assert.match(css, /\.dshs-tab:focus-visible\{/, 'focus-visible у вкладок оформлен')
@@ -505,74 +505,6 @@ test('компактные статусы честно показывают «н
 })
 
 // --- 5. Раздельные dirty-флаги ---------------------------------------------
-
-test('dirty-флаги разделены: automation/storage/secondary не зажигают чужие карточки', () => {
-  const { exported } = createClient()
-  const { storageDirtyOf, automationDirtyOf, secondaryDirtyOf } = exported.__test
-  const saved = {
-    backend: 'git',
-    branch: 'main',
-    remote: 'https://github.com/user/dsh-sessions.git',
-    projectPath: 'C:\\work\\project',
-    projectId: 'harness',
-    attachments: true,
-    attachmentsRetentionDays: 30,
-    blankQuarantineHours: 24,
-    alerts: { notify: true },
-    secondaryBackend: 'folder',
-    secondaryFolder: 'C:\\cloud\\dsh-sync-backup',
-    secondary: { backend: 'folder', folderDir: 'C:\\cloud\\dsh-sync-backup' },
-  }
-
-  // automationDirtyOf: вложения / пустые / уведомления.
-  assert.equal(automationDirtyOf({ attachmentsRetentionDays: 14 }, saved), true, 'retention вложений — automatic dirty')
-  assert.equal(automationDirtyOf({ blankQuarantineHours: 0 }, saved), true, 'пустые сессии — automation dirty')
-  assert.equal(automationDirtyOf({ alertsNotify: false }, saved), true, 'уведомления — automation dirty')
-  assert.equal(automationDirtyOf({ attachmentsRetentionDays: 30, blankQuarantineHours: 24, alertsNotify: true }, saved), false)
-  assert.equal(storageDirtyOf({ ...saved, attachmentsRetentionDays: 14, blankQuarantineHours: 0, alertsNotify: false }, saved), false, 'поля автоматизации не пачкают «Хранилище»')
-  assert.equal(secondaryDirtyOf({ ...saved, attachmentsRetentionDays: 14, blankQuarantineHours: 0, alertsNotify: false }, saved), false, 'и не пачкают резерв')
-
-  // storageDirtyOf: remote / backend.
-  assert.equal(storageDirtyOf({ ...saved, remote: 'https://github.com/user/other.git' }, saved), true, 'remote — storage dirty')
-  assert.equal(storageDirtyOf({ ...saved, backend: 'folder' }, saved), true, 'backend — storage dirty')
-  assert.equal(storageDirtyOf({ ...saved }, saved), false)
-  assert.equal(automationDirtyOf({ ...saved, remote: 'https://github.com/user/other.git', backend: 'folder' }, saved), false, 'хранилище не пачкает автоматизацию')
-  assert.equal(secondaryDirtyOf({ ...saved, remote: 'https://github.com/user/other.git', backend: 'folder' }, saved), false, 'хранилище не пачкает резерв')
-
-  // storageDirtyOf: логин/пароль/путь WebDAV, токен/путь Yandex и предпочтение
-  // внешнего плагина — тоже поля «Хранилища» (раньше терялись и не давали бейдж).
-  const storageSecretChanges = [
-    [{ webdavLogin: 'other' }, 'webdavLogin'],
-    [{ webdavPassword: 'new-secret' }, 'webdavPassword (непустой)'],
-    [{ webdavPath: 'other-folder' }, 'webdavPath'],
-    [{ yandexToken: 'new-token' }, 'yandexToken (непустой)'],
-    [{ yandexPath: 'other-folder' }, 'yandexPath'],
-  ]
-  for (const [patch, label] of storageSecretChanges) {
-    const draft = { ...saved, ...patch }
-    assert.equal(storageDirtyOf(draft, saved), true, `${label} — storage dirty`)
-    assert.equal(automationDirtyOf(draft, saved), false, `${label} не пачкает автоматизацию`)
-    assert.equal(secondaryDirtyOf(draft, saved), false, `${label} не пачкает резерв`)
-  }
-  assert.equal(storageDirtyOf({ ...saved, webdavPassword: '', yandexToken: '' }, saved), false, 'пустые пароль и токен — не изменение')
-  assert.equal(storageDirtyOf({ ...saved, webdavLogin: saved.webdavLogin ?? '', webdavPath: saved.webdavPath ?? 'dsh-sync', yandexPath: saved.yandexPath ?? 'dsh-sync' }, saved), false, 'совпадающие WebDAV/Yandex поля чистые')
-
-  // useExternal: снятая галка «Предпочитать внешний плагин» — изменение «Хранилища»,
-  // только если сохранено не false.
-  const externalOff = { ...saved, useExternal: false }
-  assert.equal(storageDirtyOf(externalOff, saved), true, 'useExternal:false при сохранённом по умолчанию true — storage dirty')
-  assert.equal(automationDirtyOf(externalOff, saved), false, 'useExternal не пачкает автоматизацию')
-  assert.equal(secondaryDirtyOf(externalOff, saved), false, 'useExternal не пачкает резерв')
-  assert.equal(storageDirtyOf(externalOff, { ...saved, useExternal: false }), false, 'useExternal:false при сохранённом false — чисто')
-  assert.equal(storageDirtyOf({ ...saved, useExternal: true }, { ...saved, useExternal: false }), true, 'возврат галки — снова dirty')
-
-  // secondaryDirtyOf: режим и поля резервного канала.
-  assert.equal(secondaryDirtyOf({ ...saved, secondaryBackend: 'webdav' }, saved), true, 'режим резерва — secondary dirty')
-  assert.equal(secondaryDirtyOf({ ...saved, secondaryBackend: 'folder', secondaryFolder: 'C:\\cloud\\other' }, saved), true, 'папка резерва — secondary dirty')
-  assert.equal(secondaryDirtyOf({ ...saved, secondaryBackend: 'folder', secondaryFolder: 'C:\\cloud\\dsh-sync-backup' }, saved), false)
-  assert.equal(storageDirtyOf({ ...saved, secondaryBackend: 'webdav', secondaryFolder: 'C:\\cloud\\other' }, saved), false, 'резерв не пачкает «Хранилище»')
-  assert.equal(automationDirtyOf({ ...saved, secondaryBackend: 'webdav', secondaryFolder: 'C:\\cloud\\other' }, saved), false, 'резерв не пачкает автоматизацию')
-})
 
 test('карточка «Внешний плагин синхронизации»: SaveRow/SaveBadge и сохранение useExternal в /config', async () => {
   const initial = hostState({

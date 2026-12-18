@@ -45,7 +45,6 @@ import {
   readLocalOnly,
   writeLocalOnly,
 } from '../lib/session-modes.mjs'
-import { secondaryConfig } from '../lib/replica.mjs'
 import { snapshotCommitAndPush } from '../lib/git.mjs'
 
 const MANUAL_REASONS = new Set(['manual', 'user', 'owner'])
@@ -138,25 +137,6 @@ async function cleanBackupDir(root, ids, encodedIds, mode, removed, skipped) {
   await walk(root, 0)
 }
 
-async function scanReplica(secondary, ledgerIds) {
-  const roots = [...new Set([secondary.repoDir, secondary.folderDir].filter(value => typeof value === 'string' && value !== ''))]
-  const targets = []
-  for (const root of roots) {
-    for (const project of await listSubdirs(join(root, 'sessions'))) {
-      const projectDir = join(root, 'sessions', project)
-      for (const name of await listSubdirs(projectDir)) {
-        if (name === '_deleted') {
-          targets.push(join(projectDir, name))
-          continue
-        }
-        const id = canonicalSessionKey(name)
-        if (ledgerIds.has(id)) targets.push(join(projectDir, name))
-      }
-    }
-  }
-  return targets
-}
-
 async function gitScrub({ repoDir, branch, mode, report }) {
   if (!existsSync(join(repoDir, '.git'))) return
   if (process.env.DSH_MIGRATE_SKIP_GIT === '1') {
@@ -186,7 +166,6 @@ export async function planPermanentDeleteMigration({ home, mode = 'dry-run' } = 
     localOnly: { added: 0, ids: [] },
     artifacts: [],
     artifactsPlanned: [],
-    replica: [],
     skippedBackups: [],
     git: undefined,
     warnings: [],
@@ -328,27 +307,6 @@ export async function planPermanentDeleteMigration({ home, mode = 'dry-run' } = 
     if (left.length === 0) await remove(join(home, 'dsh-sync', 'tombstones'))
   }
 
-  // 3. Реплика: убрать копии ledger-ID и _deleted.
-  const secondary = secondaryConfig(config)
-  if (secondary !== undefined) {
-    const ledgerIds = new Set([...before.ids, ...planned.keys()])
-    const targets = await scanReplica(secondary, ledgerIds)
-    for (const target of targets) {
-      if (apply) {
-        if (await removeTarget(target, report.replica)) { /* recorded */ }
-      } else report.replica.push(target)
-    }
-    if (apply && targets.length > 0) {
-      try {
-        const { createRemote } = await import('../lib/remote.mjs')
-        const backend = await createRemote(secondary)
-        await backend.commit?.()
-      } catch (error) {
-        report.warnings.push(`резерв: изменения в облаке не подтверждены (${error instanceof Error ? error.message : String(error)})`)
-      }
-    }
-  }
-
   // 4. Git-история зеркала.
   if (repoDir !== '') await gitScrub({ repoDir, branch: config.branch, mode: apply ? 'apply' : 'dry-run', report })
 
@@ -367,8 +325,6 @@ function formatReport(report) {
     ? `удалено артефактов: ${report.artifacts.length}`
     : `артефактов к удалению: ${report.artifactsPlanned.length}`)
   for (const item of (report.mode === 'apply' ? report.artifacts : report.artifactsPlanned).slice(0, 100)) lines.push(`  ${item}`)
-  if (report.replica.length > 0) lines.push(`реплика: ${report.replica.length} каталогов`)
-  for (const item of report.replica.slice(0, 50)) lines.push(`  ${item}`)
   if (report.skippedBackups.length > 0) lines.push(`бэкапы, которые не удалось убрать: ${report.skippedBackups.length}`)
   if (report.git !== undefined) lines.push(`git: ${JSON.stringify(report.git)}`)
   for (const warning of report.warnings) lines.push(`внимание: ${warning}`)

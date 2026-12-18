@@ -1,16 +1,16 @@
 /**
  * Карточка синхронизации: главная карточка плагина, онбординг нового
- * устройства, диагностика окружения, резервный канал и обновление плагина.
+ * устройства, диагностика окружения и обновление плагина.
  *
  * Часть браузерной половины dsh-sessions (Task 6, фаза 3).
  * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
  *
  * React, h, стили S и компоненты страницы передаются фабрикой makeSyncCard:
  * статический import 'react' сломал бы loader-контракт (top-level require
- * вне factory). reserveStatusOf/reserveErrorText/storageDirtyOf — чистые
+ * вне factory). storageDirtyOf — чистый
  * помощники, их можно импортировать напрямую.
  */
-import { ARCHIVE_EXPORT_PATH, ARCHIVE_IMPORT_PATH, ATTACHMENTS_RETENTION_DEFAULT_DAYS, ATTACHMENTS_RETENTION_MAX_DAYS, BLANK_QUARANTINE_DEFAULT_HOURS, BLANK_QUARANTINE_MAX_HOURS, BLANK_QUARANTINE_PATH, CREATE_REPO_PATH, DIAG_PATH, DUPLICATES_PATH, DUPLICATES_QUARANTINE_PATH, GC_PATH, PRUNE_PATH, SECONDARY_INIT_CANCEL_PATH, SECONDARY_INIT_PATH, SECONDARY_PROBE_PATH, UPDATE_APPLY_PATH, UPDATE_PATH } from './constants.mjs';
+import { ARCHIVE_EXPORT_PATH, ARCHIVE_IMPORT_PATH, ATTACHMENTS_RETENTION_DEFAULT_DAYS, ATTACHMENTS_RETENTION_MAX_DAYS, BLANK_QUARANTINE_DEFAULT_HOURS, BLANK_QUARANTINE_MAX_HOURS, BLANK_QUARANTINE_PATH, CREATE_REPO_PATH, DIAG_PATH, DUPLICATES_PATH, DUPLICATES_QUARANTINE_PATH, GC_PATH, PRUNE_PATH, UPDATE_APPLY_PATH, UPDATE_PATH } from './constants.mjs';
 import { post, explain, TIMEOUT_RUN_MS } from './api.mjs';
 import { formatBytesShort, shortSha, shortSessionId } from './format.mjs';
 import { describeHistoryProvenance } from './provenance.mjs';
@@ -196,104 +196,6 @@ import { normalizeDeletionResult, deletionOutcomeTitle, layerStatusLabel } from 
       };
     }
 
-    /**
-     * Статус резервного канала для бейджа карточки. Состояния из аудита:
-     * не включён / не сохранён / не сверен / сверяется / сверен / ошибка.
-     * `init` — живой прогресс полной сверки (`data.secondary.init`).
-     *
-     * Подписи и тон — из host-словаря `labels.reserveStatuses` (второй аргумент,
-     * помощник src/client/labels.mjs). Своих подписей статусов в клиенте нет;
-     * подсказки-действия остаются здесь: они зависят от живых счётчиков.
-     */
-    export function reserveStatusOf({ secondary, activeBackend, dirty, probe, init } = {}, labels) {
-      const entry = (key) => ({
-        key,
-        label: labels === undefined || labels === null ? key : labels.labelOf('reserveStatuses', key),
-        tone: labels === undefined || labels === null ? '' : labels.toneOf('reserveStatuses', key),
-      });
-      const backend = activeBackend ?? secondary?.backend ?? 'none';
-      if (backend === 'none') {
-        return { ...entry('off'), hint: 'Резерв выключен: сессии хранятся только в основном хранилище.' };
-      }
-      if (dirty === true) {
-        return { ...entry('dirty'), hint: 'Настройки резерва ещё не сохранены — сначала «Сохранить», потом «Сверить».' };
-      }
-      // Полная сверка идёт прямо сейчас: это отдельное состояние, не ошибка.
-      const comparing = init?.running === true
-        || secondary?.init?.running === true
-        || secondary?.status?.running === true;
-      if (comparing) {
-        const progress = init?.progress ?? secondary?.init?.progress ?? secondary?.status?.progress ?? null;
-        const done = Number(progress?.filesDone ?? 0);
-        const total = Number(progress?.filesTotal ?? 0);
-        const dirs = Number(progress?.directoriesDone ?? 0);
-        const listing = total === 0 && (progress?.phase === 'listing' || progress?.phase === 'starting' || dirs > 0);
-        return {
-          ...entry('comparing'),
-          hint: !listing && total > 0
-            ? `Полная сверка идёт: ${done} из ${total} файлов. Уже скачанное сохраняется — сверку можно отменить.`
-            : dirs > 0
-              ? `Полная сверка идёт: читаем состав облака, проверено папок: ${dirs}. Уже скачанное сохраняется — сверку можно отменить.`
-              : 'Полная сверка идёт: читаем состав облака. Уже скачанное сохраняется — сверку можно отменить.',
-        };
-      }
-      const status = secondary?.status;
-      // Отмена — не ошибка канала: после неё резерв снова «не сверен».
-      const statusFailed = status !== undefined && status !== null
-        && status.ok === false
-        && status.cancelled !== true
-        && !/needs-compare|cancelled|отмен/i.test(String(status.code ?? ''));
-      if ((probe !== null && probe !== undefined && probe.ok === false) || statusFailed) {
-        const source = probe !== null && probe !== undefined && probe.ok === false ? probe : status;
-        return { ...entry('error'), hint: reserveErrorText(source) };
-      }
-      if (secondary?.initialized === true) {
-        return { ...entry('compared'), hint: 'Состав облака сверен: отправка в резерв разрешена.' };
-      }
-      return { ...entry('not-compared'), hint: 'Сначала сверка: отправка в резерв заблокирована, пока состав облака не проверен.' };
-    }
-
-    /**
-     * Человеческий текст ошибки сверки: 401/403, таймаут, TLS, квота, сеть и
-     * неподдерживаемый канал — с действием, а не «HTTP 403». Если известен
-     * файл, на котором сорвалось скачивание, он называется в тексте.
-     */
-    export function reserveErrorText(result) {
-      const code = String(result?.code ?? '');
-      const message = String(result?.message ?? '');
-      const both = `${code} ${message}`;
-      const file = typeof result?.file === 'string' && result.file !== '' ? result.file : '';
-      const withFile = (text) => (file === '' ? text : `${text} Файл: ${file}.`);
-      if (/secondary\/not-configured/.test(code)) {
-        return 'Резерв не включён: выберите режим в карточке «Резервный канал» и нажмите «Сохранить».';
-      }
-      if (/reserve\/unsupported/.test(code) || result?.skipped === true) {
-        return 'Этот канал не умеет быструю сверку состава. Нажмите «Синхронизировать резерв» — она выполнит полную сверку с загрузкой.';
-      }
-      if (/reserve\/unauthorized|\b401\b|\b403\b|не принял логин|пароль приложения/i.test(both)) {
-        return withFile('Логин или пароль приложения не принят (401/403). Проверьте логин Яндекс.Диска и пароль приложения «Файлы», затем сохраните настройки и повторите сверку.');
-      }
-      if (/reserve\/timeout|уложилась/i.test(both)) {
-        return withFile('Облако не ответило за отведённое время (10–30 с). Проверьте интернет и повторите «Сверить»; для крупного облака используйте «Синхронизировать резерв».');
-      }
-      if (/Timeout|timeout|истекло/i.test(both)) {
-        return withFile('Облако не ответило за отведённое время (файл — 30 с, операция — 15 мин). Проверьте интернет и повторите: уже скачанное не скачивается заново, сверка продолжится с места остановки.');
-      }
-      if (/TLS|SSL|certificate|schannel|EPROTO|сертификат/i.test(both)) {
-        return 'Соединение TLS не установлено: проверьте системные сертификаты и время на компьютере, затем повторите сверку.';
-      }
-      if (/quota|507|недостаточно места|места на диске|переполнен/i.test(both)) {
-        return 'В облаке закончилось место или превышен лимит запросов. Освободите место на Диске и повторите сверку — скачанное сохранено.';
-      }
-      if (/cancelled|отменена/i.test(both)) {
-        return 'Сверка отменена. Уже скачанное сохранено: при следующем запуске скачивание продолжится с места остановки.';
-      }
-      if (/network|сеть|fetch failed|ECONN|EACCES|ENOTFOUND|оборвалось/i.test(both)) {
-        return withFile('Сеть недоступна или соединение оборвалось. Проверьте интернет и повторите: скачивание продолжится с места остановки.');
-      }
-      return withFile(message || 'Сверка резерва не удалась: проверьте настройки канала и повторите.');
-    }
-
     /** Есть ли несохранённые изменения в карточке «Хранилище». */
     export function storageDirtyOf(draft, saved) {
       const current = draft ?? {};
@@ -306,14 +208,6 @@ import { normalizeDeletionResult, deletionOutcomeTitle, layerStatusLabel } from 
         && same(current.repoDir, stored.repoDir)
         && same(current.projectPath, stored.projectPath)
         && same(current.projectId, stored.projectId)
-        // Секреты и пути WebDAV/Yandex: смена логина, пароля/токена или
-        // папки на Диске — тоже изменение «Хранилища». В /state секретов нет,
-        // поэтому непустое поле пароля/токена означает «есть что сохранить».
-        && same(current.webdavLogin, stored.webdavLogin)
-        && same(current.webdavPath ?? 'dsh-sync', stored.webdavPath ?? 'dsh-sync')
-        && same(current.webdavPassword, '')
-        && same(current.yandexPath ?? 'dsh-sync', stored.yandexPath ?? 'dsh-sync')
-        && same(current.yandexToken, '')
         // P0-3: пометка «только принимать (pull-only)» — часть настроек проекта.
         && (current.pullOnly === true) === (stored.pullOnly === true)
         && (current.attachments === true) === (stored.attachments === true)
@@ -339,47 +233,13 @@ import { normalizeDeletionResult, deletionOutcomeTitle, layerStatusLabel } from 
       );
     }
 
-    /**
-     * Резервный канал: выбранный режим и его поля против сохранённых.
-     * Изменение secondaryBackend/remote/folder/login/path/пароля зажигает
-     * бейдж только на карточке «Резервный канал».
-     */
-    export function secondaryDirtyOf(draft, savedConfig) {
-      const current = draft ?? {};
-      const config = savedConfig ?? {};
-      const saved = config.secondary ?? config;
-      const same = (left, right) => String(left ?? '') === String(right ?? '');
-      const backend = current.secondaryBackend ?? 'none';
-      if (!same(backend, saved.backend ?? 'none')) return true;
-      if (backend === 'folder') return !same(current.secondaryFolder, saved.folderDir);
-      if (backend === 'webdav') {
-        return !same(current.secondaryLogin, saved.webdavLogin ?? '')
-          || !same(current.secondaryPath ?? 'dsh-sync', saved.webdavPath ?? 'dsh-sync')
-          || !same(current.secondaryPassword, '');
-      }
-      if (backend === 'git') {
-        return !same(current.secondaryRemote, saved.remote ?? '') || !same(current.secondaryPassword, '');
-      }
-      return false;
-    }
+    /** Известные бэкенды: только git и папка облака. */
+    const KNOWN_BACKENDS = ['git', 'folder'];
 
-    /** Известные бэкенды: всё остальное (в том числе непонятное из /state) — git. */
-    const KNOWN_BACKENDS = ['git', 'folder', 'webdav', 'yandex'];
-
-    /**
-     * Черновик настроек «Хранилища» из сохранённого /state.
-     *
-     * `backend` берётся из `data.config.backend` как есть: раньше webdav и
-     * yandex схлопывались в git, и после перезагрузки страницы «Сохранить»
-     * молча переключало бэкенд на git. Секретов в /state нет — поля ввода
-     * всегда пустые, а факт «сохранён» показывают флаги `*Stored`.
-     */
-    export function draftFromConfig(config, data) {
+    /** Черновик настроек «Хранилища» из сохранённого /state. */
+    export function draftFromConfig(config) {
       const c = config ?? {};
-      const saved = c.secondary ?? {};
-      const live = data?.secondary ?? {};
       return {
-        // P0: не схлопывать webdav/yandex в git.
         backend: KNOWN_BACKENDS.includes(c.backend) ? c.backend : 'git',
         branch: c.branch ?? 'main',
         remote: c.remote ?? '',
@@ -390,28 +250,11 @@ import { normalizeDeletionResult, deletionOutcomeTitle, layerStatusLabel } from 
         attachments: c.attachments === true,
         attachmentsRetentionDays: clampRetentionDays(c.attachmentsRetentionDays),
         blankQuarantineHours: clampBlankQuarantineHours(c.blankQuarantineHours),
-        // A4: уведомления об ошибках синхронизации (default true).
         alertsNotify: c.alerts?.notify !== false,
         autoUpdate: c.autoUpdate === true,
-        // Секреты не приходят из /state: поля пустые, флаг — «есть в сейфе».
-        yandexToken: '',
-        yandexTokenStored: c.yandexTokenStored === true,
-        yandexPath: c.yandexPath ?? 'dsh-sync',
-        webdavLogin: c.webdavLogin ?? '',
-        webdavPassword: '',
-        webdavPasswordStored: c.webdavPasswordStored === true,
-        webdavPath: c.webdavPath ?? 'dsh-sync',
-        secondaryBackend: saved.backend ?? live.backend ?? 'none',
-        secondaryRemote: saved.remote ?? '',
-        secondaryLogin: saved.webdavLogin ?? '',
-        secondaryPassword: '',
-        secondaryPasswordStored: saved.passwordStored === true,
-        secondaryPath: saved.webdavPath ?? live.webdavPath ?? 'dsh-sync',
-        secondaryFolder: saved.folderDir ?? live.folderDir ?? '',
         useExternal: c.useExternal !== false,
       };
     }
-
 
     /**
      * «Хранить вложения в облаке (дней)»: целое 0–3650, 0 — не хранить.
@@ -445,19 +288,6 @@ import { normalizeDeletionResult, deletionOutcomeTitle, layerStatusLabel } from 
       return Math.min(BLANK_QUARANTINE_MAX_HOURS, Math.max(0, Math.trunc(hours)));
     }
 
-      /** «1,4 МБ» из байт — как в остальных подписях страницы. */
-      function megabytesText(bytes) {
-        return `${(Number(bytes ?? 0) / 1024 / 1024).toFixed(1).replace('.', ',')} МБ`;
-      }
-
-      /** Хвост длинного пути: имя файла и одна папка перед ним. */
-      function shortReserveFile(rel) {
-        const text = String(rel ?? '');
-        const parts = text.split('/').filter((part) => part !== '');
-        if (parts.length <= 2) return text;
-        return `…/${parts.slice(-2).join('/')}`;
-      }
-
 /** Адрес хранилища без логина/пароля и query — чтобы не светить токены в UI. */
 export function redactPrivacyAddress(value) {
   const text = typeof value === 'string' ? value.trim() : '';
@@ -478,14 +308,14 @@ export function redactPrivacyAddress(value) {
 }
 
 /**
- * «Куда уходят данные» для «Обзора»: основное хранилище, резерв, состав
+ * «Куда уходят данные» для «Обзора»: основное хранилище, состав
  * передачи и честное предупреждение, что шифрования содержимого нет.
  * Секреты из config сюда не попадают; адрес очищается от userinfo.
  */
 export function privacyFactsOf(data) {
   const cfg = data?.config;
   if (cfg === null || cfg === undefined || typeof cfg !== 'object') {
-    return { loading: true, configured: false, primary: '', secondary: '', secondaryConfigured: false, attachments: false, profile: false, workspace: false };
+    return { loading: true, configured: false, primary: '', attachments: false, profile: false, workspace: false };
   }
   const backend = cfg.backend ?? 'git';
   let primary = '';
@@ -493,12 +323,6 @@ export function privacyFactsOf(data) {
   if (backend === 'folder') {
     primary = typeof cfg.repoDir === 'string' && cfg.repoDir.trim() !== '' ? `облачная папка: ${cfg.repoDir}` : '';
     primaryConfigured = primary !== '';
-  } else if (backend === 'webdav') {
-    primary = `Яндекс.Диск (WebDAV)${cfg.webdavPath ? ` /${cfg.webdavPath}` : ''}`;
-    primaryConfigured = Boolean(cfg.webdavLogin) || cfg.webdavPasswordStored === true;
-  } else if (backend === 'yandex') {
-    primary = `Яндекс.Диск (API)${cfg.yandexPath ? ` /${cfg.yandexPath}` : ''}`;
-    primaryConfigured = cfg.yandexTokenStored === true;
   } else {
     const remote = redactPrivacyAddress(cfg.remote);
     primaryConfigured = remote !== '';
@@ -506,20 +330,10 @@ export function privacyFactsOf(data) {
       ? `Git: ${remote}`
       : (data?.ready === true && cfg.repoDir ? `локальный Git-репозиторий: ${cfg.repoDir}` : '');
   }
-  const secondary = cfg.secondary;
-  const secondaryBackend = secondary?.backend ?? 'none';
-  let secondaryLabel = '';
-  if (secondaryBackend === 'folder') secondaryLabel = `папка: ${secondary?.folderDir ?? ''}`.trim();
-  else if (secondaryBackend === 'git') secondaryLabel = `Git: ${redactPrivacyAddress(secondary?.remote) || secondary?.repoDir || ''}`.trim();
-  else if (secondaryBackend === 'webdav') secondaryLabel = 'Яндекс.Диск (WebDAV)';
-  else if (secondaryBackend === 'yandex') secondaryLabel = 'Яндекс.Диск (API)';
-  const secondaryConfigured = secondaryBackend !== 'none' && secondaryLabel !== '';
   return {
     loading: false,
-    configured: primaryConfigured || secondaryConfigured,
+    configured: primaryConfigured,
     primary,
-    secondary: secondaryLabel,
-    secondaryConfigured,
     attachments: cfg.attachments === true,
     profile: cfg.profile?.enabled !== false,
     workspace: cfg.workspace?.enabled !== false,
@@ -534,114 +348,6 @@ export function privacyFactsOf(data) {
 export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeScheme, lastErrorLine, outboxCount, SessionGroupsCounter, ProfileLayerSection, SessionModesSection, SessionRulesPanel, Card, Collapsible, PlanBucket, ReserveStatusBadge, SaveBadge, SaveRow, SectionAccordion, SyncProgress, ConflictsSection, t, publish, refresh, run, runPlan, save, setAutoSync, refreshOnboarding, runOnboardingAction, copyOnboardingCommand, cardHooks, labels }) {
       // Верхний блок «Ручная синхронизация»: три шага и итог последнего запуска.
       const ManualSyncCard = makeManualSyncCard({ h, S, Card, useSnapshot, run, runPlan, useState: React.useState });
-      /**
-       * Полоса прогресса полной сверки резерва (П6/П7).
-       *
-       * Показывает «N из M файлов», «X из Y МБ», текущий файл и фазу; во время
-       * работы — кнопку «Отменить». После завершения — отчёт: скачано,
-       * пропущено, ошибки с файлом и подсказкой. Источник данных —
-       * `data.secondary.init` (живой снимок) и `data.secondary.status`
-       * (сохранённый итог `scope: 'secondary-init'`).
-       */
-      function ReserveProgress({ init, status, busy, onCancel }) {
-        const progress = init?.progress ?? null;
-        const running = init?.running === true || status?.running === true;
-        const totals = status?.totals ?? progress?.totals ?? null;
-        const failedNow = status?.ok === false && running !== true;
-        const report = status?.scope === 'secondary-init' || totals !== null;
-        if (running !== true && report !== true && failedNow !== true) return null;
-        const filesTotal = Number(progress?.filesTotal ?? totals?.files ?? 0);
-        const filesDone = Number(progress?.filesDone ?? (totals ? Number(totals.downloaded ?? 0) + Number(totals.skipped ?? 0) : 0));
-        const dirsDone = Number(progress?.directoriesDone ?? 0);
-        const listing = filesTotal === 0
-          && (progress?.phase === 'listing' || progress?.phase === 'starting' || dirsDone > 0);
-        const bytesTotal = Number(progress?.bytesTotal ?? totals?.bytes ?? 0);
-        const bytesDone = Number(progress?.bytesDone ?? (running === true ? 0 : Number(totals?.bytes ?? 0)));
-        const percent = Math.max(0, Math.min(100, Math.round(Number(
-          progress?.percent ?? status?.percent ?? (running === true ? 0 : 100),
-        ))));
-        const phase = String(progress?.phase ?? status?.phase ?? (running === true ? 'download' : 'done'));
-        // Подпись фазы — из host-словаря labels.reservePhases; неизвестная фаза
-        // показывается кодом, а не исчезает из строки прогресса.
-        const phaseLabel = labels.labelOf('reservePhases', phase);
-        const currentFile = typeof progress?.currentFile === 'string' ? progress.currentFile : '';
-        const currentDirectory = typeof progress?.currentDirectory === 'string' ? progress.currentDirectory : '';
-        const cancelRequested = init?.cancelRequested === true;
-        const file = typeof status?.file === 'string' ? status.file : '';
-        const hint = typeof status?.hint === 'string' && status.hint !== '' ? status.hint : '';
-        const failText = failedNow
-          ? `${status?.message || 'полная сверка резерва не удалась'}${file !== '' ? ` Файл: ${file}.` : ''}${hint !== '' ? ` ${hint}` : ''}`
-          : '';
-        const counts = totals !== null
-          ? `скачано: ${Number(totals.downloaded ?? 0)} · пропущено: ${Number(totals.skipped ?? 0)}${Number(totals.failed ?? 0) > 0 ? ` · ошибок: ${Number(totals.failed)}` : ''}`
-          : '';
-        return h(
-          'div',
-          {
-            className: 'dshs-reserve-progress',
-            'data-state': running === true ? 'running' : failedNow ? 'error' : 'done',
-          },
-          h(
-            'div',
-            { className: 'dshs-reserve-progress-head' },
-            h('span', { className: 'dshs-reserve-progress-title' }, running === true ? 'Полная сверка резерва' : 'Сверка резерва завершена'),
-            h(
-              'span',
-              { className: 'dshs-reserve-progress-count' },
-              running === true && listing
-                ? `проверено папок: ${dirsDone}`
-                : `${filesDone} из ${filesTotal} файлов`,
-            ),
-          ),
-          h(
-            'div',
-            {
-              className: 'dshs-reserve-progress-track',
-              role: 'progressbar',
-              'aria-valuemin': '0',
-              'aria-valuemax': '100',
-              'aria-valuenow': String(percent),
-              'aria-label': 'Прогресс полной сверки резерва',
-            },
-            h('span', { className: 'dshs-reserve-progress-fill', style: { width: `${percent}%` } }),
-          ),
-          h(
-            'span',
-            { className: 'dshs-reserve-progress-meta' },
-            `${megabytesText(bytesDone)} из ${megabytesText(bytesTotal)} · ${percent}%${phaseLabel !== '' ? ` · ${phaseLabel}` : ''}`,
-          ),
-          running === true && currentFile !== ''
-            ? h('span', { className: 'dshs-reserve-progress-file', title: currentFile }, `сейчас: ${shortReserveFile(currentFile)}`)
-            : running === true && currentDirectory !== ''
-              ? h('span', { className: 'dshs-reserve-progress-file', title: currentDirectory }, `сейчас: ${shortReserveFile(currentDirectory)}`)
-              : null,
-          running !== true && counts !== ''
-            ? h('span', { className: 'dshs-reserve-progress-file' }, counts)
-            : null,
-          failText !== ''
-            ? h('span', { className: 'dshs-reserve-progress-error' }, failText)
-            : null,
-          running === true
-            ? h(
-                'div',
-                { className: 'dshs-reserve-progress-actions' },
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dshs-reserve-cancel',
-                    style: S.buttonSmall,
-                    disabled: busy === true && cancelRequested === true,
-                    title: 'Остановить скачивание: уже скачанное останется, следующий запуск продолжит с места остановки',
-                    onClick: () => { if (typeof onCancel === 'function') onCancel(); },
-                  },
-                  cancelRequested === true ? 'Отмена…' : 'Отменить',
-                ),
-              )
-            : null,
-        );
-      }
-
       // --- M4: онбординг нового устройства ---------------------------------
       // Карточка «Это новое устройство» и чип в шапке карточки «Сессии и режим».
       // Данные приходят только из host-маршрута /api/dsh-sync/onboarding: ни
@@ -1245,14 +951,11 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
         const data = state.data;
         const [update, setUpdate] = React.useState(cardHooks.update());
         const [updateNote, setUpdateNote] = React.useState('');
-        const [probe, setProbe] = React.useState(null);
         // Активная вкладка страницы; состояние синхронизации и фокус приходят
         // через store (syncTab/syncFocus), чтобы клики из шапки переключали её.
         const [localTab, setLocalTab] = React.useState('overview');
         const [tabMount] = React.useState(() => ({ current: false }));
-        // Результат лёгкой сверки резерва («Сверить» → secondary-probe).
-        const [secondaryProbe, setSecondaryProbe] = React.useState(null);
-        const [draft, setDraft] = React.useState(() => ({ backend: 'git', branch: 'main', remote: '', repoDir: '', yandexToken: '', yandexPath: 'dsh-sync', webdavLogin: '', webdavPassword: '', webdavPath: 'dsh-sync', secondaryBackend: 'none', secondaryRemote: '', secondaryLogin: '', secondaryPassword: '', secondaryPath: 'dsh-sync', secondaryFolder: '', projectPath: '', projectId: '', pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, blankQuarantineHours: BLANK_QUARANTINE_DEFAULT_HOURS, alertsNotify: true, autoUpdate: false, useExternal: true, ...(cardHooks.draft() ?? {}) }));
+        const [draft, setDraft] = React.useState(() => ({ backend: 'git', branch: 'main', remote: '', repoDir: '', projectPath: '', projectId: '', pullOnly: false, attachments: false, attachmentsRetentionDays: ATTACHMENTS_RETENTION_DEFAULT_DAYS, blankQuarantineHours: BLANK_QUARANTINE_DEFAULT_HOURS, alertsNotify: true, autoUpdate: false, useExternal: true, ...(cardHooks.draft() ?? {}) }));
         const [touched, setTouched] = React.useState(cardHooks.touched());
 
         React.useEffect(() => {
@@ -1323,10 +1026,8 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
 
         React.useEffect(() => {
           if (data?.config === undefined || touched) return;
-          // Единый чистый маппинг: backend webdav/yandex не схлопывается в git,
-          // секретов из /state нет — только флаги «сохранён».
-          setDraft(draftFromConfig(data.config, data));
-        }, [data?.config?.remote, data?.config?.branch, data?.config?.backend, data?.config?.projectPath, data?.config?.projectId, data?.config?.pullOnly, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.blankQuarantineHours, data?.config?.alerts?.notify, data?.config?.useExternal, data?.config?.webdavLogin, data?.config?.webdavPath, data?.config?.yandexPath, data?.config?.webdavPasswordStored, data?.config?.yandexTokenStored, touched]);
+          setDraft(draftFromConfig(data.config));
+        }, [data?.config?.remote, data?.config?.branch, data?.config?.backend, data?.config?.projectPath, data?.config?.projectId, data?.config?.pullOnly, data?.config?.attachments, data?.config?.attachmentsRetentionDays, data?.config?.blankQuarantineHours, data?.config?.alerts?.notify, data?.config?.useExternal, touched]);
 
         if (view === 'summary') {
           const status = data?.status;
@@ -1371,32 +1072,6 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
           }
         };
 
-        const checkYandex = async () => {
-          setProbe({ ok: false, text: 'Проверяю доступ…' });
-          publish({ busy: 'yandex', notice: '', error: '' });
-          try {
-            const result = await post('/api/dsh-sync/yandex-check', {
-              backend: draft.backend,
-              yandexToken: draft.yandexToken,
-              yandexPath: draft.yandexPath,
-              webdavLogin: draft.webdavLogin,
-              webdavPassword: draft.webdavPassword,
-              webdavPath: draft.webdavPath,
-            });
-            if (result?.ok === true) {
-              setProbe({ ok: true, text: result.message ?? 'Доступ к Диску подтверждён' });
-              publish({ busy: '', notice: '', error: '' });
-            } else {
-              setProbe({ ok: false, text: result?.message ?? 'Не удалось войти в Яндекс.Диск' });
-              publish({ busy: '', notice: '', error: '' });
-            }
-          } catch (error) {
-            const text = error instanceof Error ? error.message : String(error);
-            setProbe({ ok: false, text: text.includes('404') ? 'Маршрут проверки недоступен — перезапустите DSH' : text });
-            publish({ busy: '', notice: '', error: '' });
-          }
-        };
-
         const copyDiagnostics = async () => {
           publish({ busy: 'diag', notice: '', error: '' });
           try {
@@ -1415,96 +1090,6 @@ export function makeSyncCard({ h, React, S, CollapsedItem, useSnapshot, themeSch
             publish({ busy: '', error: explain(error) });
           }
         };
-
-        /**
-         * Сверка резервного канала: сравнить локальные сессии с облаком,
-         * принять из него данные и разрешить первую выгрузку.
-         */
-        /**
-         * «Сверить» резерва — лёгкая сверка: PROPFIND корня и
-         * profile/manifest.json, без скачивания логов. Ничего не принимает и
-         * не отправляет: показывает только расхождения.
-         */
-        const compareSecondaryLight = async () => {
-          setSecondaryProbe(null);
-          publish({ busy: 'secondary-probe', notice: '', error: '' });
-          try {
-            const result = await post(SECONDARY_PROBE_PATH, {});
-            setSecondaryProbe(result);
-            if (result?.ok === true) {
-              publish({ busy: '', notice: result.message || 'Лёгкая сверка выполнена: логи не скачивались.' });
-            } else {
-              const hint = typeof result?.hint === 'string' && result.hint !== '' ? result.hint : reserveErrorText(result);
-              publish({ busy: '', error: hint });
-            }
-            await refresh();
-          } catch (error) {
-            publish({ busy: '', error: `Сверка резерва не удалась: ${explain(error)}` });
-          }
-        };
-
-        /**
-         * «Синхронизировать резерв» — полная сверка с загрузкой: принимает
-         * данные из облака и разрешает первую выгрузку. Отдельная кнопка,
-         * чтобы лёгкая сверка не тянула блобы. Пока операция идёт, карточка
-         * каждые 2 с обновляет /state и показывает полосу прогресса
-         * (`secondary.init`), а «Отменить» зовёт POST /secondary-init/cancel.
-         */
-        const syncSecondaryFull = async () => {
-          publish({ busy: 'secondary-init', notice: '', error: '' });
-          try {
-const result = await post(SECONDARY_INIT_PATH, {});
-if (result?.ok === true && result?.running === true) {
-publish({
-busy: 'secondary-init',
-notice: result.message ?? 'Полная сверка запущена в фоне — прогресс виден в карточке «Резервный канал»',
-error: '',
-});
-await refresh();
-return;
-}
-if (result?.ok === true) {
-              const totals = result?.totals ?? null;
-              const report = totals !== null
-                ? `скачано ${Number(totals.downloaded ?? 0)}, пропущено ${Number(totals.skipped ?? 0)}${Number(totals.failed ?? 0) > 0 ? `, ошибок ${Number(totals.failed)}` : ''}`
-                : '';
-              publish({ busy: '', notice: result.message ? `${result.message}${report !== '' ? ` (${report})` : ''}` : 'Резерв синхронизирован' });
-            } else if (result?.cancelled === true || result?.code === 'cancelled') {
-              publish({ busy: '', notice: result?.message ?? 'Сверка отменена — уже скачанное сохранено.', error: '' });
-            } else {
-              const hint = typeof result?.hint === 'string' && result.hint !== '' ? result.hint : reserveErrorText(result);
-              publish({ busy: '', error: hint || (result?.message ?? 'Синхронизация резерва не удалась') });
-            }
-            await refresh();
-          } catch (error) {
-            publish({ busy: '', error: `Синхронизация резерва не удалась: ${explain(error)}` });
-          }
-        };
-
-        /**
-         * «Отменить» полную сверку резерва: скачивание останавливается, уже
-         * скачанные файлы и `.part` остаются — следующий запуск продолжит.
-         */
-        const cancelSecondaryFull = async () => {
-          try {
-            const result = await post(SECONDARY_INIT_CANCEL_PATH, {});
-            publish({
-              notice: result?.message ?? (result?.ok === true ? 'Отмена запрошена' : 'Сверка уже завершена'),
-              error: '',
-            });
-            await refresh();
-          } catch (error) {
-            publish({ error: `Не удалось отменить сверку: ${explain(error)}` });
-          }
-        };
-
-        // Пока идёт полная синхронизация резерва, состояние обновляем чаще:
-        // так видно рост прогресса выгрузки, а не только итог.
-        React.useEffect(() => {
-          if (state.busy !== 'secondary-init') return undefined;
-          const timer = setInterval(() => { void refresh(); }, 2000);
-          return () => clearInterval(timer);
-        }, [state.busy]);
 
         // Подтверждение безвозвратного удаления — второй клик в «Опасной зоне».
         const [confirmDeletions, setConfirmDeletions] = React.useState(false);
@@ -1749,19 +1334,8 @@ if (result?.ok === true) {
         const queued = outboxCount(data);
         const external = data?.external;
         const mode = data?.mode;
-        const secondary = data?.secondary;
-        const savedSecondary = data?.config?.secondary ?? {};
-        // До первого срабатывания эффекта черновик ещё пустой: для отрисовки
-        // берём сохранённые значения, иначе карточка резерва мигает «выключено».
-        const activeSecondaryBackend = touched ? draft.secondaryBackend : (savedSecondary.backend ?? draft.secondaryBackend);
-        const activeSecondaryFolder = touched ? draft.secondaryFolder : (savedSecondary.folderDir ?? draft.secondaryFolder);
-        const activeSecondaryLogin = touched ? draft.secondaryLogin : (savedSecondary.webdavLogin ?? draft.secondaryLogin);
-        const activeSecondaryPath = touched ? draft.secondaryPath : (savedSecondary.webdavPath ?? draft.secondaryPath);
-        const activeSecondaryRemote = touched ? draft.secondaryRemote : (savedSecondary.remote ?? draft.secondaryRemote);
-        // Три независимые группы «грязных» полей: хранилище, автоматизация и
-        // резерв. Каждая карточка показывает свой бейдж и свою кнопку.
+        // Две независимые группы «грязных» полей: хранилище и автоматизация.
         const savedConfig = data?.config ?? {};
-        const secondaryDirty = touched && secondaryDirtyOf(draft, savedConfig);
         const storageDirty = touched && storageDirtyOf(draft, savedConfig);
         const automationDirty = touched && automationDirtyOf(draft, savedConfig);
         const openConflicts = Number(data?.conflicts?.open ?? 0) || 0;
@@ -1774,15 +1348,6 @@ if (result?.ok === true) {
         const alertsNotifyChecked = touched
           ? draft.alertsNotify !== false
           : savedConfig.alerts?.notify !== false;
-        // Статус резерва для бейджа: не включён / не сохранён / не сверен /
-        // сверен / ошибка.
-        const reserveState = reserveStatusOf({
-          secondary,
-          activeBackend: activeSecondaryBackend,
-          dirty: secondaryDirty,
-          probe: secondaryProbe,
-          init: secondary?.init,
-        }, labels);
 
         /**
          * «Сохранить» внутри карточки: тот же маршрут, что у глобальной кнопки,
@@ -1798,19 +1363,11 @@ if (result?.ok === true) {
             attachmentsRetentionDays: clampRetentionDays(draft.attachmentsRetentionDays),
             blankQuarantineHours: clampBlankQuarantineHours(draft.blankQuarantineHours),
           };
-          // Бэкенд отправляем только если его меняли: иначе сохранение формы
-          // молча переключит webdav/yandex на git (host сохраняет присланное).
+          // Бэкенд отправляем только если его меняли.
           if (String(payload.backend ?? '') === String(savedConfig?.backend ?? 'git')) delete payload.backend;
-          // Флаги «секрет сохранён» — только для отрисовки, не для записи.
-          delete payload.webdavPasswordStored;
-          delete payload.yandexTokenStored;
-          delete payload.secondaryPasswordStored;
           const ok = await save(payload);
           if (ok) {
             setTouched(false);
-            // Введённые пароли после успешного сохранения не должны оставлять
-            // бейдж «есть изменения» и передаваться повторно.
-            setDraft((current) => ({ ...current, webdavPassword: '', yandexToken: '', secondaryPassword: '' }));
           }
         };
 
@@ -2059,13 +1616,12 @@ if (result?.ok === true) {
                 privacy.configured
                   ? [
                       h('span', { key: 'primary', className: 'dshs-privacy-primary', style: S.note }, `Основное хранилище — ${privacy.primary || 'не задано'}`),
-                      h('span', { key: 'secondary', style: S.note }, privacy.secondaryConfigured ? `Резервная копия — ${privacy.secondary}` : 'Резервная копия не настроена.'),
                       h(
                         'span',
                         { key: 'layers', style: S.hint },
                         `Передаются сообщения сессий; вложения — ${privacy.attachments ? 'включены' : 'выключены'}; настройки профиля — ${privacy.profile ? 'включены' : 'выключены'}; привязка к рабочим пространствам — ${privacy.workspace ? 'включена' : 'выключена'}.`,
                       ),
-                      h('span', { key: 'secrets', style: S.hint }, 'Пароли, OAuth-токены, пароль приложения и credential store плагин не синхронизирует.'),
+                      h('span', { key: 'secrets', style: S.hint }, 'Пароли, токены и credential store плагин не синхронизирует.'),
                       h(
                         'span',
                         { key: 'warning', className: 'dshs-privacy-warning', style: { ...S.hint, color: 'var(--dsw-alias-state-warn-primary, #b35c00)' } },
@@ -2096,7 +1652,7 @@ if (result?.ok === true) {
               : null,
           ),
 
-          // --- 2. «Синхронизация»: хранилище, действия, резерв, план, автоматизация
+          // --- 2. «Синхронизация»: хранилище, действия, план, автоматизация
           h(
             'div',
             panelProps('sync'),
@@ -2122,26 +1678,24 @@ if (result?.ok === true) {
                   onChange: (event) => set({ backend: event.target.value }),
                 },
                 h('option', { value: 'git' }, 'Git-репозиторий (GitHub, GitLab)'),
-                h('option', { value: 'folder' }, 'Папка облачного диска (клиент Яндекс.Диска, OneDrive)'),
-                h('option', { value: 'webdav' }, 'Яндекс.Диск (WebDAV, пароль приложения)'),
-                h('option', { value: 'yandex' }, 'Яндекс.Диск через API (OAuth-токен)'),
+                h('option', { value: 'folder' }, 'Папка облачного диска (OneDrive, Syncthing, сетевой диск)'),
               ),
             ),
             draft.backend === 'folder'
               ? h(
                   'div',
                   { style: S.field },
-                  h('span', { style: S.label }, 'Папка Яндекс.Диска'),
+                  h('span', { style: S.label }, 'Папка облачного диска'),
                   h('input', {
                     style: { ...S.input, colorScheme: themeScheme() },
                     value: draft.repoDir,
-                    placeholder: data?.suggestedFolder || 'C:\\Users\\me\\YandexDisk\\dsh-sync',
+                    placeholder: data?.suggestedFolder || 'C:\\Users\\me\\OneDrive\\dsh-sync',
                     onChange: (event) => set({ repoDir: event.target.value }),
                   }),
                   h(
                     'span',
                     { style: S.hint },
-                    'Установите клиент Яндекс.Диска и выберите папку внутри него — синхронизацией займётся сам клиент, git и токены не нужны.',
+                    'Выберите папку, которую синхронизирует облачный клиент. Git и токены не нужны.',
                   ),
                   data?.suggestedFolder && draft.repoDir === ''
                     ? h(
@@ -2152,85 +1706,6 @@ if (result?.ok === true) {
                           onClick: () => set({ repoDir: data.suggestedFolder }),
                         },
                         `Подставить ${data.suggestedFolder}`,
-                      )
-                    : null,
-                )
-              : draft.backend === 'webdav'
-              ? h(
-                  'div',
-                  { style: S.field },
-                  h('span', { style: S.label }, 'Логин Яндекс.Диска'),
-                  h('input', {
-                    style: { ...S.input, colorScheme: themeScheme() },
-                    value: draft.webdavLogin,
-                    placeholder: 'narzik',
-                    onChange: (event) => set({ webdavLogin: event.target.value }),
-                  }),
-                  h('span', { style: S.label }, 'Пароль приложения'),
-                  h('input', {
-                    style: { ...S.input, colorScheme: themeScheme() },
-                    type: 'password',
-                    value: draft.webdavPassword,
-                    placeholder: 'xxxx xxxx xxxx xxxx',
-                    onChange: (event) => set({ webdavPassword: event.target.value }),
-                  }),
-                  draft.webdavPasswordStored
-                    ? h('span', { style: S.hint }, 'Пароль сохранён в хранилище секретов — оставьте поле пустым, чтобы не менять.')
-                    : null,
-                  h('span', { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } }, "Пароль приложения: Яндекс ID → Безопасность → Пароли приложений → создать для «Файлы»."),
-                  h('span', { style: S.label }, 'Папка на Диске'),
-                  h('input', {
-                    style: { ...S.input, colorScheme: themeScheme() },
-                    value: draft.webdavPath,
-                    placeholder: 'dsh-sync',
-                    onChange: (event) => set({ webdavPath: event.target.value }),
-                  }),
-                  h(
-                    'button',
-                    { type: 'button', style: S.button, disabled: busy, onClick: () => void checkYandex() },
-                    state.busy === 'yandex' ? 'Проверка…' : 'Проверить доступ',
-                  ),
-                  probe
-                    ? h(
-                        'span',
-                        { style: { fontSize: 12, color: probe.ok ? 'var(--dsw-alias-state-success-primary, #2f9e44)' : 'var(--dsw-alias-state-error-primary, #d1242f)' } },
-                        probe.text,
-                      )
-                    : null,
-                )
-              : draft.backend === 'yandex'
-              ? h(
-                  'div',
-                  { style: S.field },
-                  h('span', { style: S.label }, 'OAuth-токен Яндекс.Диска'),
-                  h('input', {
-                    style: { ...S.input, colorScheme: themeScheme() },
-                    type: 'password',
-                    value: draft.yandexToken,
-                    placeholder: 'y0_AgAAAA…',
-                    onChange: (event) => set({ yandexToken: event.target.value }),
-                  }),
-                  draft.yandexTokenStored
-                    ? h('span', { style: S.hint }, 'Токен сохранён в хранилище секретов — оставьте поле пустым, чтобы не менять.')
-                    : null,
-                  h('span', { style: { fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary, rgba(128,128,128,0.8))' } }, "OAuth-токен выдаётся приложению с доступом к диску: oauth.yandex.ru → «Создать приложение» → права на файлы."),
-                  h('span', { style: S.label }, 'Папка на Диске'),
-                  h('input', {
-                    style: { ...S.input, colorScheme: themeScheme() },
-                    value: draft.yandexPath,
-                    placeholder: 'dsh-sync',
-                    onChange: (event) => set({ yandexPath: event.target.value }),
-                  }),
-                  h(
-                    'button',
-                    { type: 'button', style: S.button, disabled: busy, onClick: () => void checkYandex() },
-                    state.busy === 'yandex' ? 'Проверка…' : 'Проверить доступ',
-                  ),
-                  probe
-                    ? h(
-                        'span',
-                        { style: { fontSize: 12, color: probe.ok ? 'var(--dsw-alias-state-success-primary, #2f9e44)' : 'var(--dsw-alias-state-error-primary, #d1242f)' } },
-                        probe.text,
                       )
                     : null,
                 )
@@ -2364,238 +1839,6 @@ if (result?.ok === true) {
             'span',
             { style: S.hint },
             'Репозиторий создаётся приватным через токен GitHub из хранилища DSH.',
-          ),
-          // --- 4. «Резервный канал»: выбор режима, поля, сверка -----------
-          h(
-            Card,
-            {
-              title: 'Резервный канал',
-              hint: 'Второе место для копии сессий. Папка облачного клиента (OneDrive, Яндекс.Диск, Syncthing) — рекомендуемый вариант: без сети, паролей и токенов.',
-              meta: h(
-                'div',
-                { className: 'dshs-reserve-card-meta', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0, justifyContent: 'flex-end' } },
-                h(SaveBadge, { dirty: secondaryDirty }),
-                h(ReserveStatusBadge, { state: reserveState }),
-              ),
-            },
-            h(
-              'div',
-              { className: 'dshs-reserve-modes', style: S.buttons },
-              ...[
-                { value: 'folder', label: 'Папка облака (рекомендуется)' },
-                { value: 'webdav', label: 'WebDAV' },
-                { value: 'git', label: 'Git' },
-                { value: 'none', label: 'Не дублировать' },
-              ].map((option) => {
-                const active = activeSecondaryBackend === option.value;
-                const choose = () => {
-                  const patch = { secondaryBackend: option.value };
-                  // Путь рядом с уже найденной папкой облака: резерв включится
-                  // «из коробки», без ручного поиска каталога.
-                  if (option.value === 'folder' && activeSecondaryFolder === '') {
-                    patch.secondaryFolder = data?.suggestedSecondaryFolder ?? data?.secondary?.folderDir ?? '';
-                  }
-                  set(patch);
-                };
-                return h(
-                  'button',
-                  {
-                    key: option.value,
-                    type: 'button',
-                    className: active ? 'dshs-btn-primary' : undefined,
-                    style: active ? { ...S.primary, height: 32 } : S.buttonSmall,
-                    'aria-pressed': active ? 'true' : 'false',
-                    disabled: busy,
-                    onClick: choose,
-                  },
-                  option.label,
-                );
-              }),
-            ),
-            activeSecondaryBackend === 'none'
-              ? h('span', { style: S.hint }, 'Резерв выключен: сессии дублируются только в основное хранилище. Основная синхронизация работает как обычно.')
-              : null,
-            activeSecondaryBackend === 'folder'
-              ? h(
-                  'div',
-                  { style: S.field },
-                  h('span', { style: S.label }, 'Папка облака для резерва'),
-                  h('input', {
-                    style: { ...S.input, colorScheme: themeScheme() },
-                    value: activeSecondaryFolder,
-                    placeholder: data?.suggestedSecondaryFolder || 'C:\\Users\\me\\OneDrive\\dsh-sync-backup',
-                    onChange: (event) => set({ secondaryFolder: event.target.value }),
-                  }),
-                  h(
-                    'span',
-                    { style: S.hint },
-                    'Отдельная папка внутри папки облачного диска: клиент сам разнесёт её на другие компьютеры. Не указывайте ту же папку, что основное хранилище.',
-                  ),
-                  data?.suggestedSecondaryFolder && activeSecondaryFolder === ''
-                    ? h(
-                        'button',
-                        { type: 'button', style: S.button, onClick: () => set({ secondaryFolder: data.suggestedSecondaryFolder }) },
-                        `Подставить ${data.suggestedSecondaryFolder}`,
-                      )
-                    : null,
-                )
-              : activeSecondaryBackend === 'webdav'
-                ? h(
-                    'div',
-                    { style: S.field },
-                    h('span', { style: S.label }, 'Логин Яндекса для резерва'),
-                    h('input', {
-                      style: { ...S.input, colorScheme: themeScheme() },
-                      value: activeSecondaryLogin,
-                      placeholder: 'логин Яндекса',
-                      onChange: (event) => set({ secondaryLogin: event.target.value }),
-                    }),
-                    h('span', { style: S.label }, 'Пароль приложения'),
-                    h('input', {
-                      style: { ...S.input, colorScheme: themeScheme() },
-                      type: 'password',
-                      value: draft.secondaryPassword,
-                      placeholder: data?.secondaryPasswordStored === true ? 'пароль сохранён в хранилище' : 'пароль приложения',
-                      onChange: (event) => set({ secondaryPassword: event.target.value }),
-                    }),
-                    h('span', { style: S.label }, 'Папка на Диске'),
-                    h('input', {
-                      style: { ...S.input, colorScheme: themeScheme() },
-                      value: activeSecondaryPath,
-                      placeholder: 'dsh-sync-backup',
-                      onChange: (event) => set({ secondaryPath: event.target.value }),
-                    }),
-                  )
-                : activeSecondaryBackend === 'git'
-                  ? h(
-                      'label',
-                      { style: S.field },
-                      h('span', { style: S.label }, 'Адрес репозитория резерва'),
-                      h('input', {
-                        style: { ...S.input, colorScheme: themeScheme() },
-                        value: activeSecondaryRemote,
-                        placeholder: 'https://github.com/user/dsh-sessions-backup.git',
-                        onChange: (event) => set({ secondaryRemote: event.target.value }),
-                      }),
-                    )
-                  : null,
-            // Статус сверки и последней выгрузки.
-            secondary?.enabled === true
-              ? h(
-                  'div',
-                  { style: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 } },
-                  h(
-                    'span',
-                    { style: secondary.initialized ? S.ok : S.note },
-                    secondary.initialized
-                      ? `Сверено: локально ${secondary.compare?.local ?? 0}, в облаке ${secondary.compare?.cloud ?? 0}, расходятся ${secondary.compare?.differ ?? 0}`
-                        + (Number(secondary.files ?? 0) > 0
-                          ? `; файлов ${secondary.files} (${megabytesText(secondary.bytes ?? 0)})`
-                          : '')
-                        + ((secondary.pulled?.imported ?? 0) > 0 ? `; принято из облака: ${secondary.pulled.imported}` : '')
-                      : 'Сначала сверка: отправка в резерв заблокирована, пока состав облака не проверен.',
-                  ),
-                  secondary.initializedAt
-                    ? h('span', { style: S.meta }, `последняя сверка: ${new Date(secondary.initializedAt).toLocaleString('ru-RU')}`)
-                    : null,
-                  secondary.lastPushAt
-                    ? h(
-                        'span',
-                        { style: secondary.lastPushOk === false ? S.error : S.meta },
-                        secondary.lastPushOk === false
-                          ? `последняя выгрузка не удалась: ${secondary.lastPushMessage || 'ошибка'}`
-                          : `последняя выгрузка: ${new Date(secondary.lastPushAt).toLocaleString('ru-RU')} — отправлено ${secondary.lastPushUploaded ?? 0}`,
-                      )
-                    : h('span', { style: S.meta }, 'выгрузка в резерв ещё не выполнялась'),
-                  secondary.backend === 'folder' && secondary.folderDir
-                    ? h('span', { style: S.meta }, `папка облака: ${secondary.folderDir}`)
-                    : null,
-                  secondary?.status?.ok === false
-                    && secondary.status.cancelled !== true
-                    && secondary.status.message
-                    ? h('span', { style: S.error }, reserveErrorText(secondary.status))
-                    : null,
-                )
-              // Резерв выключен — об этом уже сказано одним пояснением выше,
-              // второй такой же строки не нужно.
-              : null,
-            secondaryDirty && secondary?.enabled === true
-              ? h('span', { style: S.note }, 'Настройки резерва ещё не сохранены — сначала «Сохранить», потом «Сверить».')
-              : null,
-            reserveState.hint !== '' && reserveState.key === 'error'
-              ? h('span', { style: S.error }, reserveState.hint)
-              : null,
-            // Результат лёгкой сверки: сравнивались только состав и манифест.
-            secondaryProbe !== null && secondaryProbe !== undefined
-              ? h(
-                  'div',
-                  { className: 'dshs-reserve-probe' },
-                  h(
-                    'span',
-                    { style: secondaryProbe.ok === true ? S.ok : S.error },
-                    secondaryProbe.ok === true
-                      ? `Лёгкая сверка выполнена за ${Math.max(1, Math.round(Number(secondaryProbe.durationMs ?? 0) / 1000))} с: локально ${secondaryProbe.local?.count ?? 0}, в облаке ${secondaryProbe.cloud?.count ?? 0}, только локально ${secondaryProbe.onlyLocal ?? 0}, только в облаке ${secondaryProbe.onlyCloud ?? 0}, расходятся ${secondaryProbe.differ ?? 0}.`
-                      : (secondaryProbe.hint || reserveErrorText(secondaryProbe)),
-                  ),
-                  secondaryProbe.ok === true
-                    ? h('span', { style: S.meta }, 'Файлы не скачивались: сравнивались только состав облака и список файлов профиля.')
-                    : (secondaryProbe.code ? h('span', { style: S.meta }, `код: ${secondaryProbe.code}`) : null),
-                )
-              : null,
-            // «Сохранить» рядом с полями резерва.
-            h(SaveRow, {
-              dirty: secondaryDirty,
-              busy: busy,
-              busyText: 'Сохранение…',
-              onSave: saveCard,
-              note: secondaryDirty ? 'Поля изменены — нажмите «Сохранить».' : 'Настройки резерва сохранены.',
-            }),
-            // Две разные сверки: лёгкая «Сверить» и полная «Синхронизировать резерв».
-            h(
-              'div',
-              { style: S.buttons },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dshs-btn-primary',
-                  style: S.primary,
-                  disabled: busy || secondary?.enabled !== true || secondaryDirty,
-                  title: secondaryDirty ? 'Сначала сохраните настройки резерва' : 'Проверить, что есть в резерве: сравнить состав облака с локальными сессиями без скачивания файлов (10–30 с). Подробнее: PROPFIND корня и profile/manifest.json.',
-                  onClick: () => void compareSecondaryLight(),
-                },
-                state.busy === 'secondary-probe' ? 'Сверка…' : 'Сверить',
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  style: S.button,
-                  disabled: busy || secondary?.enabled !== true || secondaryDirty,
-                  title: 'Полная сверка: принять данные из облака и разрешить выгрузку',
-                  onClick: () => void syncSecondaryFull(),
-                },
-                state.busy === 'secondary-init' ? 'Синхронизация…' : 'Синхронизировать резерв',
-              ),
-            ),
-            // Прогресс и отчёт полной сверки: полоса «N из M файлов, X из Y МБ»,
-            // текущий файл, «Отменить» во время работы и итог после неё.
-            secondary?.enabled === true
-              ? h(ReserveProgress, {
-                  init: secondary?.init,
-                  status: secondary?.status,
-                  busy,
-                  onCancel: () => void cancelSecondaryFull(),
-                })
-              : null,
-            h(
-              'span',
-              {
-                style: S.hint,
-                title: '«Сверить» — проверить, что есть в резерве, без скачивания файлов (10–30 с): только состав облака (PROPFIND корня и profile/manifest.json). «Синхронизировать резерв» — полная сверка с загрузкой: сначала принимает данные из облака, потом разрешает выгрузку; скачивание резюмируемое, кнопка «Отменить».',
-              },
-              '«Сверить» — проверить, что есть в резерве, без скачивания файлов (10–30 с). «Синхронизировать резерв» — полная сверка с загрузкой, продолжается с места остановки.',
-            ),
           ),
           // --- 2b. «План и синхронизация»: состояние и «Проверить» -----------
           h(
@@ -3164,7 +2407,7 @@ if (result?.ok === true) {
               h(
                 'span',
                 { style: { ...S.hint, minWidth: 0, textAlign: 'justify', hyphens: 'auto' } },
-                'Отменить удаление или восстановить сессии нельзя. Сессия удаляется сразу и навсегда — на этом устройстве, в зеркале, резервном канале и вложениях. В истории Git могут остаться старые коммиты с прежними версиями, но в рабочей ветке и на устройствах сессии исчезнут.',
+                'Отменить удаление или восстановить сессии нельзя. Сессия удаляется сразу и навсегда — на этом устройстве, в зеркале и вложениях. В истории Git могут остаться старые коммиты с прежними версиями, но в рабочей ветке и на устройствах сессии исчезнут.',
               ),
             ),
             state.deletionResult !== null && state.deletionResult !== undefined || state.deletionError
@@ -3292,7 +2535,7 @@ if (result?.ok === true) {
                         ? h(
                             DangerConfirm,
                             { label: 'Подтверждение безвозвратного удаления', onCancel: () => setConfirmDeletions(false) },
-                            h('span', { style: S.error }, `Удалить ${plan.deletionCount} сессий навсегда? Сессии исчезнут на этом устройстве, в зеркале, резервном канале и вложениях. Восстановить их будет нельзя.`),
+                            h('span', { style: S.error }, `Удалить ${plan.deletionCount} сессий навсегда? Сессии исчезнут на этом устройстве, в зеркале и е и вложениях. Восстановить их будет нельзя.`),
                             h('span', { style: S.hint }, 'В истории Git могут остаться старые коммиты с прежними версиями, но из рабочей ветки они исчезнут.'),
                             h(
                               'div',
@@ -3489,8 +2732,7 @@ if (result?.ok === true) {
 
     // --- строка состояния в подвале боковой панели ------------------------
     /**
-     * Компактная строка над «Pending changes»: состояние сессий и готовность
-     * резервной копии. Читает тот же снимок, что и карточка плагина.
+     * Компактная строка над «Pending changes»: состояние синхронизации сессий.
      */
     function SyncFooterRow() {
       const state = useSnapshot();
@@ -3500,21 +2742,15 @@ if (result?.ok === true) {
       const ready = data !== null && data !== undefined;
 
       const pending = ready && data.pending === true;
-      const backup = ready ? data.backup : undefined;
-      const percent = backup?.percent;
-      const done = typeof percent === 'number' && percent >= 100;
-
       const dot = !ready ? 'rgba(128,128,128,0.6)' : pending ? '#e8590c' : '#2f9e44';
       const label = !ready ? 'Синхронизация…' : pending ? 'Есть изменения' : 'Синхронизировано';
-      const text = typeof percent === 'number' && !done ? `Резерв ${percent}%` : label;
+      const text = label;
 
       return h(
         'div',
         {
           id: 'dsh-sync-footer-row',
-          title: backup
-            ? `Резервная копия: ${percent}% (${backup.doneFiles} из ${backup.totalFiles} файлов)`
-            : 'Синхронизация сессий',
+          title: 'Синхронизация сессий',
           style: {
             display: 'flex',
             alignItems: 'center',
@@ -3551,11 +2787,5 @@ if (result?.ok === true) {
       );
     }
 
-  return {
-    SyncCard,
-    SyncFooterRow,
-    ReserveProgress,
-    megabytesText,
-    shortReserveFile,
-  };
+  return { SyncCard, SyncFooterRow };
 }

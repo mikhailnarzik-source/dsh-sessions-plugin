@@ -789,12 +789,8 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
       function SyncPopover({ anchor, data }) {
         if (data === null || data === undefined) return null;
 
-        const megabytes = (bytes) => `${(Number(bytes ?? 0) / 1024 / 1024).toFixed(1).replace('.', ',')} МБ`;
         const status = data.status;
-        const backup = data.backup;
         const backend = data.config?.backend ?? 'git';
-        const secondaryBackend = data.secondaryBackend;
-        const hasSecondary = typeof secondaryBackend === 'string' && secondaryBackend !== 'none';
 
         const primaryPercent = status && status.local > 0 ? (status.mirror / status.local) * 100 : 100;
         const viewportWidth = typeof window !== 'undefined' && Number.isFinite(Number(window.innerWidth)) ? Number(window.innerWidth) : 320;
@@ -810,20 +806,6 @@ export function makeSections({ h, React, S, createPortal, t, useSnapshot, run, r
             note: status ? `${status.mirror} из ${status.local} сессий` : '',
           }),
         ];
-        if (hasSecondary) {
-          rows.push(
-            h(ProgressRow, {
-              key: 'secondary',
-              label: labels.labelOf('backends', secondaryBackend, 'Резерв'),
-              percent: backup?.percent ?? 0,
-              done: (backup?.percent ?? 0) >= 100,
-              note: backup
-                ? `${megabytes(backup.doneBytes)} из ${megabytes(backup.totalBytes)} · ${backup.doneFiles} из ${backup.totalFiles} файлов`
-                : 'готовится к выгрузке',
-            }),
-          );
-        }
-
         const card = h(
           'div',
           {

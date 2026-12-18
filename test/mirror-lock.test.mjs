@@ -570,7 +570,7 @@ test('cli.mjs: пишущие команды обёрнуты в withMirrorLock'
   assert.match(source, /withMirrorLock\(dshHome, `cli:\$\{action\}`/, 'withCliLock использует общий лок')
   for (const action of [
     'push', 'pull', 'prune', 'restore', 'delete',
-    'device-forget', 'secondary-prune', 'prune-attachments', 'compact', 'rules-owners',
+    'device-forget', 'prune-attachments', 'compact', 'rules-owners',
   ]) {
     assert.ok(source.includes(`withCliLock(dshHome, '${action}'`), `есть обёртка ${action}`)
   }

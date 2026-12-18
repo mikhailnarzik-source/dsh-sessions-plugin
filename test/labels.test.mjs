@@ -33,8 +33,6 @@ import {
   buildLabels,
   deletionAuthorLabel,
   deletionReasonLabel,
-  reservePhaseLabel,
-  reserveStatusLabel,
   rulePresetLabel,
   ruleSourceLabel,
   titleSourceLabel,
@@ -92,15 +90,10 @@ test('labels: все причины надгробий покрыты, функ�
   assert.equal(deletionReasonLabel('unknown-code'), 'unknown-code', 'неизвестный код — сам код')
   assert.equal(deletionAuthorLabel('owner'), labels.deletionAuthors.owner.label)
   // Подписи, которые раньше жили в host отдельными строками, тоже из словаря.
-  assert.equal(reserveStatusLabel('comparing'), labels.reserveStatuses.comparing.label)
-  assert.equal(reserveStatusLabel('compared'), labels.reserveStatuses.compared.label)
-  assert.equal(reservePhaseLabel('download'), labels.reservePhases.download.label)
-  assert.equal(reservePhaseLabel('cancelled'), labels.reservePhases.cancelled.label)
   assert.equal(ruleSourceLabel('parent'), labels.ruleSources.parent.label)
   assert.equal(rulePresetLabel('control'), labels.rulePresets.control.label)
   assert.equal(titleSourceLabel('derived'), labels.titleSources.derived.label)
   assert.equal(backendLabel('folder'), labels.backends.folder.label)
-  assert.equal(reservePhaseLabel('no-such-phase'), 'no-such-phase')
 })
 
 // --- 2. /state: аддитивное поле labels -------------------------------------
@@ -365,7 +358,6 @@ test('сторож: в src/client нет локальных реестров п�
     'SESSION_BADGES',
     'RULE_SOURCE_LABELS',
     'RULE_PRESETS',
-    'RESERVE_PHASES',
     'ONBOARDING_STATUS_LABELS',
     'ONBOARDING_STATUS_TONES',
     'BACKEND_LABELS',
@@ -399,8 +391,6 @@ test('сторож: src/client/labels.mjs — только код, без коп
     base.modes.local.label,
     base.ruleSources.parent.label,
     base.rulePresets.keep.label,
-    base.reserveStatuses.comparing.label,
-    base.reserveStatuses['not-compared'].label,
     base.onboardingStatuses.ok.label,
     base.titleSources.derived.label,
   ]

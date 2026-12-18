@@ -29,7 +29,7 @@ const source = await readFile(new URL('../client.js', import.meta.url), 'utf8')
 // --- 1. Pure-функции разбора результата удаления ---------------------------
 
 test('deletion-result: normalizeDeletionResult — done/partial/failed, слои, jobId, alreadyDeleted', () => {
-  assert.deepEqual(LAYER_ORDER, ['local', 'mirror', 'primary', 'secondary', 'attachments', 'history', 'ledger'])
+  assert.deepEqual(LAYER_ORDER, ['local', 'mirror', 'primary', 'attachments', 'history', 'ledger'])
   assert.equal(LAYER_LABELS.local, 'Локальные сессии')
   assert.equal(layerLabel('unknown-layer'), 'unknown-layer', 'неизвестный слой показывается как есть')
   assert.equal(layerLabel('local', 'Свой ярлык'), 'Свой ярлык', 'подпись из ответа важнее встроенной')
@@ -803,19 +803,18 @@ test('диалог удаления: HTTP 200 с ok:false/overall:partial пок
     if (call.url === '/api/session-delete/delete') {
       deleteCalls += 1
       if (deleteCalls === 1) {
-        // Так host отвечает, когда локально/зеркало/primary удалены, а резерв недоступен.
+        // Так host отвечает, когда локально/зеркало удалены, а primary не подтверждён.
         return {
           ok: false,
           overall: 'partial',
           code: 'delete/partial',
           jobId: 'job-del-10',
-          message: 'удаление не завершено: Резервный канал: не заданы логин и пароль приложения Яндекс.Диска',
+          message: 'удаление не завершено: Основное хранилище: нет доступа к репозиторию',
           layers: {
             ledger: { status: 'done', count: 1 },
             local: { status: 'skipped', reason: 'skipLocal' },
             mirror: { status: 'done', count: 1 },
-            primary: { status: 'done' },
-            secondary: { status: 'failed', error: 'не заданы логин и пароль приложения Яндекс.Диска' },
+            primary: { status: 'failed', error: 'нет доступа к репозиторию' },
             attachments: { status: 'done', count: 0 },
             history: { status: 'skipped' },
           },
@@ -827,12 +826,11 @@ test('диалог удаления: HTTP 200 с ok:false/overall:partial пок
         alreadyDeleted: true,
         code: 'delete/partial',
         jobId: 'job-del-10',
-        message: 'сессия уже удалена — очистка резерва не подтверждена',
+        message: 'сессия уже удалена — основное хранилище не подтверждено',
         layers: {
           local: { status: 'skipped' },
           mirror: { status: 'done' },
-          primary: { status: 'done' },
-          secondary: { status: 'failed', error: 'нет связи' },
+          primary: { status: 'failed', error: 'нет связи' },
         },
       }
     }
@@ -854,12 +852,12 @@ test('диалог удаления: HTTP 200 с ok:false/overall:partial пок
   tree = render()
   const text = textOf(tree)
   assert.match(text, /Удаление не завершено/, 'не голый HTTP 409, а экран результата')
-  assert.match(text, /Резервный канал.*ошибка.*логин и пароль/)
-  assert.match(text, /удаление не завершено: Резервный канал/, 'понятное message показано пользователю')
+  assert.match(text, /Основное хранилище.*ошибка.*нет доступа/)
+  assert.match(text, /удаление не завершено: Основное хранилище/, 'понятное message показано пользователю')
   assert.equal(text.includes('HTTP 409'), false)
   const layers = walk(tree).filter((node) => classNameOf(node) === 'dshsd-layer')
   assert.deepEqual(layers.map((layer) => [layer.props['data-layer'], layer.props['data-status']]), [
-    ['local', 'skipped'], ['mirror', 'done'], ['primary', 'done'], ['secondary', 'failed'], ['attachments', 'done'], ['history', 'skipped'], ['ledger', 'done'],
+    ['local', 'skipped'], ['mirror', 'done'], ['primary', 'failed'], ['attachments', 'done'], ['history', 'skipped'], ['ledger', 'done'],
   ])
   const retry = walk(tree).find((node) => node.type === 'button' && textOf(node).trim() === 'Повторить')
   assert.ok(retry, '«Повторить» есть и при ok:false в 200-ответе')
@@ -896,13 +894,11 @@ test('фоновое удаление: диалог закрывается ср�
           jobId,
           title: 'Рабочая сессия',
           message: 'сессия удалена навсегда',
-          secondaryQueued: true,
           layers: {
             ledger: { status: 'done', count: 1 },
             local: { status: 'skipped' },
             mirror: { status: 'done' },
             primary: { status: 'done' },
-            secondary: { status: 'queued', count: 1 },
             attachments: { status: 'done' },
             history: { status: 'done' },
           },
@@ -945,7 +941,7 @@ test('фоновое удаление: диалог закрывается ср�
   assert.equal(client.calls.some((call) => call.url === '/api/session-delete/status'), true)
 
   // Host закончил: окно результата возвращается само, даже если пользователь
-  // ничего не нажимал. Слой резерва честно помечен «в фоне».
+  // ничего не нажимал.
   statusMode = 'done'
   await client.exported.__test.deleteDialog.pollBackground()
   tree = render()
@@ -956,10 +952,9 @@ test('фоновое удаление: диалог закрывается ср�
   assert.match(text, /Удаление завершено/)
   const layers = walk(modal).filter((node) => classNameOf(node) === 'dshsd-layer')
   assert.deepEqual(layers.map((layer) => [layer.props['data-layer'], layer.props['data-status']]), [
-    ['local', 'skipped'], ['mirror', 'done'], ['primary', 'done'], ['secondary', 'queued'],
+    ['local', 'skipped'], ['mirror', 'done'], ['primary', 'done'],
     ['attachments', 'done'], ['history', 'done'], ['ledger', 'done'],
   ])
-  assert.match(textOf(layers[3]), /Резервный канал.*в фоне/)
   assert.equal(walk(modal).some((node) => node.type === 'button' && textOf(node).trim() === 'Повторить'), false, 'для done нет «Повторить»')
   const close = walk(modal).find((node) => node.type === 'button' && textOf(node).trim() === 'Закрыть')
   assert.ok(close, 'у успешного результата есть «Закрыть»')

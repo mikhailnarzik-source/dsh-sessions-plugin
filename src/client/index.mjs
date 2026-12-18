@@ -74,7 +74,6 @@ window.__ModuleLoader__.load({
       draft: null,
       touched: false,
       update: null,
-      reserveProgress: null,
       onboarding: null,
       // Компонент кнопок в подвале панели: подставляется в apply, чтобы
       // headless-тесты могли отрисовать его без настоящего слота.
@@ -145,7 +144,7 @@ window.__ModuleLoader__.load({
 
       // Карточка синхронизации, онбординг и строка подвала живут в
       // sync-card.mjs: фабрика получает React/h, стили и компоненты apply(ctx).
-      const { SyncCard, ReserveProgress } = makeSyncCard({
+      const { SyncCard } = makeSyncCard({
         h,
         React,
         S,
@@ -161,7 +160,6 @@ window.__ModuleLoader__.load({
         Card: shell.Card,
         Collapsible: shell.Collapsible,
         PlanBucket: shell.PlanBucket,
-        ReserveStatusBadge: shell.ReserveStatusBadge,
         SaveBadge: shell.SaveBadge,
         SaveRow: shell.SaveRow,
         SectionAccordion: shell.SectionAccordion,
@@ -184,7 +182,6 @@ window.__ModuleLoader__.load({
           update: () => hooks.update,
         },
       });
-      hooks.reserveProgress = ReserveProgress;
 
       // Страница пункта панели и всплывающие слои — sections.mjs.
       const sections = makeSections({

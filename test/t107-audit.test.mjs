@@ -47,7 +47,7 @@ import {
   safeRel,
   UnsafePathError,
   walkFiles,
-} from '../lib/yandex-webdav.mjs'
+} from '../lib/cloud-fs.mjs'
 import { applyUpdateRun, pinnedSpec } from '../lib/update.js'
 import { buildPlan, planFastPathStats, resetPlanFastPath } from '../lib/plan.mjs'
 import { push } from '../lib/sync.mjs'
@@ -439,126 +439,6 @@ test('E: log.jsonl ротируется при превышении предел
 })
 
 // --- C2: секреты в /state и проверка доступа из сейфа -----------------------
-
-test('C2: /state не отдаёт секреты, а проверки читают их из хранилища', async () => {
-  const root = await makeHome()
-  const home = join(root, 'home')
-  const repoDir = join(root, 'mirror')
-  const projectPath = join(root, 'work', 'alpha')
-  await mkdir(home, { recursive: true })
-  await mkdir(repoDir, { recursive: true })
-  await mkdir(projectPath, { recursive: true })
-  const config = {
-    ...defaultConfig(home),
-    backend: 'webdav',
-    repoDir,
-    deviceId: 'device-secrets',
-    webdavLogin: 'narzik',
-    webdavPath: 'dsh-sync',
-    webdavPasswordStored: true,
-    profile: { enabled: false },
-    workspace: { enabled: false },
-    autoSync: { ...defaultConfig(home).autoSync, enabled: false },
-  }
-  config.projects = { alpha: { path: projectPath, title: 'alpha' } }
-  await saveConfig(home, config)
-  const stored = new Map([['DSH_SYNC_WEBDAV_PASSWORD', 'webdav-secret-pass'], ['DSH_SYNC_YANDEX_TOKEN', 'yandex-secret-token']])
-  const credentials = {
-    set: async (key, value) => { stored.set(key, value) },
-    resolve: async (key) => (stored.has(key) ? { value: stored.get(key) } : undefined),
-  }
-  const boot = await bootPlugin({ home, credentials })
-  try {
-    const state = await boot.call('/api/dsh-sync/state', {})
-    assert.equal(state.status, 200)
-    const text = JSON.stringify(state.body)
-    assert.equal(text.includes('webdav-secret-pass'), false, 'пароль WebDAV не попал в /state')
-    assert.equal(text.includes('yandex-secret-token'), false, 'OAuth-токен не попал в /state')
-    assert.equal(state.body.config.webdavPasswordStored, true, 'флаг «пароль сохранён»')
-    const remote = state.body.checks.find(check => check.id === 'remote')
-    assert.equal(remote.ok, true, 'проверка WebDAV видит пароль из сейфа, а не «не задан»')
-    assert.match(remote.detail, /папка \/dsh-sync/)
-    // Секреты не отдаёт и онбординг (только «есть/нет»).
-    const onboarding = await boot.call('/api/dsh-sync/onboarding', {})
-    const onboardingText = JSON.stringify(onboarding.body)
-    assert.equal(onboardingText.includes('webdav-secret-pass'), false, 'онбординг без значения секрета')
-    assert.equal(onboardingText.includes('yandex-secret-token'), false)
-  } finally {
-    boot.dispose()
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('C2: yandex-check берёт OAuth-токен из хранилища секретов', async () => {
-  const root = await makeHome()
-  const home = join(root, 'home')
-  const repoDir = join(root, 'cache')
-  const projectPath = join(root, 'work', 'alpha')
-  await mkdir(home, { recursive: true })
-  await mkdir(repoDir, { recursive: true })
-  await mkdir(projectPath, { recursive: true })
-  const config = {
-    ...defaultConfig(home),
-    backend: 'yandex',
-    repoDir,
-    deviceId: 'device-yandex',
-    yandexPath: 'dsh-sync',
-    yandexTokenStored: true,
-    profile: { enabled: false },
-    workspace: { enabled: false },
-    autoSync: { ...defaultConfig(home).autoSync, enabled: false },
-  }
-  config.projects = { alpha: { path: projectPath, title: 'alpha' } }
-  await saveConfig(home, config)
-  const credentials = { resolve: async (key) => (key === 'DSH_SYNC_YANDEX_TOKEN' ? { value: 'vault-yandex-token' } : undefined) }
-  const boot = await bootPlugin({ home, credentials })
-  const calls = []
-  const previousFetch = globalThis.fetch
-  globalThis.fetch = async (url, init = {}) => {
-    calls.push({ url: String(url), auth: init.headers?.authorization ?? '' })
-    return { ok: true, status: 200, json: async () => ({ _embedded: { items: [] } }), text: async () => '' }
-  }
-  try {
-    const answer = await boot.call('/api/dsh-sync/yandex-check', {})
-    assert.equal(answer.status, 200)
-    assert.equal(answer.body.ok, true, `проверка доступа прошла: ${answer.body.message}`)
-    assert.ok(calls.length > 0, 'запрос к API Яндекс.Диска был')
-    assert.match(calls[0].auth, /OAuth vault-yandex-token/, 'токен взят из сейфа')
-  } finally {
-    globalThis.fetch = previousFetch
-    boot.dispose()
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('C2: сохранение без поля backend не переключает webdav на git', async () => {
-  const env = await makeEnv()
-  const config = {
-    ...env.config,
-    backend: 'webdav',
-    webdavLogin: 'user',
-    webdavPath: 'dsh-sync',
-    webdavPasswordStored: true,
-  }
-  await saveConfig(env.home, config)
-  const boot = await bootPlugin({ home: env.home })
-  try {
-    const saved = await boot.call('/api/dsh-sync/config', {
-      webdavLogin: 'user',
-      webdavPath: 'dsh-sync',
-      projectId: 'alpha',
-      projectPath: env.projectPath,
-    })
-    assert.equal(saved.status, 200, `настройки сохранены: ${saved.body?.message ?? ''}`)
-    const onDisk = JSON.parse(await readFile(join(env.home, 'dsh-sync.json'), 'utf8'))
-    assert.equal(onDisk.backend, 'webdav', 'бэкенд не сброшен в git')
-  } finally {
-    boot.dispose()
-    await rm(env.root, { recursive: true, force: true })
-  }
-})
-
-// --- D4: CLI repair атомарно и с бэкапом ------------------------------------
 
 test('D4: CLI repair пишет атомарно с бэкапом, --dry-run не меняет файл', async () => {
   const root = await makeHome()

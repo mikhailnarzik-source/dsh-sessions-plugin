@@ -16,7 +16,6 @@ import { createHash, randomUUID } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PLACEHOLDER, WEBDAV_SECRET, WEBDAV_SECONDARY_SECRET, YANDEX_TOKEN_SECRET, hasSecret, readSecret, writeSecret } from './lib/secrets.mjs'
 import { mkdtemp, open, rm } from 'node:fs/promises'
 import { readFile as readFileText } from 'node:fs/promises'
 
@@ -26,10 +25,8 @@ import { collectDiagnostics } from './lib/diagnostics.mjs'
 import { HISTORY_FILE, readHistory, localSkipStats, recordRun, removalDetails, subagentStats } from './lib/history.mjs'
 import { ALERTS_FILE, compactMetrics, evaluateAlerts, readAlert, readMetrics } from './lib/metrics.mjs'
 import { LEDGER_FILE, readLedger, sessionState } from './lib/ledger.mjs'
-import { probeYandex } from './lib/yandex.mjs'
-import { classifyReserveError, probeWebdav } from './lib/webdav.mjs'
 import { sameFolder } from './lib/folder.mjs'
-import { backupProgress, uploadProgressPath } from './lib/progress.mjs'
+import { uploadProgressPath } from './lib/progress.mjs'
 import { apply as applyDeletePlugin } from './delete/index.js'
 import { exportSessionArchive, importSessionArchive } from './lib/archive.mjs'
 import { matchProjectPath } from './lib/mirror-meta.mjs'
@@ -39,9 +36,7 @@ import { canonicalRestoreId, chooseCanonical, findQuarantineProject, quarantineS
 import {
   GIT_HISTORY_WARNING,
   applyDeleteEverywhere,
-  applySecondaryPrune,
   collectDeleteEverywherePlan,
-  collectSecondaryPrunePlan,
 } from './lib/delete-everywhere.mjs'
 import { planPermanentDelete } from './lib/permanent-delete.mjs'
 import { deriveSubagentTitles, resolveSessionTitle, resolveTombstoneTitle, titleOfLog } from './lib/titles.mjs'
@@ -89,21 +84,7 @@ import {
   unsupportedBackendMessage,
 } from './lib/outbox.mjs'
 import { buildSessionGroups, descendantsOf, rootOf } from './lib/session-groups.mjs'
-import { pullReplicated, pushReplicated, queueSecondarySync, secondaryConfig } from './lib/replica.mjs'
-import {
-cancelSecondaryInit,
-initializeSecondaryChannel,
-probeSecondaryChannel,
-readSecondaryInitJob,
-readSecondaryInitStatus,
-readSecondaryState,
-readSecondaryStatus,
-resetSecondaryInitialization,
-secondaryInitSnapshot,
-secondarySignature,
-SECONDARY_STATUS_FILE,
-writeSecondaryInitJob,
-} from './lib/secondary-init.mjs'
+import { pullReplicated, pushReplicated } from './lib/replica.mjs'
 import { applyUpdate, checkForUpdate, describeUpdate, updateState } from './lib/update.js'
 import { buildLabels, rulePresetLabel } from './lib/labels.mjs'
 import {
@@ -191,7 +172,6 @@ const DIAG_PATH = '/api/dsh-sync/diagnostics'
 const SESSIONS_PATH = '/api/dsh-sync/sessions'
 const NOTIFICATIONS_PATH = '/api/dsh-sync/notifications'
 const ACK_UPDATE_PATH = '/api/dsh-sync/ack-update'
-const YANDEX_CHECK_PATH = '/api/dsh-sync/yandex-check'
 const SESSION_MODE_PATH = '/api/dsh-sync/session-mode'
 // M6: правила сессий. GET — сводка и разбор, POST — правка/снятие правила.
 const SESSION_RULES_PATH = '/api/dsh-sync/session-rules'
@@ -209,23 +189,18 @@ const PROFILE_APPLY_PATH = '/api/dsh-sync/profile/apply'
 const BROWSER_SETTINGS_PATH = '/api/dsh-sync/browser-settings'
 const TOMBSTONES_PATH = '/api/dsh-sync/tombstones'
 const RESTORE_PATH = '/api/dsh-sync/restore'
-/** Задача 48: «удалить навсегда» на уровне хранилищ (зеркало/резерв/вложения). */
+/** Задача 48: «удалить навсегда» на уровне хранилищ (зеркало/вложения). */
 const DELETE_EVERYWHERE_PATH = '/api/dsh-sync/delete-everywhere'
 /** Задача 48 (D6): чистка лишних каталогов резервного канала. */
-const SECONDARY_PRUNE_PATH = '/api/dsh-sync/secondary-prune'
 // «Найти дубли»: только чтение — группы копий одной сессии и канонические id.
 const DUPLICATES_PATH = '/api/dsh-sync/duplicates'
 // «Убрать дубли в карантин»: подтверждённое действие, канонические не трогаются.
 const DUPLICATES_QUARANTINE_PATH = '/api/dsh-sync/duplicates/quarantine'
 // Сверка резервного канала: сравнить локальное с облаком и разрешить выгрузку.
-const SECONDARY_INIT_PATH = '/api/dsh-sync/secondary-init'
 // Прогресс полной сверки резерва (GET): файлы/байты/текущий файл и состояние.
-const SECONDARY_INIT_STATUS_PATH = '/api/dsh-sync/secondary-init/status'
 // Отмена полной сверки резерва: скачивание останавливается, `.part` остаётся.
-const SECONDARY_INIT_CANCEL_PATH = '/api/dsh-sync/secondary-init/cancel'
 // Лёгкая сверка резерва: только PROPFIND корня и profile/manifest.json,
 // без скачивания логов (timeout 10–30 с). «Сверить» в карточке резерва.
-const SECONDARY_PROBE_PATH = '/api/dsh-sync/secondary-probe'
 // M4: онбординг нового устройства — только чтение, без секретов в ответе.
 // GET: карточка «Это новое устройство» забирает шаги по кнопке «Проверить».
 const ONBOARDING_PATH = '/api/dsh-sync/onboarding'
@@ -694,32 +669,6 @@ async function checkEnvironment(config) {
   })
 
   // Для папки облака проверяем саму папку: git и сеть не нужны вовсе.
-  if (config?.backend === 'yandex') {
-    const token = (config.yandexToken ?? process.env.YANDEX_DISK_TOKEN ?? '').trim()
-    checks.push({
-      id: 'remote',
-      title: 'Яндекс.Диск (API)',
-      ok: token.length > 0,
-      detail: token.length > 0 ? `папка /${config.yandexPath ?? 'dsh-sync'}` : 'токен не задан',
-      hint: 'Вставьте OAuth-токен с доступом к Диску — инструкция в README плагина.',
-    })
-    return checks
-  }
-
-  if (config?.backend === 'webdav') {
-    const login = (config.webdavLogin ?? '').trim()
-    const pass = (config.webdavPassword ?? '').trim()
-    const ready = login !== '' && pass !== ''
-    checks.push({
-      id: 'remote',
-      title: 'Яндекс.Диск (WebDAV)',
-      ok: ready,
-      detail: ready ? `папка /${config.webdavPath ?? 'dsh-sync'}` : 'не заданы логин или пароль приложения',
-      hint: 'Пароль приложения создаётся на id.yandex.ru → Безопасность → Пароли приложений (тип «Файлы»).',
-    })
-    return checks
-  }
-
   if (config?.backend === 'folder') {
     const folder = config.repoDir ?? ''
     let ok = false
@@ -738,7 +687,7 @@ async function checkEnvironment(config) {
       title: 'Папка облачного диска',
       ok,
       detail,
-      hint: 'Укажите папку, которую синхронизирует Яндекс.Диск (обычно C:\\Users\\вы\\YandexDisk\\dsh-sync).',
+      hint: 'Укажите папку, которую синхронизирует облачный клиент (OneDrive, Syncthing или сетевой диск).',
     })
     return checks
   }
@@ -848,17 +797,15 @@ async function localCopyFacts(home, config) {
  */
 async function onboardingFactsOf(ctx, options = {}) {
   const home = options.home ?? dshHome()
-  // Секреты — из хранилища: иначе шаги «WebDAV/Яндекс.Диск» и проверка
-  // доступности врут на устройстве, где пароль уже сохранён в сейфе.
-  const config = options.config ?? await applySecret(ctx, await loadConfig(home))
+  // Секреты — из хранилища GitHub; параметры каналов из файла настроек.
+  const config = options.config ?? await loadConfig(home)
   const checks = Array.isArray(options.checks) ? options.checks : await checkEnvironment(config)
   const node = checks.find(check => check.id === 'node')
   const git = checks.find(check => check.id === 'git')
   const remote = checks.find(check => check.id === 'remote')
-  const [GITHUB_TOKEN, DEEPSEEK_API_KEY, DSH_SYNC_WEBDAV_PASSWORD, DSH_VAULT_PASSPHRASE] = await Promise.all([
+  const [GITHUB_TOKEN, DEEPSEEK_API_KEY, DSH_VAULT_PASSPHRASE] = await Promise.all([
     credentialPresence(ctx, 'GITHUB_TOKEN'),
     credentialPresence(ctx, 'DEEPSEEK_API_KEY'),
-    credentialPresence(ctx, 'DSH_SYNC_WEBDAV_PASSWORD'),
     credentialPresence(ctx, 'DSH_VAULT_PASSPHRASE'),
   ])
   let profileStatusValue = options.profileStatus
@@ -877,26 +824,18 @@ async function onboardingFactsOf(ctx, options = {}) {
   const backend = config?.backend ?? 'git'
   const remoteAddress = typeof config?.remote === 'string' ? config.remote.trim() : ''
   const repoDirValue = typeof config?.repoDir === 'string' ? config.repoDir.trim() : ''
-  const webdavLogin = typeof config?.webdavLogin === 'string' ? config.webdavLogin.trim() : ''
-  const yandexToken = typeof config?.yandexToken === 'string' ? config.yandexToken.trim() : ''
-  // Токен может лежать в сейфе — тогда в файле его нет; считаем «задан» по флагу.
-  const yandexTokenReady = yandexToken !== '' || config?.yandexTokenStored === true
   const configured = backend === 'git'
     ? remoteAddress !== ''
     : backend === 'folder'
       ? repoDirValue !== ''
-      : backend === 'webdav'
-        ? webdavLogin !== ''
-        : backend === 'yandex'
-          ? yandexTokenReady
-          : remoteAddress !== '' || repoDirValue !== ''
+      : remoteAddress !== '' || repoDirValue !== ''
   return {
     tools: {
       node: { ok: node?.ok === true, version: node?.detail ?? '' },
       git: { ok: git?.ok === true, version: git?.detail ?? '' },
     },
     dshVersion: await hostDshVersion(),
-    refs: { GITHUB_TOKEN, DEEPSEEK_API_KEY, DSH_SYNC_WEBDAV_PASSWORD, DSH_VAULT_PASSPHRASE },
+    refs: { GITHUB_TOKEN, DEEPSEEK_API_KEY, DSH_VAULT_PASSPHRASE },
     profile: profileStatusValue?.profile ?? { available: false, conflictCount: 0 },
     sync: {
       backend,
@@ -1102,37 +1041,6 @@ export function tombstoneGroup({ tombstones, id } = {}) {
   }
 }
 
-/**
- * Человеческий совет к ошибке лёгкой сверки резерва: что именно сделать.
- *
- * Коды и тексты приходят от бэкенда (`reserve/unauthorized`, `reserve/timeout`,
- * `reserve/unsupported`) или из сетевого исключения (401/403, TLS). Панель
- * показывает не «HTTP 403», а действие: проверить пароль приложения, повторить
- * позже, включить полную сверку.
- */
-export function reserveHint(result) {
-  const code = String(result?.code ?? '')
-  const message = String(result?.message ?? '')
-  const both = `${code} ${message}`
-  if (/secondary\/not-configured/.test(code)) {
-    return 'Резерв не включён: выберите режим в карточке «Резервный канал» и нажмите «Сохранить».'
-  }
-  if (/reserve\/unsupported/.test(code) || result?.skipped === true) {
-    return 'Этот канал не умеет лёгкую сверку (только PROPFIND и манифест). Нажмите «Синхронизировать резерв» — она выполнит полную сверку с загрузкой.'
-  }
-  if (/reserve\/unauthorized|\b401\b|\b403\b|не принял логин|пароль приложения/i.test(both)) {
-    return 'Логин или пароль приложения не принят (401/403). Проверьте логин Яндекс.Диска и пароль приложения «Файлы», затем сохраните настройки и повторите «Сверить».'
-  }
-  if (/reserve\/timeout|Timeout|уложилась|истекло/i.test(both)) {
-    return 'Облако не ответило за отведённое время (10–30 с). Проверьте интернет и повторите «Сверить»; для крупного облака используйте «Синхронизировать резерв».'
-  }
-  if (/TLS|SSL|certificate|schannel|EPROTO|сертификат/i.test(both)) {
-    return 'Соединение TLS не установлено: проверьте системные сертификаты и время на компьютере, затем повторите «Сверить».'
-  }
-  if (result?.ok === true) return ''
-  return 'Сверка резерва не удалась: проверьте путь/логин резерва и повторите. Полная сверка — кнопка «Синхронизировать резерв».'
-}
-
 /** Текущее состояние: окружение, настройки, счётчики и последний запуск. */
 async function readState(ctx) {
   const home = dshHome()
@@ -1140,7 +1048,7 @@ async function readState(ctx) {
   try {
     // Секреты подставляем до проверки окружения: иначе статус WebDAV/Яндекс.Диска
     // врал бы «не задан пароль», хотя он лежит в хранилище секретов.
-    config = await applySecret(ctx, await loadConfig(home))
+    config = await loadConfig(home)
   } catch (error) {
     return {
       ok: false,
@@ -1269,12 +1177,6 @@ async function readState(ctx) {
   const mode = external.found && external.callable && preferExternal ? 'external' : 'builtin'
 
   const pendingUpdate = await readPendingUpdate()
-  const backup = await readBackupProgress(config)
-  const backupStatus = await readSecondaryStatus(home)
-  const secondaryState = await readSecondaryState(home)
-  // Живой прогресс полной сверки резерва: пока она идёт, карточка показывает
-  // полосу «N из M файлов, X из Y МБ, сейчас: файл» и кнопку «Отменить».
-  const secondaryActive = secondaryInitSnapshot()
   // H6: очередь невыполненных операций — счётчик «в очереди: N» для панели.
   // Аудит 23, п.8: лимит из конфига, история вытеснений и карантин битого файла.
   const outbox = await outboxSummary(home, { limit: outboxLimitFromConfig(config) })
@@ -1296,22 +1198,15 @@ async function readState(ctx) {
   const currentFingerprint = await computeFingerprint(ctx)
   const pending = automation.fingerprint !== '' && currentFingerprint !== '' && currentFingerprint !== automation.fingerprint
 
-  // Подсказка для папки облака: ищем установленный клиент Яндекс.Диска.
+  // Подсказка для папки облака: ищем установленный клиент OneDrive.
   const suggestedFolder = (() => {
-    const names = ['YandexDisk', 'Яндекс.Диск', 'Yandex.Disk', 'OneDrive']
+    const names = ['OneDrive']
     for (const name of names) {
       const candidate = join(homedir(), name)
       if (existsSync(candidate)) return join(candidate, 'dsh-sync')
     }
     return ''
   })()
-  // Резерв по умолчанию — отдельная папка рядом с основным зеркалом облака.
-  const suggestedSecondaryFolder = (() => {
-    if (suggestedFolder === '') return ''
-    const parent = suggestedFolder.replace(/[\\/]dsh-sync$/, '')
-    return parent === suggestedFolder ? '' : join(parent, 'dsh-sync-backup')
-  })()
-
   // Диагностика расхождения счётчиков: если локальных сессий не видно, а в
   // зеркале они есть, сохраняем, что именно просканировано.
   if (local === 0 && mirror > 0) {
@@ -1405,25 +1300,6 @@ async function readState(ctx) {
         enabled: config.alerts?.enabled !== false,
         notify: config.alerts?.notify !== false,
       },
-      // Резерв без секретов: пароль приложения в браузер не отдаём.
-      secondary: config.secondary === undefined || config.secondary === null
-        ? undefined
-        : {
-            backend: config.secondary.backend ?? 'none',
-            folderDir: config.secondary.folderDir ?? '',
-            webdavLogin: config.secondary.webdavLogin ?? '',
-            webdavPath: config.secondary.webdavPath ?? '',
-            remote: config.secondary.remote ?? '',
-            passwordStored: config.secondary.passwordStored === true || config.secondary.webdavPassword !== undefined,
-          },
-      // Несекретные поля облачных бэкендов: по ним карточка восстанавливает
-      // форму после перезагрузки. Секреты — только флагами «есть/нет»:
-      // в браузер не отдаются ни пароль WebDAV, ни OAuth-токен.
-      webdavLogin: config.webdavLogin ?? '',
-      webdavPath: config.webdavPath ?? 'dsh-sync',
-      webdavPasswordStored: config.webdavPassword !== undefined || config.webdavPasswordStored === true || await hasSecret(ctx),
-      yandexPath: config.yandexPath ?? 'dsh-sync',
-      yandexTokenStored: config.yandexTokenStored === true || (typeof config.yandexToken === 'string' && config.yandexToken !== ''),
     },
     checks,
     ready: checks.every(check => check.ok),
@@ -1449,45 +1325,11 @@ async function readState(ctx) {
     suggestedFolder,
     version: packageVersion,
     updatedFrom: pendingUpdate !== undefined && pendingUpdate !== null && pendingUpdate.to === packageVersion ? pendingUpdate.from : updatedFromVersion,
-    backup,
-    backupStatus,
     // Очередь операций: count — «в очереди: N», pending — последние ошибки.
     // Поле dropped — последнее вытеснение {count, kinds, at} (аддитивное поле
     // внутри существующего outbox; набор ключей ответа /state прежний).
     outbox,
     outboxCount: outbox.count,
-    suggestedSecondaryFolder,
-    // Резервный канал: выбранный бэкенд, статус сверки и последней выгрузки.
-    secondary: {
-      enabled: config?.secondary !== undefined && config?.secondary !== null && config?.secondary.enabled !== false,
-      backend: config?.secondary?.backend ?? 'none',
-      folderDir: config?.secondary?.folderDir ?? '',
-      webdavPath: config?.secondary?.webdavPath ?? '',
-      recommended: 'folder',
-      initialized: secondaryState?.initialized === true,
-      compare: secondaryState?.plan ?? null,
-      initializedAt: secondaryState?.at,
-      // Файлы и байты, скачанные в кеш резерва при сверке (итог операции).
-      files: secondaryState?.files ?? 0,
-      bytes: secondaryState?.bytes ?? 0,
-      pulled: secondaryState?.pulled ?? null,
-      lastPushAt: secondaryState?.lastPushAt ?? null,
-      lastPushOk: secondaryState?.lastPushOk,
-      lastPushUploaded: secondaryState?.lastPushUploaded ?? 0,
-      lastPushMessage: secondaryState?.lastPushMessage ?? '',
-      status: backupStatus,
-      // Живой прогресс полной сверки (в памяти): running, progress, отмена.
-      init: {
-        running: secondaryActive.running === true,
-        cancelRequested: secondaryActive.cancelRequested === true,
-        startedAt: secondaryActive.startedAt,
-        progress: secondaryActive.progress ?? null,
-      },
-    },
-    // Тип резервного хранилища без секретов: по нему карточка подписывает полосу.
-    secondaryBackend: config?.secondary?.backend ?? 'none',
-    // Пароль в настройках не хранится: карточка показывает только факт.
-    secondaryPasswordStored: await hasSecret(ctx),
     pending,
     history,
     // P2: агрегированные метрики за 24 ч (ok/ошибки/среднее/конфликты/алерт).
@@ -1597,19 +1439,12 @@ async function localSessionsFor(ctx, home, projectPath) {
   }
 }
 
-/** Понятная ошибка, если хранилище секретов DSH недоступно (plaintext не пишем). */
-const SECRET_STORE_REQUIRED = 'Хранилище секретов DSH недоступно: пароль WebDAV нельзя сохранить открытым текстом в dsh-sync.json. Включите сейф/credential store DSH (Settings → Plugins) и сохраните настройки снова.'
-const YANDEX_SECRET_STORE_REQUIRED = 'Хранилище секретов DSH недоступно: OAuth-токен Яндекс.Диска нельзя сохранить открытым текстом в dsh-sync.json. Включите сейф/credential store DSH (Settings → Plugins) и сохраните настройки снова.'
-
 /** Сохранить параметры, введённые в карточке. */
 async function saveSettings(ctx, payload) {
   const home = dshHome()
   const config = existsSync(join(home, 'dsh-sync.json'))
     ? await loadConfig(home)
     : { ...defaultConfig(home) }
-  // Настройки резерва менялись? Тогда сверка с облаком снова обязательна.
-  const previousSecondaryJson = JSON.stringify(config.secondary ?? null)
-
   // Перед изменением сохраняем копию: настройки содержат адреса и пароли
   // приложений, и случайная перезапись не должна их терять.
   try {
@@ -1650,56 +1485,22 @@ async function saveSettings(ctx, payload) {
   // хранится в записи config.projects[<id>].pullOnly.
   const pullOnly = payload.pullOnly === true
 
-  // Бэкенд меняется только явно присланным значением: клиент не отправляет
-  // `backend`, если пользователь его не трогал (иначе сохранение формы
-  // молча переключало webdav/yandex на git).
-  if (['git', 'folder', 'yandex', 'webdav'].includes(payload.backend)) {
+  // Бэкенд: только git или папка облака. Старые yandex/webdav-конфиги
+  // считаются устаревшими и переводятся на git без обращения к сети.
+  if (['git', 'folder'].includes(payload.backend)) {
     config.backend = payload.backend
-  } else if (config.backend === undefined) {
+  } else if (config.backend !== 'folder') {
     config.backend = 'git'
   }
   if (config.backend === 'folder') {
     if (folder !== '') config.repoDir = folder
-  } else if (config.backend === 'yandex') {
-    // Для API-бэкенда локальный каталог — это кеш, а не git-зеркало.
-    const cacheDefault = join(home, 'dsh-sync', 'yandex-cache')
-    config.repoDir = folder !== '' && folder !== join(home, 'dsh-sync', 'repo') ? folder : cacheDefault
-    const token = typeof payload.yandexToken === 'string' ? payload.yandexToken.trim() : ''
-    if (token !== '') {
-      // OAuth-токен — секрет: только в хранилище секретов, plaintext-fallback
-      // для новых значений убран. Старые файлы читаются как раньше и мигрируют
-      // при первом доступном запуске сейфа.
-      const stored = await writeSecret(ctx, token, YANDEX_TOKEN_SECRET)
-      if (!stored) throw new Error(YANDEX_SECRET_STORE_REQUIRED)
-      delete config.yandexToken
-      config.yandexTokenStored = true
-    } else {
-      config.yandexTokenStored = config.yandexTokenStored === true
-        || (typeof config.yandexToken === 'string' && config.yandexToken !== '')
-    }
-    const yandexPath = typeof payload.yandexPath === 'string' ? payload.yandexPath.trim() : ''
-    if (yandexPath !== '') config.yandexPath = yandexPath
-  } else if (config.backend === 'webdav') {
-    const cacheDefault = join(home, 'dsh-sync', 'webdav-cache')
-    config.repoDir = folder !== '' && folder !== join(home, 'dsh-sync', 'repo') ? folder : cacheDefault
-    const login = typeof payload.webdavLogin === 'string' ? payload.webdavLogin.trim() : ''
-    if (login !== '') config.webdavLogin = login
-    const pass = typeof payload.webdavPassword === 'string' ? payload.webdavPassword.trim() : ''
-    if (pass !== '' && pass !== PLACEHOLDER) {
-      // Пароль в файл не пишем: только в хранилище секретов профиля.
-      // Если хранилища нет — понятная ошибка, а не plaintext-фолбэк.
-      const saved = await writeSecret(ctx, pass)
-      if (saved === false) throw new Error(SECRET_STORE_REQUIRED)
-      delete config.webdavPassword
-    } else {
-      delete config.webdavPassword
-    }
-    config.webdavPasswordStored = await hasSecret(ctx)
-    const wpath = typeof payload.webdavPath === 'string' ? payload.webdavPath.trim() : ''
-    if (wpath !== '') config.webdavPath = wpath
   } else if (remote !== '') {
     config.remote = remote
   }
+  // P3: резервный канал и Yandex-поля удалены; чистим их при сохранении.
+  delete config.secondary
+  for (const key of ['webdavLogin', 'webdavPassword', 'webdavPasswordStored', 'webdavPath', 'yandexPath', 'yandexToken', 'yandexTokenStored']) delete config[key]
+
   // Ветка git-репозитория: в карточке «Хранилище» рядом с адресом.
   if (typeof payload.branch === 'string' && payload.branch.trim() !== '') {
     config.branch = payload.branch.trim().replace(/\s+/g, '').slice(0, 120)
@@ -1732,79 +1533,6 @@ async function saveSettings(ctx, payload) {
   // и push её не использует.
   config.sync = { ...(config.sync ?? {}), autoPrune: typeof payload.autoPrune === 'boolean' ? payload.autoPrune : config.sync?.autoPrune === true }
 
-  // Резервное хранилище: туда дублируются сессии (без вложений).
-  if (typeof payload.secondaryBackend === 'string' && payload.secondaryBackend !== '') {
-    const kind = payload.secondaryBackend.trim()
-    if (kind === '' || kind === 'none') {
-      delete config.secondary
-    } else if (['git', 'folder', 'yandex', 'webdav'].includes(kind)) {
-      const previous = config.secondary
-      // При смене типа резерва кеш начинается заново: старые файлы чужого
-      // бэкенда в новом кеше только мешают прогрессу.
-      const switching = previous?.backend !== kind
-      const repoDir = switching || typeof previous?.repoDir !== 'string' || previous.repoDir === ''
-        ? join(home, 'dsh-sync', `replica-${kind}`)
-        : previous.repoDir
-      const secondary = { enabled: true, backend: kind, repoDir }
-      if (kind === 'git') {
-        secondary.remote = typeof payload.secondaryRemote === 'string' ? payload.secondaryRemote.trim() : previous?.remote
-      }
-      if (kind === 'folder') {
-        // Папка облачного клиента: рекомендуемый резерв «из коробки»
-        // (OneDrive, Яндекс.Диск, Syncthing). Путь обязателен и полный.
-        const requested = typeof payload.secondaryFolder === 'string' ? payload.secondaryFolder.trim() : ''
-        const folderDir = requested !== '' ? requested : (previous?.folderDir ?? '')
-        if (folderDir === '') {
-          throw new Error('Укажите папку облака для резервного канала — в неё будет дублироваться зеркало.')
-        }
-        if (!isAbsolute(folderDir)) {
-          throw new Error('Папка облака должна быть указана полным путём, например C:\\Users\\me\\OneDrive\\dsh-sync-backup.')
-        }
-        if (sameFolder(folderDir, config.repoDir)) {
-          throw new Error('Папка резерва совпадает с основным хранилищем — выберите отдельную папку.')
-        }
-        if (sameFolder(folderDir, repoDir)) {
-          // Папка облака = кеш: локальную копию выносим в служебный каталог.
-          secondary.repoDir = join(home, 'dsh-sync', `replica-${kind}`)
-        }
-        // Сменилась папка облака — нужен новый кеш: иначе старые файлы другого
-        // облака смешаются с новыми и сверка покажет ложные расхождения.
-        if (previous?.backend === 'folder' && (previous.folderDir ?? '') !== folderDir) {
-          const digest = createHash('sha256').update(folderDir.toLowerCase()).digest('hex').slice(0, 8)
-          secondary.repoDir = join(home, 'dsh-sync', `replica-folder-${digest}`)
-        }
-        secondary.folderDir = folderDir
-      }
-      if (kind === 'webdav') {
-        const login = typeof payload.secondaryLogin === 'string' ? payload.secondaryLogin.trim() : ''
-        const password = typeof payload.secondaryPassword === 'string' ? payload.secondaryPassword.trim() : ''
-        if (login !== '') secondary.webdavLogin = login
-        else if (previous?.webdavLogin) secondary.webdavLogin = previous.webdavLogin
-        if (password !== '' && password !== PLACEHOLDER) {
-          // Пароль резерва — только в хранилище секретов; plaintext-фолбэка нет.
-          const saved = await writeSecret(ctx, password, WEBDAV_SECONDARY_SECRET)
-          if (saved === false) throw new Error(SECRET_STORE_REQUIRED)
-          delete secondary.webdavPassword
-          secondary.passwordStored = true
-        } else {
-          secondary.passwordStored = await hasSecret(ctx, WEBDAV_SECONDARY_SECRET)
-            || (previous?.passwordStored === true && await hasSecret(ctx, WEBDAV_SECRET))
-        }
-        if (previous?.webdavPassword !== undefined && secondary.webdavPassword === undefined) {
-          // Старое значение из файла переносим в хранилище и убираем из файла.
-          // Хранилища нет — не перезаписываем файл с секретом молча.
-          const savedOld = await writeSecret(ctx, previous.webdavPassword, WEBDAV_SECONDARY_SECRET)
-          if (savedOld === false) throw new Error(SECRET_STORE_REQUIRED)
-          delete secondary.webdavPassword
-          secondary.passwordStored = true
-        }
-        secondary.webdavPath = typeof payload.secondaryPath === 'string' && payload.secondaryPath.trim() !== ''
-          ? payload.secondaryPath.trim()
-          : previous?.webdavPath ?? 'dsh-sync'
-      }
-      config.secondary = secondary
-    }
-  }
   if (typeof payload.useExternal === 'boolean') config.useExternal = payload.useExternal
   // Профильный слой: авто-применение по умолчанию выключено (ручной режим).
   if (typeof payload.autoApplyProfile === 'boolean') {
@@ -1826,11 +1554,6 @@ async function saveSettings(ctx, payload) {
   config.projects = projects
   validateProjects(config)
   await saveConfig(home, config)
-  // Резерв настроен заново или изменён — старый отчёт сверки больше не
-  // относится к делу: push в резерв снова требует «Сверить».
-  if (JSON.stringify(config.secondary ?? null) !== previousSecondaryJson) {
-    await resetSecondaryInitialization(home, 'настройки резервного канала изменились')
-  }
   // Настройки изменились — снапшот /state и /sessions устарел. Ответ маршрута
   // собирается напрямую (readState), а следующий опрос панели увидит новое.
   invalidateStateSnapshot()
@@ -1975,32 +1698,6 @@ async function runViaChild(action, extraEnv = {}, options = {}) {
   return record
 }
 
-/**
- * Что умеет резервный backend. `secondary-init`/`webdav` обещают единый
- * интерфейс, но старые конфигурации могут указать backend без метода: тогда
- * операцию не вызываем вслепую (H5), а объясняем и ставим в очередь (H6).
- */
-const SECONDARY_BACKEND_METHODS = {
-  folder: ['list', 'sync', 'commit'],
-  git: ['sync', 'commit'],
-  webdav: ['list', 'sync', 'commit', 'remove'],
-  yandex: ['list', 'sync', 'commit'],
-}
-
-function secondaryOperationSupported(config, operation) {
-  const secondary = config?.secondary
-  if (secondary === undefined || secondary === null || secondary.enabled === false) return { ok: true }
-  const backend = typeof secondary.backend === 'string' ? secondary.backend : ''
-  const methods = SECONDARY_BACKEND_METHODS[backend]
-  if (methods === undefined) {
-    return { ok: false, message: unsupportedBackendMessage(operation, `резерв «${backend || 'не задан'}»`) }
-  }
-  if (!methods.includes(operation)) {
-    return { ok: false, message: unsupportedBackendMessage(operation, `резерв «${backend}»`) }
-  }
-  return { ok: true }
-}
-
 /** Положить неудачную операцию в очередь, не ломая основной сценарий. */
 async function queueFailedOperation(home, { type, payload, error = '', errorKind = '' }) {
   try {
@@ -2034,62 +1731,10 @@ function backendLabel(backend, config) {
   return kind === '' ? 'хранилище' : `хранилище «${kind}»`
 }
 
-/**
- * Подставить пароль WebDAV и OAuth-токен Яндекс.Диска из хранилища секретов в
- * память настроек.
- *
- * В файле настроек секретов нет — они приходят из хранилища (старый профиль
- * мог оставить токен в файле: тогда он используется как есть). Значение
- * попадает только в объект config этого вызова (для host-пути) и в env
- * конкретного дочернего процесса (см. syncChildEnv); process.env host-процесса
- * не меняем. В `/state` секреты не отдаются — только флаги «есть/нет».
- */
-async function applySecret(ctx, config) {
-  const stored = await readSecret(ctx)
-  const storedSecondary = await readSecret(ctx, WEBDAV_SECONDARY_SECRET)
-  if (stored !== undefined) {
-    if (config.backend === 'webdav') config.webdavPassword = stored
-  }
-  if (storedSecondary !== undefined) {
-    if (config.secondary !== undefined) {
-      config.secondary = { ...config.secondary, webdavPassword: storedSecondary }
-    }
-  } else if (stored !== undefined && config.secondary?.backend === 'webdav' && config.secondary?.passwordStored !== false) {
-    // Старая версия хранила оба пароля в одном слоте (побеждал последний
-    // записанный). Копируем его резерву и дальше храним пароли раздельно.
-    config.secondary = { ...config.secondary, webdavPassword: stored, passwordStored: true }
-    await writeSecret(ctx, stored, WEBDAV_SECONDARY_SECRET)
-  }
-  // OAuth-токен Яндекс.Диска: сейф профиля важнее файла настроек.
-  const token = await readSecret(ctx, YANDEX_TOKEN_SECRET)
-  if (token !== undefined) {
-    config.yandexToken = token
-    config.yandexTokenStored = true
-  } else if (typeof config.yandexToken === 'string' && config.yandexToken.trim() !== '') {
-    config.yandexTokenStored = true
-  }
-  return config
-}
-
-/**
- * Секреты для env одного дочернего процесса синхронизации.
- *
- * Токен GitHub и пароль WebDAV нужны дочернему Node (git и облачные бэкенды
- * читают их из env), но в process.env host-процесса их быть не должно: иначе
- * секрет унаследуют все дочерние процессы, включая чужие плагины. Поэтому env
- * собирается точечно и передаётся в runViaChild/queueSecondaryPush.
- */
+/** Токен GitHub для дочернего процесса синхронизации. */
 export function syncChildEnv(config, githubToken) {
   const env = {}
   if (typeof githubToken === 'string' && githubToken !== '') env.GITHUB_TOKEN = githubToken
-  // Пароль один на хранилище секретов; основной WebDAV важнее резервного.
-  const webdavPassword = config?.backend === 'webdav' && typeof config?.webdavPassword === 'string'
-    ? config.webdavPassword
-    : typeof config?.secondary?.webdavPassword === 'string' ? config.secondary.webdavPassword : ''
-  if (webdavPassword !== '') env.DSH_SYNC_WEBDAV_PASSWORD = webdavPassword
-  // OAuth-токен Яндекс.Диска тоже живёт в сейфе: child читает настройки из
-  // файла, а секрета там нет — передаём точечно через env своего процесса.
-  if (typeof config?.yandexToken === 'string' && config.yandexToken !== '') env.YANDEX_DISK_TOKEN = config.yandexToken
   return env
 }
 
@@ -2112,53 +1757,6 @@ async function withHostGitToken(token, run) {
     if (hostTokenDepth === 0) setAuthToken('')
   }
 }
-
-/**
- * Один раз перенести секреты из файла настроек в хранилище секретов.
- *
- * Нужно для профилей, где пароль/токен ещё лежат открытым текстом: после
- * переноса файл перезаписывается без них.
- */
-async function migrateSecret(ctx) {
-  try {
-    const home = dshHome()
-    const configPath = join(home, 'dsh-sync.json')
-    if (!existsSync(configPath)) return
-    const config = await loadConfig(home)
-    const changed = { webdav: false, yandex: false }
-    if (typeof config.webdavPassword === 'string' && config.webdavPassword !== '') {
-      if ((await writeSecret(ctx, config.webdavPassword, WEBDAV_SECRET)) === false) return
-      changed.webdav = true
-    }
-    if (typeof config.secondary?.webdavPassword === 'string' && config.secondary.webdavPassword !== '') {
-      if ((await writeSecret(ctx, config.secondary.webdavPassword, WEBDAV_SECONDARY_SECRET)) === false) return
-      changed.webdav = true
-    }
-    // OAuth-токен Яндекс.Диска — тоже секрет: переносим в сейф, если он есть.
-    if (typeof config.yandexToken === 'string' && config.yandexToken.trim() !== '') {
-      if ((await writeSecret(ctx, config.yandexToken.trim(), YANDEX_TOKEN_SECRET)) === false) return
-      changed.yandex = true
-    }
-    if (config.webdavPassword !== undefined) {
-      delete config.webdavPassword
-      config.webdavPasswordStored = true
-    }
-    if (config.secondary?.webdavPassword !== undefined) {
-      const { webdavPassword, ...rest } = config.secondary
-      config.secondary = { ...rest, passwordStored: true }
-    }
-    if (changed.yandex) {
-      delete config.yandexToken
-      config.yandexTokenStored = true
-    }
-    if (!changed.webdav && !changed.yandex) return
-    await saveConfig(home, config)
-    console.log('[dsh-sync] секреты перенесены в хранилище секретов')
-  } catch (error) {
-    console.warn('[dsh-sync] не удалось перенести пароль:', error)
-  }
-}
-
 
 /** Предел общего журнала плагина: дальше одна ротация в `.1` (P2-наблюдаемость). */
 export const LOG_ROTATE_BYTES = 2 * 1024 * 1024
@@ -2198,7 +1796,7 @@ async function runSync(ctx, action, options = {}) {
 async function runSyncWithToken(ctx, action, options = {}, githubToken = '') {
   const home = dshHome()
   const confirmPrune = options?.confirmPrune === true
-  const config = await applySecret(ctx, await loadConfig(home))
+  const config = await loadConfig(home)
   const projectEntries = Object.keys(config.projects ?? {})
   if (projectEntries.length === 0) {
     return { ok: false, message: 'Сначала укажите проект в настройках плагина.' }
@@ -2299,19 +1897,6 @@ async function runSyncWithToken(ctx, action, options = {}, githubToken = '') {
         error: typeof viaChild.message === 'string' ? viaChild.message : '',
         errorKind: viaChild.errorKind ?? '',
       })
-    }
-    if (viaChild.ok === true && typeof viaChild.secondaryError === 'string' && viaChild.secondaryError !== '') {
-      const failure = classifyBackendFailure(viaChild.secondaryError, { operation: 'sync' })
-      viaChild.secondaryError = failure.message
-      if (failure.unsupported) {
-        viaChild.message = `${viaChild.message}; ${failure.message}`
-        await queueFailedOperation(home, {
-          type: 'push',
-          payload: { action: 'push', secondary: true },
-          error: failure.message,
-          errorKind: 'reserve',
-        })
-      }
     }
     if (viaChild.ok === true && !skippedTick) {
       // Объявления «локальная навсегда»: чужое устройство могло вернуть копию
@@ -2429,17 +2014,6 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
       }
     }
     if (action !== 'pull') {
-      // H5: резерв не умеет операцию — не зовём метод, объясняем и в очередь.
-      const secondaryCheck = secondaryOperationSupported(config, 'sync')
-      if (secondaryCheck.ok !== true) {
-        messages.push(secondaryCheck.message)
-        await queueFailedOperation(home, {
-          type: 'push',
-          payload: { action: 'push', secondary: true },
-          error: secondaryCheck.message,
-          errorKind: 'reserve',
-        })
-      }
       // Отправляем сессии основного (writable) проекта; pullOnly-проекты push
       // пропускает внутри движка (pushProjects в lib/sync.mjs).
       const entry = primaryProjectEntry(config)?.[1]
@@ -2469,22 +2043,6 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
       if (result.push.workspace !== undefined) messages.push(`рабочие пространства: ${result.push.workspace.workspaces ?? 0}`)
       if (result.push.requireConfirmation !== undefined) {
         messages.push(`удаление ${result.push.skippedDeletions?.removed ?? result.push.requireConfirmation.removed} сессий ждёт подтверждения — ничего не удалено`)
-      }
-      if (result.push.secondary !== undefined) messages.push(`резерв (${config.secondary?.backend ?? 'дубль'}): отправлено ${result.push.secondary.pushed}`)
-      if (result.push.secondaryBlocked !== undefined) messages.push(result.push.secondaryBlocked.message)
-      if (result.push.secondaryError !== undefined) {
-        // H5: сырое «remote.sync is not a function» до панели не доводим.
-        const failure = classifyBackendFailure(result.push.secondaryError, { operation: 'sync' })
-        result.push.secondaryError = failure.message
-        messages.push(`резерв недоступен: ${failure.message}`)
-        if (failure.unsupported) {
-          await queueFailedOperation(home, {
-            type: 'push',
-            payload: { action: 'push', secondary: true },
-            error: failure.message,
-            errorKind: 'reserve',
-          })
-        }
       }
       if (result.push.warning) messages.push(result.push.warning)
     }
@@ -2610,11 +2168,6 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
     skippedDeletions: result.push?.skippedDeletions,
     requireConfirmation: result.push?.requireConfirmation,
     guarded: (result.push?.guarded ?? []).length,
-    secondaryBlocked: result.push?.secondaryBlocked,
-    secondaryError: result.push?.secondaryError,
-    secondary: result.push?.secondary === undefined
-      ? null
-      : { pushed: result.push.secondary.pushed, committed: result.push.secondary.committed === true },
     pull: result.pull
       ? { imported: result.pull.imported, updated: result.pull.updated, conflicts: result.pull.conflicts, attachments: result.pull.attachments?.restored ?? 0, skippedLocal: skipped.pullSkippedLocal, duplicatesSkipped }
       : null,
@@ -2721,7 +2274,7 @@ async function runPlan(ctx) {
 
 async function runPlanWithToken(ctx, githubToken = '') {
   const home = dshHome()
-  const config = await applySecret(ctx, await loadConfig(home))
+  const config = await loadConfig(home)
   if (Object.keys(config.projects ?? {}).length === 0) {
     return { ok: false, action: 'plan', message: 'Сначала укажите проект в настройках плагина.' }
   }
@@ -2786,7 +2339,7 @@ async function runPruneWithToken(ctx, payload = {}, githubToken = '') {
       message: 'удаление из зеркала выполняется только с подтверждением: нажмите «Применить удаления» и подтвердите',
     }
   }
-  const config = await applySecret(ctx, await loadConfig(home))
+  const config = await loadConfig(home)
   if (Object.keys(config.projects ?? {}).length === 0) {
     return { ok: false, action: 'prune', message: 'Сначала укажите проект в настройках плагина.' }
   }
@@ -2836,13 +2389,6 @@ async function runPruneWithToken(ctx, payload = {}, githubToken = '') {
       }
     }
     const summary = outcome
-    if (summary?.layers?.secondary?.status === 'queued') {
-      try {
-        await queueSecondarySync(home, config)
-      } catch (error) {
-        console.warn('[dsh-sync] не удалось поставить резерв в очередь после prune:', error)
-      }
-    }
     const record = {
       ok: true,
       at: new Date().toISOString(),
@@ -2929,32 +2475,6 @@ async function runViaExternal(external, action) {
     }
     await writeLastRun(record)
     return record
-  }
-}
-
-/** Готовность резервной копии; считается не чаще раза в 10 секунд. */
-let backupProgressCache = { at: 0, key: '', value: undefined }
-
-async function readBackupProgress(config) {
-  const secondary = config?.secondary
-  if (secondary === undefined || secondary === null || secondary.enabled === false) return undefined
-  const repoDir = secondary.repoDir
-  if (typeof repoDir !== 'string' || repoDir === '') return undefined
-
-  const key = `${repoDir}:${secondary.backend}`
-  if (backupProgressCache.value !== undefined && backupProgressCache.key === key && Date.now() - backupProgressCache.at < 10_000) {
-    return backupProgressCache.value
-  }
-  try {
-    // Для папки облака крупные сессии тоже доезжают: локальное копирование
-    // не ограничено «полутора мегабайтами» WebDAV.
-    const value = await backupProgress(repoDir, {
-      maxFileBytes: secondary.backend === 'folder' ? Number.POSITIVE_INFINITY : Number(secondary.maxFileBytes ?? 1_500_000),
-    })
-    backupProgressCache = { at: Date.now(), key, value }
-    return value
-  } catch {
-    return backupProgressCache.value
   }
 }
 
@@ -5389,7 +4909,7 @@ async function canonicalizeRestoredCopy({ home, config, item, canonical }) {
  */
 async function runDuplicatesScan(ctx, payload = {}) {
   const home = dshHome()
-  const config = await applySecret(ctx, await loadConfig(home))
+  const config = await loadConfig(home)
   if (Object.keys(config.projects ?? {}).length === 0) {
     return { ok: false, action: 'duplicates', message: 'Сначала укажите проект в настройках плагина.' }
   }
@@ -5418,7 +4938,7 @@ async function runDuplicatesQuarantine(ctx, payload = {}) {
 
 /** Тело `runDuplicatesQuarantine` под уже взятым локом зеркала. */
 async function runDuplicatesQuarantineUnlocked(ctx, payload = {}, home = dshHome()) {
-  const config = await applySecret(ctx, await loadConfig(home))
+  const config = await loadConfig(home)
   if (Object.keys(config.projects ?? {}).length === 0) {
     return { status: 400, body: { ok: false, action: 'duplicates', message: 'Сначала укажите проект в настройках плагина.' } }
   }
@@ -5541,7 +5061,7 @@ async function runDuplicatesQuarantineUnlocked(ctx, payload = {}, home = dshHome
  */
 async function runDeleteEverywhereAction(ctx, payload = {}) {
   const home = dshHome()
-  const config = await applySecret(ctx, await loadConfig(home))
+  const config = await loadConfig(home)
   const ids = normalizeIdList(payload.ids !== undefined ? payload.ids : payload.sessionId)
   if (ids.length === 0) {
     return {
@@ -5580,8 +5100,7 @@ async function runDeleteEverywhereAction(ctx, payload = {}) {
     skipLocal: payload.includeLocal !== true,
     // Сетевой резерв не держит панельное удаление: слой «в фоне», синхронизацию
     // резерва запускает отдельный процесс ниже.
-    backgroundSecondary: true,
-    writeTombstones: payload.writeTombstones === true,
+      writeTombstones: payload.writeTombstones === true,
     syncMirror: payload.syncMirror === true,
     // attachmentCandidates из HTTP игнорируются: только серверный скан логов.
     deviceId: config.deviceId,
@@ -5590,54 +5109,11 @@ async function runDeleteEverywhereAction(ctx, payload = {}) {
     allowUnique: payload.allowUnique === true,
     ...(typeof payload.project === 'string' && payload.project.trim() !== '' ? { project: payload.project.trim() } : {}),
   })
-  if (report?.layers?.secondary?.status === 'queued') {
-    try {
-      const queued = await queueSecondarySync(home, config)
-      if (queued === false) console.warn('[dsh-sync] резерв не поставлен в очередь после удаления: нет настроек/уже идёт')
-    } catch (error) {
-      console.warn('[dsh-sync] не удалось поставить резерв в очередь после удаления:', error)
-    }
-  }
   if (report.busy === true) return { status: 409, body: mirrorBusyBody(report, { action: 'delete-everywhere' }) }
   if (report.code === 'confirm-required' || report.code === 'delete/plan-invalid' || report.code === 'delete/local-only-disabled' || report.code === 'delete/session-locked' || report.code === 'ledger/corrupt' || report.code === 'mirror/busy' || report.code === 'delete/unique-branch' || report.code === 'delete/archive-failed') {
     return { status: report.status ?? 409, body: report }
   }
   return { status: 200, body: report }
-}
-
-/**
- * Задача 48 (D6): чистка лишних каталогов резервного канала — id, которых нет
- * в зеркале или которые в зеркале уже помечены удалёнными.
- *
- * @returns {{ status: number, body: object }} готовый ответ маршрута
- */
-async function runSecondaryPruneAction(ctx, payload = {}) {
-  const home = dshHome()
-  const config = await applySecret(ctx, await loadConfig(home))
-  if (payload.confirm !== true) {
-    const plan = await collectSecondaryPrunePlan({ home, config })
-    return {
-      status: 200,
-      body: {
-        ...plan,
-        dryRun: true,
-        readOnly: true,
-        message: 'проверка: ничего не изменено — это план, а не действие',
-      },
-    }
-  }
-  const report = await applySecondaryPrune({
-    home,
-    config,
-    confirm: true,
-    deviceId: config.deviceId,
-    allowOnlyCopy: payload.allowOnlyCopy === true,
-  })
-  if (report.busy === true) return { status: 409, body: mirrorBusyBody(report, { action: 'secondary-prune' }) }
-  if (report.code === 'confirm-required' || report.code === 'only-replica-required' || report.code === 'prune/blocked') {
-    return { status: 409, body: report }
-  }
-  return { status: report.ok === true ? 200 : 500, body: report }
 }
 
 /**
@@ -6379,12 +5855,6 @@ export async function flushOutboxCycle(ctx, options = {}) {
     const config = await loadConfig(home)
     const handlers = {
       push: async (operation) => {
-        // H5: резерв без метода не зовём — сообщаем и оставляем в очереди.
-        // Проверяем только операции про резерв: обычный push идёт в зеркало.
-        if (operation?.payload?.secondary === true) {
-          const secondaryCheck = secondaryOperationSupported(config, 'sync')
-          if (secondaryCheck.ok !== true) return { ok: false, message: secondaryCheck.message }
-        }
         const record = await runSync(ctx, 'push')
         return { ok: record?.ok === true, message: typeof record?.message === 'string' ? record.message : '' }
       },
@@ -6727,7 +6197,6 @@ function stateSnapshotFiles(home, config) {
     join(home, 'dsh-sync', MODES_FILE),
     join(home, 'dsh-sync', LOCAL_ONLY_FILE),
     join(home, 'dsh-sync', STATE_FILE),
-    join(home, 'dsh-sync', SECONDARY_STATUS_FILE),
     // Центр конфликтов: разрешение обновляет inbox — панель должна увидеть это
     // без ожидания TTL снапшота.
     join(home, 'dsh-sync', CONFLICTS_FILE),
@@ -6787,7 +6256,6 @@ export function stateSnapshotStats() {
 }
 
 export function apply(ctx) {
-  void migrateSecret(ctx)
 
   void noteInstalledVersion().then((from) => {
     updatedFromVersion = from
@@ -7093,7 +6561,6 @@ route('state', STATE_PATH, async () => {
         local: { status: apply ? 'done' : 'pending', count: Number(result.removed) || 0 },
         mirror: { status: 'skipped' },
         primary: { status: 'skipped' },
-        secondary: { status: 'skipped' },
         attachments: { status: 'skipped' },
         history: { status: 'skipped' },
       }
@@ -7163,307 +6630,6 @@ route('state', STATE_PATH, async () => {
       return json(await saveSettings(ctx, await body(request)))
     } catch (error) {
       return json({ ok: false, message: error instanceof Error ? error.message : String(error) }, 500)
-    }
-  })
-
-// Фоновая полная сверка резерва. Задача живёт в Host после ответа маршрута;
-// её состояние пишется в secondary-init-job.json. Если DSH перезапустился
-// во время сверки, startup-хук ниже поднимет её заново — уже скачанное и
-// `.part` подхватятся бэкендом.
-let secondaryInitJobPromise = null
-
-async function runSecondaryInitBackground({ home, config, secondary, dshVersion, auto = false }) {
-const signature = secondarySignature(secondary)
-const startedAt = new Date().toISOString()
-await writeSecondaryInitJob(home, {
-status: 'running',
-backend: secondary.backend,
-signature,
-startedAt,
-auto,
-progress: null,
-finishedAt: null,
-code: null,
-message: 'полная сверка резерва идёт',
-})
-let lastProgressWrite = 0
-const job = (async () => {
-let result
-try {
-result = await initializeSecondaryChannel({
-home,
-config,
-secondary,
-dshVersion,
-onProgress: (progress) => {
-const now = Date.now()
-if (now - lastProgressWrite < 2_000) return
-lastProgressWrite = now
-void writeSecondaryInitJob(home, { progress, phase: progress?.phase })
-},
-})
-} catch (error) {
-result = {
-ok: false,
-initialized: false,
-backend: secondary.backend,
-code: 'secondary/failed',
-message: `полная сверка резерва не удалась: ${error instanceof Error ? error.message : String(error)}`,
-}
-}
-if (result?.initializing === true || result?.code === 'secondary/busy') return result
-const status = result?.ok === true ? 'done' : result?.cancelled === true ? 'cancelled' : 'failed'
-if (result?.ok === true) {
-// Принятые из облака сессии привязываем к рабочим пространствам — так же,
-// как после обычного приёма.
-try {
-const attached = await attachAllProjects(ctx, config)
-if (attached > 0) result.attached = attached
-} catch {
-// привязка — вспомогательный шаг
-}
-try {
-const queued = await applyWorkspacePending(ctx, config)
-if (queued > 0) result.workspaceAttached = queued
-} catch {
-// привязка из зеркала — вспомогательный шаг
-}
-invalidateSessionStates()
-}
-await writeSecondaryInitJob(home, {
-status,
-backend: secondary.backend,
-signature,
-startedAt,
-finishedAt: new Date().toISOString(),
-auto,
-code: result?.code,
-message: result?.message,
-progress: result?.progress ?? null,
-})
-return result
-})()
-secondaryInitJobPromise = job
-void job.finally(() => {
-if (secondaryInitJobPromise === job) secondaryInitJobPromise = null
-})
-return job
-}
-
-/** Запустить фоновую сверку и вернуть итог, если она успела завершиться. */
-async function startSecondaryInitBackground({ home, config, secondary, dshVersion, auto = false }) {
-if (secondaryInitJobPromise !== null) {
-return {
-ok: false,
-initializing: true,
-code: 'secondary/busy',
-backend: secondary.backend,
-message: 'полная сверка резерва уже идёт — дождитесь завершения или нажмите «Отменить»',
-hint: 'Прогресс виден в карточке «Резервный канал».',
-}
-}
-const job = runSecondaryInitBackground({ home, config, secondary, dshVersion, auto })
-let timer
-const timeout = new Promise((resolve) => {
-timer = setTimeout(() => resolve({ pending: true }), 1_500)
-timer.unref?.()
-})
-const outcome = await Promise.race([
-job.then((result) => ({ pending: false, result }), (error) => ({ pending: false, result: { ok: false, code: 'secondary/failed', message: String(error) } })),
-timeout,
-])
-if (timer !== undefined) clearTimeout(timer)
-if (outcome.pending !== true) return outcome.result ?? { ok: false, code: 'secondary/failed', message: 'сверка завершилась без результата' }
-return {
-ok: true,
-running: true,
-code: 'secondary/starting',
-backend: secondary.backend,
-message: 'полная сверка резерва запущена в фоне — можно закрыть страницу; после перезапуска DSH она продолжится',
-}
-}
-
-/** Продолжить прерванную полную сверку после запуска DSH. */
-async function resumeSecondaryInitBackground() {
-try {
-const home = dshHome()
-const job = await readSecondaryInitJob(home)
-if (job?.status !== 'running') return
-const config = await applySecret(ctx, await loadConfig(home))
-const secondary = secondaryConfig(config)
-if (secondary === undefined) {
-await writeSecondaryInitJob(home, { status: 'stale', message: 'резервный канал выключен — фоновая сверка снята' })
-return
-}
-const state = await readSecondaryState(home)
-if (state?.initialized === true) {
-await writeSecondaryInitJob(home, { status: 'done', finishedAt: new Date().toISOString() })
-return
-}
-if (job.signature !== secondarySignature(secondary)) {
-await writeSecondaryInitJob(home, { status: 'stale', message: 'настройки резерва изменились — фоновая сверка снята' })
-return
-}
-if (secondaryInitJobPromise !== null) return
-await startSecondaryInitBackground({
-home,
-config,
-secondary,
-dshVersion: await hostDshVersion(),
-auto: true,
-})
-} catch {
-// фоновое возобновление не должно ронять загрузку плагина
-}
-}
-
-route('secondary-init', SECONDARY_INIT_PATH, async () => {
-try {
-const home = dshHome()
-// Пароль WebDAV резерва хранится в сейфе профиля, а не в настройках:
-// подставляем его перед созданием бэкенда.
-const config = await applySecret(ctx, await loadConfig(home))
-const secondary = secondaryConfig(config)
-if (secondary === undefined) {
-return json({
-ok: false,
-code: 'secondary/not-configured',
-backend: 'none',
-message: 'резервный канал не настроен',
-})
-}
-const result = await startSecondaryInitBackground({
-home,
-config,
-secondary,
-dshVersion: await hostDshVersion(),
-})
-return json({ ...result, hint: typeof result.hint === 'string' && result.hint !== '' ? result.hint : reserveHint(result) })
-} catch (error) {
-const described = classifyReserveError(error, {})
-const failed = {
-ok: false,
-code: described.code,
-backend: 'unknown',
-file: described.file,
-message: `полная сверка резерва не удалась: ${described.message}`,
-hint: described.hint,
-}
-return json(failed, 500)
-}
-})
-
-  // Прогресс полной сверки резерва: GET — для полосы прогресса в карточке.
-  // Во время работы отвечает из памяти процесса: основную синхронизацию не
-  // ждёт и не блокирует.
-  route('secondary-init-status', SECONDARY_INIT_STATUS_PATH, async () => {
-    try {
-      const home = dshHome()
-      let config = { projects: {} }
-      try {
-        config = await loadConfig(home)
-      } catch {
-        // статус можно отдать и без настроек
-      }
-      const secondary = secondaryConfig(config)
-      const status = await readSecondaryInitStatus({ home, secondary })
-      return json({
-        ...status,
-        backend: status.backend ?? secondary?.backend ?? 'none',
-        at: status.at ?? new Date().toISOString(),
-      })
-    } catch (error) {
-      return json({
-        ok: false,
-        state: 'error',
-        label: 'ошибка',
-        running: false,
-        progress: null,
-        code: 'secondary/status-failed',
-        message: `статус резерва не прочитан: ${error instanceof Error ? error.message : String(error)}`,
-        hint: 'Обновите страницу и повторите; если не помогает — перезапустите DSH.',
-      }, 500)
-    }
-  }, ['GET'])
-
-  // Отмена полной сверки резерва: кнопка «Отменить» рядом с полосой прогресса.
-  // Останавливает скачивание; уже скачанные файлы и `.part` остаются — следующий
-  // запуск продолжит с места остановки.
-  route('secondary-init-cancel', SECONDARY_INIT_CANCEL_PATH, async () => {
-    const result = cancelSecondaryInit('кнопка «Отменить»')
-    const snapshot = secondaryInitSnapshot()
-    return json({
-      ...result,
-      running: snapshot.running === true,
-      cancelRequested: snapshot.cancelRequested === true,
-      progress: snapshot.progress,
-    })
-  })
-
-  // «Сверить» резервного канала — лёгкая сверка (U3): PROPFIND корня и чтение
-  // profile/manifest.json, без скачивания логов и блобов. Таймаут 10–30 с
-  // задаёт бэкенд (`lightProbeTimeoutMs`, по умолчанию 20 с). Ничего не
-  // принимает и не отправляет: только показывает расхождения и пишет статус.
-  route('secondary-probe', SECONDARY_PROBE_PATH, async () => {
-    try {
-      const home = dshHome()
-      // Логин/пароль резерва: пароль приложения лежит в сейфе профиля —
-      // applySecret кладёт его в окружение, откуда его берёт WebDAV-бэкенд.
-      const config = await applySecret(ctx, await loadConfig(home))
-      const secondary = secondaryConfig(config)
-      if (secondary === undefined) {
-        const notConfigured = {
-          ok: false,
-          code: 'secondary/not-configured',
-          backend: 'none',
-          skipped: false,
-          local: { count: 0, ids: [] },
-          cloud: { count: 0, ids: [] },
-          onlyLocal: 0,
-          onlyCloud: 0,
-          differ: 0,
-          message: 'резервный канал не настроен',
-          at: new Date().toISOString(),
-        }
-        return json({ ...notConfigured, hint: reserveHint(notConfigured) })
-      }
-      const result = await probeSecondaryChannel({ home, config, secondary })
-      const compare = {
-        ok: result?.ok === true,
-        code: result?.code ?? 'reserve/ok',
-        backend: result?.backend ?? secondary.backend,
-        skipped: result?.skipped === true,
-        local: {
-          count: Number(result?.local?.count ?? 0),
-          ids: Array.isArray(result?.local?.ids) ? result.local.ids : [],
-        },
-        cloud: {
-          count: Number(result?.cloud?.count ?? 0),
-          ids: Array.isArray(result?.cloud?.ids) ? result.cloud.ids : [],
-        },
-        onlyLocal: Number(result?.onlyLocal ?? 0),
-        onlyCloud: Number(result?.onlyCloud ?? 0),
-        differ: Number(result?.differ ?? 0),
-        timeoutMs: Number(result?.timeoutMs ?? 0),
-        durationMs: Number(result?.durationMs ?? 0),
-        manifest: result?.manifest,
-        message: typeof result?.message === 'string' ? result.message : '',
-        at: new Date().toISOString(),
-      }
-      compare.hint = reserveHint(compare)
-      return json(compare)
-    } catch (error) {
-      const failed = {
-        ok: false,
-        code: 'secondary/probe-failed',
-        message: `лёгкая сверка резерва не удалась: ${error instanceof Error ? error.message : String(error)}`,
-        local: { count: 0, ids: [] },
-        cloud: { count: 0, ids: [] },
-        onlyLocal: 0,
-        onlyCloud: 0,
-        differ: 0,
-      }
-      return json({ ...failed, hint: reserveHint(failed) }, 500)
     }
   })
 
@@ -7803,17 +6969,6 @@ return json(failed, 500)
     }
   })
 
-  // Задача 48 (D6): чистка резерва — каталоги, которых нет в зеркале или
-  // которые в зеркале уже удалены. Без confirm:true — план с байтами.
-  route('secondary-prune', SECONDARY_PRUNE_PATH, async (request) => {
-    try {
-      const result = await runSecondaryPruneAction(ctx, await body(request))
-      return json(result.body, result.status)
-    } catch (error) {
-      return json({ ok: false, action: 'secondary-prune', message: error instanceof Error ? error.message : String(error) }, 500)
-    }
-  })
-
   // Режим «локальная / облачная»: одна сессия или группа (массово).
   // payload.workspaceId — умолчание рабочего пространства для новых сессий.
   // «Локальная» = локальная навсегда: объявление в зеркале, карантин копии,
@@ -8031,35 +7186,6 @@ return json(failed, 500)
     }
   })
 
-  route('yandex-check', YANDEX_CHECK_PATH, async (request) => {
-    try {
-      const payload = await body(request)
-      // Секреты из хранилища: проверка доступа должна работать и тогда, когда
-      // пароль/токен сохранены в сейфе, а в форме пустые поля.
-      const config = await applySecret(ctx, await loadConfig(dshHome()))
-      const token = typeof payload.yandexToken === 'string' && payload.yandexToken.trim() !== ''
-        ? payload.yandexToken.trim()
-        : config.yandexToken
-      const backend = payload.backend === 'webdav' ? 'webdav' : 'yandex'
-      const result = backend === 'webdav'
-        ? await probeWebdav({
-            repoDir: config.repoDir,
-            webdavLogin: typeof payload.webdavLogin === 'string' && payload.webdavLogin.trim() !== '' ? payload.webdavLogin.trim() : config.webdavLogin,
-            webdavPassword: typeof payload.webdavPassword === 'string' && payload.webdavPassword.trim() !== '' ? payload.webdavPassword.trim() : config.webdavPassword,
-            webdavPath: typeof payload.webdavPath === 'string' && payload.webdavPath.trim() !== '' ? payload.webdavPath.trim() : config.webdavPath,
-          })
-        : await probeYandex({
-        backend: 'yandex',
-        repoDir: config.repoDir,
-        yandexToken: token,
-        yandexPath: typeof payload.yandexPath === 'string' && payload.yandexPath.trim() !== '' ? payload.yandexPath.trim() : config.yandexPath,
-      })
-      return json(result)
-    } catch (error) {
-      return json({ ok: false, message: error instanceof Error ? error.message : String(error) }, 500)
-    }
-  })
-
   route('ack-update', ACK_UPDATE_PATH, async () => {
     await clearPendingUpdate()
     return json({ ok: true })
@@ -8181,7 +7307,6 @@ return json(failed, 500)
 
 startAutomation(ctx)
 startUpdateWatch(ctx)
-setTimeout(() => { void resumeSecondaryInitBackground() }, 2_000).unref?.()
 void writeStatus({ applied: true, pid: process.pid, failures })
 }
 

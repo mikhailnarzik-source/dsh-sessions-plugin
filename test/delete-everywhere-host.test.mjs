@@ -17,6 +17,7 @@ import { zstdCompressSync } from 'node:zlib'
 import { defaultConfig, saveConfig } from '../lib/config.mjs'
 import { LOG_NAME, listLocalSessions, localSessionDir } from '../lib/store.mjs'
 import { readTombstones } from '../lib/tombstones.mjs'
+import { declareLocalOnly, isDeclaredLocalOnly, readLocalOnly, writeLocalOnly } from '../lib/session-modes.mjs'
 
 const HASH = 'e'.repeat(64)
 
@@ -188,33 +189,6 @@ async function mountDeleteRoutes({ withExpenses = false, group = false, secondar
   }
 }
 
-test('кнопка «удалить»: локально + зеркало + _deleted + резерв + вложения, отчёт и git-warning', async () => {
-  const env = await mountDeleteRoutes()
-  try {
-    const deleted = await env.call('/api/session-delete/delete', { sessionId: env.parentId, confirm: 'delete' })
-    assert.equal(deleted.status, 200, JSON.stringify(deleted.body))
-    assert.equal(deleted.body.ok, true)
-    assert.equal(deleted.body.markedInMirror, true, 'метка удаления записана')
-    assert.equal(existsSync(env.localParentDir), false, 'локальная сессия удалена')
-    assert.equal(existsSync(env.mirrorParent), false, 'рабочая копия зеркала удалена')
-    assert.equal(existsSync(env.mirrorParentDeleted), false, 'карантинная версия _deleted удалена')
-    assert.equal(existsSync(env.replicaParent), false, 'копия резерва удалена')
-    assert.equal(existsSync(env.localAttachment), false, 'вложение без оставшихся ссылок удалено')
-    assert.equal(existsSync(env.mirrorAttachment), false, 'зеркальное вложение удалено')
-    assert.ok(deleted.body.purge !== undefined)
-    assert.equal(deleted.body.purge.ok, true)
-    assert.ok(deleted.body.purge.removed >= 4, `удалены копии (${deleted.body.purge.removed})`)
-    assert.ok(deleted.body.purgedBytes > 0)
-    assert.match(String(deleted.body.gitWarning), /история коммитов/)
-    assert.equal(deleted.body.git.rewritten, false)
-    // dsh-expenses: маршрута нет — это не ошибка удаления.
-    assert.equal(deleted.body.expenses.ok, false)
-    assert.equal(deleted.body.expenses.skipped, 'connection-missing')
-  } finally {
-    await env.cleanup()
-  }
-})
-
 test('кнопка «удалить»: dsh-expenses получает ids, но чужой файл не трогается', async () => {
   const env = await mountDeleteRoutes({ withExpenses: true })
   try {
@@ -229,6 +203,25 @@ test('кнопка «удалить»: dsh-expenses получает ids, но �
     // Своя история — журнал sessions; чужой sessions.json не создаём и не правим.
     const expensesFile = join(env.home, 'dsh-expenses', 'sessions.json')
     assert.equal(existsSync(expensesFile), false, 'чужая база расходов не создаётся')
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('local-only: удаление завершается done без ложного partial и снимает объявление', async () => {
+  const env = await mountDeleteRoutes()
+  try {
+    const dir = join(env.home, 'dsh-sync')
+    const data = await readLocalOnly(dir)
+    declareLocalOnly(data, env.parentId, { declaredBy: 'device-host' })
+    await writeLocalOnly(dir, data)
+    const deleted = await env.call('/api/session-delete/delete', { sessionId: env.parentId, confirm: 'delete' })
+    assert.equal(deleted.status, 200)
+    assert.equal(deleted.body.ok, true, JSON.stringify(deleted.body).slice(0, 500))
+    assert.equal(deleted.body.overall, 'done')
+    assert.notEqual(deleted.body.code, 'delete/partial')
+    const after = await readLocalOnly(dir)
+    assert.equal(isDeclaredLocalOnly(after, env.parentId), false, 'объявление local-only снято')
   } finally {
     await env.cleanup()
   }
@@ -294,48 +287,6 @@ test('кнопка «удалить»: при занятом зеркале — 
   }
 })
 
-test('409-регресс: недоступный резерв — 200 partial с message/слоями, повтор идемпотентен', async () => {
-  const previousPassword = process.env.DSH_SYNC_WEBDAV_PASSWORD
-  delete process.env.DSH_SYNC_WEBDAV_PASSWORD
-  const env = await mountDeleteRoutes({ secondaryBackend: 'webdav' })
-  try {
-    const first = await env.call('/api/session-delete/delete', { sessionId: env.parentId, confirm: 'delete' })
-    // Локально, зеркало и primary удалены; недоступный резерв — не голый 409:
-    // ответ — отчёт со слоями, понятным сообщением и кодом.
-    assert.equal(first.status, 200, JSON.stringify(first.body))
-    assert.equal(first.body.ok, false, 'не всё удалено подтверждено — честный ok:false')
-    assert.equal(first.body.overall, 'partial')
-    assert.equal(first.body.code, 'delete/partial')
-    // Локально сессию удаляет host до движка, поэтому слой local — skipped.
-    assert.equal(first.body.layers.local.status, 'skipped')
-    assert.equal(first.body.layers.mirror.status, 'done')
-    assert.equal(first.body.layers.primary.status, 'done')
-    assert.equal(first.body.layers.secondary.status, 'failed')
-    assert.match(String(first.body.layers.secondary.error), /логин и пароль|пароль приложения/i)
-    assert.match(String(first.body.message), /не завершено/i)
-    assert.match(String(first.body.message), /Резервный канал/)
-    assert.equal(existsSync(env.localParentDir), false, 'локальная сессия удалена')
-    assert.equal(existsSync(env.mirrorParent), false, 'копия зеркала удалена')
-    assert.equal(existsSync(env.replicaParent), false, 'кеш резерва очищен')
-
-    // Повтор после локального удаления: сессии уже нет в stat, но она есть в
-    // ledger удаления — очистка продолжается без session/not-found.
-    const retry = await env.call('/api/session-delete/delete', { sessionId: env.parentId, confirm: 'delete' })
-    assert.equal(retry.status, 200, JSON.stringify(retry.body))
-    assert.equal(retry.body.code, 'delete/partial')
-    assert.equal(retry.body.overall, 'partial')
-    assert.equal(retry.body.alreadyDeleted, true, 'повтор узнан по ledger')
-    assert.ok(retry.body.deletedIds.includes(env.parentId), 'id остаётся в отчёте')
-    assert.deepEqual(retry.body.failures, [], 'session/not-found больше не ошибка для ledger-записи')
-    assert.equal(retry.body.layers.secondary.status, 'failed')
-    assert.match(String(retry.body.message), /уже удалена/i)
-  } finally {
-    if (previousPassword === undefined) delete process.env.DSH_SYNC_WEBDAV_PASSWORD
-    else process.env.DSH_SYNC_WEBDAV_PASSWORD = previousPassword
-    await env.cleanup()
-  }
-})
-
 test('удаление: неизвестная сессия без ledger — понятный 409 session/not-found', async () => {
   const env = await mountDeleteRoutes()
   try {
@@ -346,106 +297,6 @@ test('удаление: неизвестная сессия без ledger — п
     assert.equal(deleted.body.code, 'session/not-found')
     assert.ok(typeof deleted.body.message === 'string' && deleted.body.message !== '', 'message не пустой')
   } finally {
-    await env.cleanup()
-  }
-})
-
-test('удаление: секрет WebDAV/Яндекс.Диска берётся из credential-сервиса, а не из файла настроек', async () => {
-  const { applyDeleteSecrets } = await import('../delete/index.js')
-  const seen = []
-  const ctx = {
-    get: (name) => name === 'credentials'
-      ? { resolve: async (key) => { seen.push(key); return { value: key === 'DSH_SYNC_WEBDAV_PASSWORD' ? 'app-password' : 'oauth-token' } } }
-      : undefined,
-  }
-  const config = {
-    backend: 'folder',
-    secondary: { enabled: true, backend: 'webdav', webdavLogin: 'user', passwordStored: true },
-  }
-  const applied = await applyDeleteSecrets(ctx, config)
-  assert.equal(applied.secondary.webdavPassword, 'app-password', 'пароль резерва подставлен')
-  assert.equal(applied.yandexToken, 'oauth-token', 'OAuth-токен Яндекс.Диска подставлен')
-  assert.equal(applied.secondary.webdavLogin, 'user')
-  assert.ok(seen.includes('DSH_SYNC_WEBDAV_PASSWORD') && seen.includes('DSH_SYNC_YANDEX_TOKEN'))
-  // Без credential-сервиса конфиг не меняется и не падает.
-  const bare = { backend: 'folder', secondary: { enabled: true, backend: 'webdav', webdavLogin: 'user' } }
-  const unchanged = await applyDeleteSecrets({ get: () => undefined }, bare)
-  assert.deepEqual(unchanged, bare)
-})
-
-async function waitForRun(env, jobId, limit = 400) {
-  let last
-  for (let index = 0; index < limit; index += 1) {
-    last = await env.call('/api/session-delete/status', { jobId })
-    if (last.body.status === 'done') return last
-    await new Promise((resolve) => setTimeout(resolve, 25))
-  }
-  throw new Error(`фоновая задача ${jobId} не завершилась: ${JSON.stringify(last?.body)}`)
-}
-
-test('фон: POST сразу отвечает 202, статус доводит до done с результатом и слоями', async () => {
-  const env = await mountDeleteRoutes()
-  try {
-    const started = await env.call('/api/session-delete/delete', {
-      sessionId: env.parentId,
-      confirm: 'delete',
-      deleteFiles: false,
-      background: true,
-      jobId: 'bg-test-1',
-    })
-    assert.equal(started.status, 202, JSON.stringify(started.body))
-    assert.equal(started.body.background, true)
-    assert.equal(started.body.jobId, 'bg-test-1')
-    assert.equal(started.body.status, 'running')
-
-    const finished = await waitForRun(env, 'bg-test-1')
-    assert.equal(finished.body.status, 'done')
-    assert.equal(finished.body.jobId, 'bg-test-1')
-    assert.equal(finished.body.result.ok, true, JSON.stringify(finished.body.result))
-    assert.equal(finished.body.result.overall, 'done')
-    assert.equal(finished.body.result.jobId, 'bg-test-1', 'jobId фоновой обёртки доходит до отчёта движка')
-    assert.equal(finished.body.result.layers.local.status, 'skipped', 'локальное удаление уже выполнил deleteSession')
-    assert.equal(finished.body.result.layers.secondary.status, 'done', 'папочный резерв удаляется синхронно и успешно')
-    assert.equal(existsSync(env.localParentDir), false, 'локальная сессия удалена')
-    assert.equal(existsSync(env.mirrorParent), false, 'копия зеркала удалена')
-    assert.equal(existsSync(env.replicaParent), false, 'копия резерва удалена')
-    assert.equal(existsSync(join(env.home, 'dsh-sync', 'session-delete-runs', 'bg-test-1.json')), true, 'запись запуска сохранена')
-
-    const missing = await env.call('/api/session-delete/status', { jobId: 'bg-unknown' })
-    assert.equal(missing.status, 404)
-    assert.equal(missing.body.code, 'job/not-found')
-    const invalid = await env.call('/api/session-delete/status', { jobId: '../secret' })
-    assert.equal(invalid.status, 400)
-  } finally {
-    await env.cleanup()
-  }
-})
-
-test('фон + WebDAV без пароля: резерв «в фоне», а не падение на 15 секунд', async () => {
-  const previousPassword = process.env.DSH_SYNC_WEBDAV_PASSWORD
-  delete process.env.DSH_SYNC_WEBDAV_PASSWORD
-  const env = await mountDeleteRoutes({ secondaryBackend: 'webdav' })
-  try {
-    const startedAt = Date.now()
-    const started = await env.call('/api/session-delete/delete', {
-      sessionId: env.parentId,
-      confirm: 'delete',
-      background: true,
-      jobId: 'bg-webdav-1',
-    })
-    assert.equal(started.status, 202)
-    const finished = await waitForRun(env, 'bg-webdav-1')
-    assert.ok(Date.now() - startedAt < 5000, 'удаление не ждёт сетевой резерв')
-    assert.equal(finished.body.result.overall, 'done', 'резерв в фоне не делает результат partial')
-    assert.equal(finished.body.result.ok, true)
-    assert.equal(finished.body.result.secondaryQueued, true)
-    assert.equal(finished.body.result.layers.secondary.status, 'queued')
-    assert.equal(finished.body.result.layers.secondary.count, 1, 'локальная копия резерва учтена')
-    assert.equal(existsSync(env.localParentDir), false)
-    assert.equal(existsSync(env.replicaParent), false, 'кеш резерва очищен')
-  } finally {
-    if (previousPassword === undefined) delete process.env.DSH_SYNC_WEBDAV_PASSWORD
-    else process.env.DSH_SYNC_WEBDAV_PASSWORD = previousPassword
     await env.cleanup()
   }
 })

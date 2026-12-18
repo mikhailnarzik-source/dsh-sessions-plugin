@@ -37,16 +37,14 @@ import { writeFileAtomic } from './lib/atomic-write.mjs'
 import {
   GIT_HISTORY_WARNING,
   applyDeleteEverywhere,
-  applySecondaryPrune,
   collectDeleteEverywherePlan,
-  collectSecondaryPrunePlan,
   normalizeDeleteIds,
 } from './lib/delete-everywhere.mjs'
 import { planPermanentDelete } from './lib/permanent-delete.mjs'
 import { exportSessionArchive, importSessionArchive } from './lib/archive.mjs'
 import { auditPrivacy } from './lib/privacy-audit.mjs'
 
-const VALUE_FLAGS = new Set(['home', 'remote', 'repo', 'branch', 'path', 'title', 'project', 'backend', 'months', 'yandex-token', 'yandex-path', 'id', 'out', 'to'])
+const VALUE_FLAGS = new Set(['home', 'remote', 'repo', 'branch', 'path', 'title', 'project', 'backend', 'months', 'id', 'out', 'to'])
 /** Флаги-переключатели без значения: всё остальное с `--` — неизвестный флаг. */
 const BOOLEAN_FLAGS = new Set([
   'dry-run', 'prune', 'no-prune', 'attachments', 'save', 'confirm', 'pull-only',
@@ -66,7 +64,7 @@ const CLI_EXIT_USAGE = 2
 /** Все известные команды CLI (для проверки и справки). */
 const KNOWN_COMMANDS = new Set([
   'init', 'project', 'deleted', 'restore', 'plan', 'duplicates', 'prune', 'delete',
-  'delete-everywhere', 'secondary', 'rules', 'gc', 'push', 'pull', 'status', 'compact',
+  'delete-everywhere', 'rules', 'gc', 'push', 'pull', 'status', 'compact',
   'repair', 'prune-attachments', 'device', 'diagnostics', 'verify', 'privacy', 'export', 'import', 'help', 'version',
 ])
 
@@ -163,12 +161,9 @@ async function cmdInit(opts) {
   if (opts.branch) config.branch = opts.branch
   if (opts.repo) config.repoDir = opts.repo
   if (opts.backend) {
-    if (!['git', 'folder', 'yandex'].includes(opts.backend)) throw new Error('backend: git, folder или yandex')
+    if (!['git', 'folder'].includes(opts.backend)) throw new Error('backend: git или folder')
     config.backend = opts.backend
   }
-  if (opts['yandex-token']) config.yandexToken = String(opts['yandex-token']).trim()
-  if (opts['yandex-path']) config.yandexPath = String(opts['yandex-path']).trim()
-  if (config.backend === 'yandex' && !config.repoDir) config.repoDir = join(dshHome, 'dsh-sync', 'yandex-cache')
   if (opts.attachments) config.attachments = true
   if (config.backend === 'git') {
     // Только git-зеркало: облачные бэкенды держат в repoDir кеш без git.
@@ -183,7 +178,7 @@ async function cmdInit(opts) {
   console.log(`ветка:      ${config.branch}`)
   console.log(`устройство: ${config.deviceId}`)
   if (config.backend === 'folder') {
-    console.log('\nпапка зеркала должна синхронизироваться внешним клиентом (OneDrive, Яндекс.Диск, Syncthing)')
+    console.log('\nпапка зеркала должна синхронизироваться внешним клиентом (OneDrive, Syncthing, сетевой диск)')
   }
 }
 
@@ -997,86 +992,6 @@ async function cmdDelete(sub, rest, opts) {
 }
 
 /**
- * `dsh-sync secondary prune [--confirm] [--json]` — чистка резервного канала:
- * каталоги сессий, которых нет в зеркале или которые в зеркале уже удалены.
- * Без `--confirm` — только список и байты.
- */
-async function cmdSecondary(sub, rest, opts) {
-  if (sub !== 'prune') {
-    console.log('использование: dsh-sync secondary prune [--confirm] [--allow-only-copy] [--json]')
-    console.log('  без --confirm — только список лишних каталогов резерва, ничего не изменено')
-    console.log('  --allow-only-copy — разрешить удаление единственных копий (только осознанно)')
-    process.exitCode = 2
-    return
-  }
-  const dshHome = home(opts)
-  const config = await loadConfig(dshHome)
-  if (opts.confirm !== true) {
-    const plan = await collectSecondaryPrunePlan({ home: dshHome, config })
-    if (opts.json === true) {
-      console.log(JSON.stringify(plan))
-      return
-    }
-    console.log('проверка резерва: ничего не изменено — это план, а не действие')
-    if (plan.message !== undefined) {
-      console.log(plan.message)
-      return
-    }
-    if (plan.count === 0) {
-      console.log('лишних каталогов в резерве нет')
-      for (const warning of plan.warnings ?? []) console.log(`внимание: ${warning}`)
-      return
-    }
-    console.log(`лишних каталогов: ${plan.count} (${bytesText(plan.totalBytes)})`)
-    for (const item of plan.items.slice(0, 50)) {
-      const reason = item.reason === 'tombstoned'
-        ? 'в зеркале помечен удалённым'
-        : item.reason === 'only-replica'
-          ? 'ЕДИНСТВЕННАЯ КОПИЯ — нет ни в зеркале, ни локально'
-          : 'нет в зеркале (локально есть)'
-      console.log(`  ${item.id} — ${reason}, ${bytesText(item.bytes)}: ${item.path}`)
-    }
-    if (plan.items.length > 50) console.log(`  … ещё ${plan.items.length - 50}`)
-    if ((plan.onlyReplica ?? 0) > 0) {
-      console.log(`внимание: единственных копий ${plan.onlyReplica} — после --confirm восстановить их будет неоткуда`)
-    }
-    for (const warning of plan.warnings ?? []) console.log(`внимание: ${warning}`)
-    console.log('\nприменить: dsh-sync secondary prune --confirm')
-    if ((plan.onlyReplica ?? 0) > 0) console.log('для единственных копий добавьте: --allow-only-copy')
-    return
-  }
-  // Чистка резерва меняет каталоги и метаданные зеркала — под общим локом.
-  return withCliLock(dshHome, 'secondary-prune', async () => {
-  const report = await applySecondaryPrune({
-    home: dshHome,
-    config,
-    confirm: true,
-    deviceId: config.deviceId,
-    allowOnlyCopy: opts['allow-only-copy'] === true,
-  })
-  if (opts.json === true) {
-    console.log(JSON.stringify(report))
-  } else {
-    if (report.busy === true) {
-      console.log(report.message ?? 'зеркало занято — повторите через минуту')
-      return
-    }
-    if (report.code === 'confirm-required' || report.code === 'only-replica-required' || report.code === 'prune/blocked') {
-      console.log(report.message ?? 'нужно подтверждение')
-      process.exitCode = 1
-      return
-    }
-    console.log(`резерв: удалено каталогов ${report.removed} (${bytesText(report.removedBytes)})`)
-    for (const item of (report.removedDetails ?? []).slice(0, 30)) console.log(`  ${item.path}`)
-    for (const failure of report.failed ?? []) console.log(`ошибка: ${failure.path ?? ''} — ${failure.message}`)
-    if (report.commit !== undefined) console.log(`резерв: коммит ${report.commit.committed ? 'создан' : 'нет изменений'}`)
-    for (const warning of report.warnings ?? []) console.log(`внимание: ${warning}`)
-  }
-  if (report.ok !== true && report.busy !== true) process.exitCode = 1
-  })
-}
-
-/**
  * `dsh-sync privacy [--json]` — прочитать зеркало и показать, куда уходят
  * данные и не похоже ли что-то в профиле/служебных файлах на секрет.
  */
@@ -1204,7 +1119,7 @@ async function cmdImportArchive(sub, rest, opts) {
 /** Справка CLI: список команд и общих флагов. */
 function printUsage() {
   console.log('использование:')
-  console.log('  dsh-sync init --backend git|folder|yandex|webdav --repo <каталог> [--remote <git-url>] [--branch main]')
+  console.log('  dsh-sync init --backend git|folder --repo <каталог> [--remote <git-url>] [--branch main]')
   console.log('  dsh-sync project add <id> --path <локальный путь> [--title <название>] [--pull-only]')
   console.log('  dsh-sync project list | remove <id> — --pull-only: проект только принимается')
   console.log('  dsh-sync status')
@@ -1229,7 +1144,6 @@ function printUsage() {
   console.log('  dsh-sync import <zip> [--to <каталог DSH>] [--apply] [--overwrite] (пароль зашифрованного архива — DSH_ARCHIVE_PASSPHRASE)')
   console.log('                             — проверить архив (без --apply) или восстановить отсутствующие файлы')
   console.log('  dsh-sync privacy [--json]   — аудит: куда уходят данные и нет ли секретов в зеркале')
-  console.log('  dsh-sync secondary prune [--confirm] — лишние каталоги резерва (нет в зеркале/удалены)')
   console.log('  dsh-sync deleted — список удалённых сессий в карантине')
   console.log('  dsh-sync restore <id> | --all — вернуть сессию из карантина')
   console.log('  dsh-sync rules owners [--apply] [--json] — назначить владельца локальным сессиям')
@@ -1242,7 +1156,7 @@ function printUsage() {
   console.log('')
   console.log('примеры:')
   console.log('  dsh-sync init --backend git --remote git@github.com:me/dsh-sessions.git')
-  console.log('  dsh-sync init --backend folder --repo "C:\\Users\\me\\YandexDisk\\dsh-sync"')
+  console.log('  dsh-sync init --backend folder --repo "C:\\Users\\me\\OneDrive\\dsh-sync"')
   console.log('  dsh-sync project add myproject --path "C:\\work\\my-project"')
   console.log('  dsh-sync project add harness --path "J:\\Harness" --pull-only')
 }
@@ -1280,7 +1194,6 @@ async function main() {
   if (command === 'duplicates') return cmdDuplicates(opts)
   if (command === 'prune') return cmdPrune(sub, rest, opts)
   if (command === 'delete' || command === 'delete-everywhere') return cmdDelete(sub, rest, opts)
-  if (command === 'secondary') return cmdSecondary(sub, rest, opts)
   if (command === 'rules') return cmdRules(sub, rest, opts)
   if (command === 'gc') return cmdGc(opts)
 

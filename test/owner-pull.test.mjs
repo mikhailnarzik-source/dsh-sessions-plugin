@@ -4,7 +4,7 @@
  *
  * Сценарии:
  *  - владелец дописал лог на своей машине → не-владелец принимает это обновление;
- *  - обе стороны дописали разное (развилка) → конфликт, локальная версия цела;
+ *  - обе стороны дописали разное (развилка) → конфликт, обе ветки целы;
  *  - не-владелец пытается отправить свою версию → push пропускается (rule-owner).
  *
  * Запуск: node --import ./test/setup.mjs --test test/owner-pull.test.mjs
@@ -101,7 +101,7 @@ test('владелец дописал лог — не-владелец прим�
   }
 })
 
-test('на не-владельце развилка: версия владельца применяется, локальная ветка уходит в бэкап', async () => {
+test('на не-владельце развилка: конфликт, локальная ветка не затирается версией владельца', async () => {
   const env = await makeEnv()
   try {
     const id = `session-${randomUUID()}`
@@ -109,7 +109,7 @@ test('на не-владельце развилка: версия владель
     await writeSession(env.homeOwner, env.pathOwner, id, base)
     await push({ home: env.homeOwner, config: env.configOwner })
     await pull({ home: env.homeReader, config: env.configReader })
-    await writeRules(env.homeReader, id, { ownerDevice: 'device-owner' })
+    await writeRules(env.homeReader, id, { ownerDevice: 'device-owner', forbidFork: false })
 
     // Локально читатель дописывает своё, владелец — своё и отправляет.
     const localFile = join(localSessionDir(env.homeReader, env.pathReader, id), 'session.v4.jsonl.zstd')
@@ -123,10 +123,13 @@ test('на не-владельце развилка: версия владель
     assert.equal(pushedOwner.pushed, 1, 'владелец отправил свою ветку')
 
     const result = await pull({ home: env.homeReader, config: env.configReader })
-    assert.equal(result.conflicts, 0, 'для не-владельца это не конфликт, а чтение сессии владельца')
-    assert.equal(result.updated, 1, 'применена версия владельца')
+    assert.ok(result.conflicts >= 1, 'развилка обеих сторон — конфликт, а не молчаливая LWW-перезапись')
+    assert.equal(result.updated, 0, 'версия владельца не затирает локальную ветку')
+    const conflict = result.conflictDetails.find(item => item.id === id)
+    assert.ok(conflict, 'конфликт сессии в отчёте')
+    assert.equal(conflict.kind, 'divergence')
     const after = await readFile(localFile)
-    assert.deepEqual(Buffer.from(splitLog(after).tail), Buffer.from(splitLog(ownerNext).tail), 'локальная копия = версия владельца')
+    assert.deepEqual(Buffer.from(after), Buffer.from(localNext), 'локальная ветка читателя не тронута')
   } finally {
     await rm(env.root, { recursive: true, force: true })
   }

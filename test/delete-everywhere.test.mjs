@@ -29,10 +29,8 @@ import { isDeleted, readDeletionLedger } from '../lib/deletion-ledger.mjs'
 import {
   GIT_HISTORY_WARNING,
   applyDeleteEverywhere,
-  applySecondaryPrune,
   attachmentHashesOfBytes,
   collectDeleteEverywherePlan,
-  collectSecondaryPrunePlan,
   expandDeleteIds,
   notifyExpensesSessionDeleted,
   readDeleteJournal,
@@ -129,8 +127,6 @@ async function arrangeEverywhereCopies(env, ids, { parent = '', title = 'Сес�
     copies.push(await writeCopy(join(env.mirror, 'sessions', 'alpha', id), bytes, { title: index === 0 ? title : '' }))
     copies.push(await writeCopy(join(env.mirror, 'sessions', 'alpha', '_deleted', id), bytes))
     copies.push(await writeCopy(join(env.mirror, 'sessions', 'alpha', '_deleted', `2026-12-01T08-03-41-078Z`, id), bytes))
-    copies.push(await writeCopy(join(env.replicaCache, 'sessions', 'alpha', id), bytes))
-    copies.push(await writeCopy(join(env.replicaFolder, 'sessions', 'alpha', id), bytes))
     copies.push(await writeCopy(join(env.home, 'dsh-sync', 'deleted', `2026-12-02T10-00-00-000Z`, id), bytes))
     const backupDir = join(env.home, 'dsh-sync', 'backups', `2026-12-03T10-00-00-000Z-${suffix}`, 'alpha')
     await mkdir(backupDir, { recursive: true })
@@ -152,7 +148,6 @@ test('T1: план находит все копии, байты, группу и
     await writeAttachment(join(env.home, 'attachments', 'v1'), EXCLUSIVE_HASH, 'exclusive')
     await writeAttachment(join(env.home, 'attachments', 'v1'), SHARED_HASH, 'shared')
     await writeAttachment(join(env.mirror, 'attachments'), EXCLUSIVE_HASH, 'exclusive-mirror')
-    await writeAttachment(join(env.replicaCache, 'attachments'), EXCLUSIVE_HASH, 'exclusive-replica')
     const foreign = `session-${randomUUID()}`
     const foreignDir = localSessionDir(env.home, env.projectDir, foreign)
     await writeCopy(foreignDir, logBytes(env.projectDir, foreign, { title: 'Чужая', attachmentHashes: [SHARED_HASH, FOREIGN_HASH] }))
@@ -165,7 +160,7 @@ test('T1: план находит все копии, байты, группу и
     assert.equal(plan.groups[0].children.length, 1)
     const kinds = new Set(plan.locations.map(item => item.kind))
     for (const kind of [
-      'local-session', 'mirror-session', 'mirror-quarantine', 'replica-session',
+      'local-session', 'mirror-session', 'mirror-quarantine',
       'local-quarantine', 'backup', 'mirror-session-conflict',
     ]) {
       assert.ok(kinds.has(kind), `в плане есть копия ${kind}`)
@@ -181,7 +176,7 @@ test('T1: план находит все копии, байты, группу и
     const kept = plan.attachments.keep.find(item => item.hash === SHARED_HASH)
     assert.ok(kept !== undefined && kept.refs >= 1, 'у общего вложения пересчитаны ссылки')
     const exclusivePaths = plan.attachments.delete.find(item => item.hash === EXCLUSIVE_HASH).paths
-    assert.ok(exclusivePaths.length >= 3, 'копии вложения в локальном/зеркальном/резервном хранилище')
+    assert.ok(exclusivePaths.length >= 2, 'копии вложения в локальном и зеркальном хранилище')
   } finally {
     await dropEnvironment(env)
   }
@@ -216,7 +211,6 @@ test('T2: без confirm ничего не удаляется; с confirm — в
     assert.ok((report.removedByKind['mirror-session'] ?? 0) + (report.removedByKind['mirror-session-conflict'] ?? 0) >= 2, 'рабочая и конфликтная копии')
     assert.equal(report.removedByKind['mirror-session-conflict'], 1, 'конфликтная копия классифицирована отдельно')
     assert.ok(report.removedByKind['mirror-quarantine'] >= 2, 'все версии _deleted')
-    assert.ok(report.removedByKind['replica-session'] >= 1, 'резерв')
     assert.ok(report.removedByKind['local-quarantine'] >= 1)
     assert.ok(report.removedByKind['backup'] >= 1)
     assert.equal(report.attachments.removed, 1)
@@ -408,116 +402,6 @@ test('D8-хвост: ledger пишется CLI-режимом (родитель 
     assert.equal(ledger.entries.get(parent.replace(/^session-/, '')).r, 'user')
     assert.equal(ledger.entries.get(child.replace(/^session-/, '')).r, 'cascade')
     assert.equal(existsSync(join(env.mirror, 'tombstones.json')), false, 'tombstones больше не пишутся')
-  } finally {
-    await dropEnvironment(env)
-  }
-})
-
-test('D6: чистка резерва — dry-run показывает лишние каталоги, confirm удаляет с байтами', async () => {
-  const env = await makeEnvironment()
-  try {
-    const keepId = `session-${randomUUID()}`
-    const missingId = `session-${randomUUID()}`
-    const deletedId = `session-${randomUUID()}`
-    const orphanId = `session-${randomUUID()}`
-    // В зеркале есть keepId и tombstone для deletedId; missingId нет вовсе (но
-    // локально он есть), orphanId есть только в резерве — это «единственная копия».
-    await writeCopy(join(env.mirror, 'sessions', 'alpha', keepId), logBytes(env.projectDir, keepId))
-    await writeCopy(join(env.mirror, 'sessions', 'alpha', '_deleted', deletedId), logBytes(env.projectDir, deletedId))
-    await writeCopy(localSessionDir(env.home, env.projectDir, missingId), logBytes(env.projectDir, missingId))
-    await writeFile(join(env.mirror, 'tombstones.json'), JSON.stringify({
-      version: 2,
-      updatedAt: new Date().toISOString(),
-      sessions: { [deletedId]: { at: new Date().toISOString(), device: 'd', reason: 'manual', by: 'owner' } },
-    }))
-    const keepReplica = join(env.replicaCache, 'sessions', 'alpha', keepId)
-    const missingReplica = join(env.replicaCache, 'sessions', 'alpha', missingId)
-    const deletedReplica = join(env.replicaCache, 'sessions', 'alpha', '_deleted', deletedId)
-    const orphanReplica = join(env.replicaCache, 'sessions', 'alpha', orphanId)
-    await writeCopy(keepReplica, logBytes(env.projectDir, keepId))
-    await writeCopy(missingReplica, logBytes(env.projectDir, missingId))
-    await writeCopy(deletedReplica, logBytes(env.projectDir, deletedId))
-    await writeCopy(orphanReplica, logBytes(env.projectDir, orphanId))
-    const folderMissing = join(env.replicaFolder, 'sessions', 'alpha', missingId)
-    await writeCopy(folderMissing, logBytes(env.projectDir, missingId))
-
-    const plan = await collectSecondaryPrunePlan({ home: env.home, config: env.config })
-    assert.equal(plan.ok, true)
-    assert.equal(plan.count >= 3, true, `в плане лишние каталоги (${plan.count})`)
-    const missing = plan.items.filter(item => item.id === missingId)
-    assert.ok(missing.some(item => item.reason === 'missing-in-mirror'), 'id, которого нет в зеркале (локально есть)')
-    const deleted = plan.items.filter(item => item.id === deletedId)
-    assert.ok(deleted.some(item => item.reason === 'tombstoned'), 'id, помеченный удалённым')
-    const orphan = plan.items.find(item => item.id === orphanId)
-    assert.equal(orphan.reason, 'only-replica', 'единственная копия помечена отдельно')
-    assert.equal(orphan.onlyCopy, true)
-    assert.equal(plan.onlyReplica, 1)
-    assert.ok(plan.warnings.some(text => /единственные копии/.test(text)))
-    assert.equal(plan.items.some(item => item.id === keepId), false, 'живая копия не в плане')
-    assert.ok(plan.totalBytes > 0)
-    assert.ok(existsSync(missingReplica), 'dry-run ничего не удалил')
-
-    const refused = await applySecondaryPrune({ home: env.home, config: env.config })
-    assert.equal(refused.ok, false)
-    assert.equal(refused.code, 'confirm-required')
-    assert.ok(existsSync(missingReplica))
-
-    const needsExplicit = await applySecondaryPrune({ home: env.home, config: env.config, confirm: true, deviceId: 'device-prune' })
-    assert.equal(needsExplicit.ok, false)
-    assert.equal(needsExplicit.code, 'only-replica-required', 'единственные копии требуют отдельного allowOnlyCopy')
-    assert.ok(existsSync(orphanReplica), 'без allowOnlyCopy единственная копия не удалена')
-
-    const report = await applySecondaryPrune({ home: env.home, config: env.config, confirm: true, deviceId: 'device-prune', allowOnlyCopy: true })
-    assert.equal(report.ok, true)
-    assert.ok(report.removed >= 3)
-    assert.ok(report.removedBytes > 0)
-    assert.equal(report.onlyReplica, 1, 'в отчёте видно, что удалена единственная копия')
-    assert.equal(existsSync(missingReplica), false)
-    assert.equal(existsSync(deletedReplica), false)
-    assert.equal(existsSync(orphanReplica), false)
-    assert.equal(existsSync(folderMissing), false, 'папка облака тоже почищена')
-    assert.ok(existsSync(keepReplica), 'живая копия резерва осталась')
-    const journal = await readDeleteJournal(env.home)
-    assert.equal(journal[journal.length - 1].deviceId, 'device-prune')
-    assert.equal(journal[journal.length - 1].action, 'secondary-prune')
-  } finally {
-    await dropEnvironment(env)
-  }
-})
-
-test('чистка резерва заблокирована, если зеркало недоступно (даже с confirm и allowOnlyCopy)', async () => {
-  const env = await makeEnvironment()
-  try {
-    const orphanId = `session-${randomUUID()}`
-    const orphanReplica = join(env.replicaCache, 'sessions', 'alpha', orphanId)
-    await writeCopy(orphanReplica, logBytes(env.projectDir, orphanId))
-    const brokenConfig = { ...env.config, repoDir: join(env.root, 'missing-mirror') }
-    const plan = await collectSecondaryPrunePlan({ home: env.home, config: brokenConfig })
-    assert.equal(plan.blocked, true, 'план помечен как опасный')
-    assert.match(plan.blockReason, /зеркало недоступно/)
-    const result = await applySecondaryPrune({
-      home: env.home,
-      config: brokenConfig,
-      confirm: true,
-      allowOnlyCopy: true,
-      deviceId: 'device-prune',
-    })
-    assert.equal(result.ok, false)
-    assert.equal(result.code, 'prune/blocked')
-    assert.ok(existsSync(orphanReplica), 'копия резерва не удалена при недоступном зеркале')
-  } finally {
-    await dropEnvironment(env)
-  }
-})
-
-test('резерв не настроен: чистка — пустой план, а не ошибка', async () => {
-  const env = await makeEnvironment()
-  try {
-    const config = { ...env.config, secondary: { enabled: false, backend: 'folder' } }
-    const plan = await collectSecondaryPrunePlan({ home: env.home, config })
-    assert.equal(plan.ok, true)
-    assert.equal(plan.count, 0)
-    assert.match(plan.message, /не настроен/)
   } finally {
     await dropEnvironment(env)
   }

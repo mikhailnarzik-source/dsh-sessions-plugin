@@ -24,8 +24,6 @@ import { randomUUID } from 'node:crypto'
 import { loadConfig, resolveDshHome } from '../lib/config.mjs'
 import { withMirrorLock } from '../lib/mirror-write.mjs'
 import { appendDeletion, isDeleted, readDeletionLedger } from '../lib/deletion-ledger.mjs'
-import { readSecret, WEBDAV_SECRET, YANDEX_TOKEN_SECRET } from '../lib/secrets.mjs'
-import { queueSecondarySync } from '../lib/replica.mjs'
 import {
   normalizeDeleteRunId,
   readDeleteRun,
@@ -35,6 +33,7 @@ import {
   GIT_HISTORY_WARNING,
   applyDeleteEverywhere,
   attachmentHashesOfEvents,
+  cleanupSessionRegistries,
   normalizeDeleteIds,
   notifyExpensesSessionDeleted,
 } from '../lib/delete-everywhere.mjs'
@@ -254,7 +253,6 @@ async function runDeleteJob(ctx, jobId) {
       () => deleteEverywhere(ctx, requested, {
         deleteFiles: run.deleteFiles === true,
         jobId,
-        backgroundSecondary: true,
       }),
       { waitMs: BACKGROUND_LOCK_WAIT_MS },
     )
@@ -415,37 +413,8 @@ const DELETE_LAYER_LABELS = {
   local: 'Локальные сессии',
   mirror: 'Git-зеркало',
   primary: 'Основное хранилище',
-  secondary: 'Резервный канал',
   attachments: 'Вложения',
   history: 'История Git',
-}
-
-/**
- * Подставить секреты из credential-сервиса DSH в объект config этого вызова.
- * Файл настроек секретов не содержит: без этого шага удаление в резерв
- * (WebDAV/Яндекс.Диск) падало с «не заданы логин и пароль приложения», хотя
- * обычная синхронизация работает. Значение остаётся только в config и не
- * печатается/не пишется в файлы.
- *
- * @param ctx - owning plugin context.
- * @param config - результат loadConfig.
- * @returns тот же config (мутируется) с подставленными секретами.
- */
-export async function applyDeleteSecrets(ctx, config) {
-  if (config === null || typeof config !== 'object') return config
-  const stored = await readSecret(ctx, WEBDAV_SECRET)
-  if (stored !== undefined) {
-    if (config.secondary !== null && typeof config.secondary === 'object') {
-      config.secondary = { ...config.secondary, webdavPassword: stored }
-    }
-    if (config.backend === 'webdav') config.webdavPassword = stored
-  }
-  const token = await readSecret(ctx, YANDEX_TOKEN_SECRET)
-  if (token !== undefined) {
-    config.yandexToken = token
-    config.yandexTokenStored = true
-  }
-  return config
 }
 
 /** Перечислить незавершённые слои отчёта: «Название: причина». */
@@ -478,7 +447,7 @@ async function deleteEverywhere(ctx, requested, options) {
   const home = resolveDshHome()
   let config
   try {
-    config = await applyDeleteSecrets(ctx, await loadConfig(home))
+    config = await loadConfig(home)
   } catch {
     config = undefined
   }
@@ -604,7 +573,7 @@ async function deleteEverywhere(ctx, requested, options) {
     }
     results.push({ ...result, title })
   }
-  // 5) Очистка всех слоёв: зеркало, primary, secondary, вложения, история.
+  // 5) Очистка всех слоёв: зеркало, primary, вложения, история.
   //    Ledger уже durable; движок не пишет tombstones/карантин/бэкапы.
   let purge
   if (deleted.size > 0 && requested.length > 0) {
@@ -622,26 +591,31 @@ async function deleteEverywhere(ctx, requested, options) {
       authToken,
       by: 'owner',
       jobId: typeof options.jobId === 'string' ? options.jobId : undefined,
-      backgroundSecondary: options.backgroundSecondary === true,
-      // Резерв не должен держать HTTP-удаление и лок зеркала минутами:
-      // локально/зеркало уже удалены, облако — pending для повтора.
-      secondaryTimeoutMs: 15_000,
     })
-    // Сетевой резерв удалён из локального кеша; отправку в облако делает
-    // отдельный процесс со своим локом и повторами, не задерживая UI.
-    if (purge?.layers?.secondary?.status === 'queued') {
-      try {
-        const queued = await queueSecondarySync(home, config)
-        if (queued === false) console.warn('[session-delete] резерв не поставлен в очередь: нет настроек/уже идёт')
-      } catch (error) {
-        console.warn('[session-delete] не удалось поставить резерв в очередь:', error)
-      }
-    }
   } else if (deleted.size > 0) {
     purge = {
       ok: false,
       skipped: 'nothing-to-purge',
       message: 'копий для очистки не найдено',
+    }
+  }
+  // Local-only сессия уже удалена локальным слоем DSH. Отказ purge связан
+  // только с её объявлением «никогда не отправлять» — зеркало и облако её не
+  // знают. Снимаем объявление и считаем удаление завершённым, без ложного
+  // delete/partial в интерфейсе.
+  if (purge?.ok !== true && purge?.code === 'delete/local-only-disabled' && deleted.size > 0) {
+    try {
+      await cleanupSessionRegistries({ home, config, ids: [...deleted], warnings: [] })
+      purge = {
+        ...purge,
+        ok: true,
+        overall: 'done',
+        failed: [],
+        code: undefined,
+        message: 'локальная сессия удалена',
+      }
+    } catch {
+      // если очистку реестров снять не удалось — оставляем честный partial
     }
   }
   // 6) Ответ: совместимые поля одиночного удаления + отчёт об очистке.
@@ -707,7 +681,6 @@ async function deleteEverywhere(ctx, requested, options) {
     markedDescendants,
     layers: purge?.layers,
     overall,
-    secondaryQueued: purge?.secondaryQueued === true || purge?.layers?.secondary?.status === 'queued',
     jobId: purge?.jobId ?? '',
     alreadyDeleted,
     ...(tombstoneMessage === '' ? {} : { mirrorMessage: tombstoneMessage }),
@@ -722,7 +695,6 @@ async function deleteEverywhere(ctx, requested, options) {
       removedByKind: purge.removedByKind ?? {},
       attachments: purge.attachments ?? {},
       mirrorQuarantineRemoved: purge.locality?.mirrorQuarantineRemoved ?? 0,
-      replicaRemoved: purge.locality?.replicaRemoved ?? 0,
       // Частичная ошибка очистки: сессия уже удалена локально, копии видно в отчёте.
       failed: purgeFailed.slice(0, 20),
       ...(purge.code !== undefined ? { code: purge.code } : {}),

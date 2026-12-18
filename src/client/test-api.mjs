@@ -8,7 +8,7 @@
  * Сборка: node tools/build-client.mjs — client.js править вручную нельзя.
  */
 import { shortSessionId, formatBytesShort, formatMbValue } from './format.mjs';
-import { automationStateLine, formatRetryDelay, reserveStatusOf, reserveErrorText, storageDirtyOf, automationDirtyOf, secondaryDirtyOf, draftFromConfig, clampRetentionDays, clampBlankQuarantineHours, TABS } from './sync-card.mjs';
+import { automationStateLine, formatRetryDelay, storageDirtyOf, automationDirtyOf, draftFromConfig, clampRetentionDays, clampBlankQuarantineHours, TABS } from './sync-card.mjs';
 import { conflictActionNeedsConfirm, conflictKeyOf, conflictKindLabel, conflictResolutionLabel } from './sections.mjs';
 import { summarizePlan, summarizeSync, syncProjectLines, skipReasonsOf, skipReasonsText, SYNC_REASON_HINT } from './sync-summary.mjs';
 import { NOTIFY_PUSH_ROUTE, alertPushPayload, pushSyncAlert, resetAlertPushMemory } from './notify.mjs';
@@ -133,11 +133,6 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
         store.notify();
       },
       readDraftOverride: () => hooks.draft,
-      // Статусы резервного канала и человеческие тексты ошибок сверки.
-      // Подписи статусов — из словаря /state: биндим помощник к снимку store.
-      reserveStatusOf: (payload) => reserveStatusOf(payload, labels),
-      reserveStatusOfWith: (payload, customLabels) => reserveStatusOf(payload, customLabels),
-      reserveErrorText,
       // Машина состояний автоматизации: строка панели и «повтор через X».
       automationStateLine,
       formatRetryDelay,
@@ -146,9 +141,6 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
       conflictResolutionLabel,
       conflictActionNeedsConfirm,
       conflictKeyOf,
-      // Полоса прогресса полной сверки резерва: для headless-тестов рендера
-      // (N из M файлов, X из Y МБ, текущий файл, кнопка «Отменить»).
-      ReserveProgress: (props) => (typeof hooks.reserveProgress === 'function' ? hooks.reserveProgress(props ?? {}) : null),
       // Кнопки ручного обмена в подвале левой панели: компонент создаётся в
       // apply (makeSections), тесты рисуют его с wide true/false без слота.
       SyncFooterActions: (props) => (typeof hooks.footerActions === 'function' ? hooks.footerActions(props ?? {}) : null),
@@ -181,13 +173,12 @@ export function makeTestApi({ store, hooks, labels, sessions, rules, modes, icon
       },
       storageDirtyOf,
       automationDirtyOf,
-      secondaryDirtyOf,
       TABS,
       // Вкладки страницы: тесты могут переключить активную вкладку через store.
       selectTab: (id) => store.publish({ syncTab: id, syncFocus: '' }),
       readActiveTab: () => store.getSnapshot().syncTab ?? 'overview',
       setSyncFocus: (value) => store.publish({ syncFocus: value ?? '' }),
-      // P1: чистый черновик «Хранилища» из /state — backend webdav/yandex не
+// P1: чистый черновик «Хранилища» из /state — удалённый backend не
       // схлопывается в git, секретов в черновике нет (только флаги).
       draftFromConfig,
       // «Хранить вложения в облаке (дней)»: clamp 0–3650 для headless-тестов поля.

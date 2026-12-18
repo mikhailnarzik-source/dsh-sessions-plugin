@@ -78,9 +78,8 @@ test('утечки в профиле и локальные секреты: на�
     await writeFile(join(env.mirror, 'profile', 'browser-secrets.env'), `GITHUB_TOKEN=${githubToken}\n`)
     await writeFile(join(env.mirror, 'profile', 'files', 'leak.txt'), `секрет из настройки: ${localSecret}\n`)
     await writeFile(join(env.mirror, 'vault.json'), '{"version":1,"data":"plaintext"}\n')
-    env.config.yandexToken = localSecret
+    env.config.apiToken = localSecret
     env.config.remote = 'https://user:remote-password-42@github.com/example/private-sessions.git?token=query-secret'
-    env.config.secondary = { backend: 'git', remote: 'https://user:backup-password-43@github.com/example/backup.git' }
     await saveConfig(env.home, env.config)
     const report = await auditPrivacy({ home: env.home })
     assert.equal(report.ok, false)
@@ -91,13 +90,13 @@ test('утечки в профиле и локальные секреты: на�
     assert.match(byCode.get('secret-file').path, /browser-secrets\.env$/)
     assert.match(byCode.get('local-secret-value').path, /profile\/files\/leak\.txt$/)
     const serialized = JSON.stringify(report)
-    for (const secret of [githubToken, localSecret, 'remote-password-42', 'backup-password-43', 'query-secret', 'plain-password-123']) {
+    for (const secret of [githubToken, localSecret, 'remote-password-42', 'query-secret', 'plain-password-123']) {
       assert.equal(serialized.includes(secret), false, 'значение секрета не попало в отчёт')
     }
     assert.equal(report.mirror.label, 'Git: https://github.com/example/private-sessions.git')
-    assert.equal(report.secondary.label, 'Git: https://github.com/example/backup.git')
+    assert.equal(report.secondary, null)
     assert.ok(report.warnings.some(warning => /логин\/пароль/.test(warning)), 'remote с паролем отмечен предупреждением')
-    assert.ok(report.checkedLocalSecretValues >= 3, 'локальные секреты и пароли из URL сверены')
+    assert.ok(report.checkedLocalSecretValues >= 2, 'локальные секреты и пароли из URL сверены')
   } finally {
     await env.cleanup()
   }

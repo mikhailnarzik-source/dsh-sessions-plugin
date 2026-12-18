@@ -43,14 +43,6 @@ export const BROWSER_SETTINGS_PATH = '/api/dsh-sync/browser-settings';
 export const DUPLICATES_PATH = '/api/dsh-sync/duplicates';
     // «Удалить дубли навсегда»: подтверждённое удаление лишних копий (основные не трогаем).
 export const DUPLICATES_QUARANTINE_PATH = '/api/dsh-sync/duplicates/quarantine';
-export const SECONDARY_INIT_PATH = '/api/dsh-sync/secondary-init';
-    // Отмена полной сверки резерва. Прогресс приходит в /state полем
-    // `secondary.init`, поэтому полоса обновляется существующим опросом
-    // состояния (GET /secondary-init/status — для внешнего наблюдения).
-export const SECONDARY_INIT_CANCEL_PATH = '/api/dsh-sync/secondary-init/cancel';
-    // Лёгкая сверка резерва: PROPFIND + profile/manifest.json без скачивания
-    // логов. Ответ: { ok, local, cloud, onlyLocal, onlyCloud, differ, code }.
-export const SECONDARY_PROBE_PATH = '/api/dsh-sync/secondary-probe';
     // M4: онбординг нового устройства. GET — только чтение, без секретов.
 export const ONBOARDING_PATH = '/api/dsh-sync/onboarding';
     // M6: правила сессий. GET — сводка и разбор по сессиям, POST — правка.

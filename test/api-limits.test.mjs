@@ -136,24 +136,6 @@ test('projectId из зеркала: `..\\..` нормализуется и не
   }
 })
 
-test('секреты в child-env: только нужные ключи, config не мутируется', () => {
-  const previousToken = process.env.GITHUB_TOKEN
-  const previousPassword = process.env.DSH_SYNC_WEBDAV_PASSWORD
-  const config = { backend: 'webdav', webdavPassword: 'app-password', secondary: { webdavPassword: 'app-password' } }
-  const env = syncChildEnv(config, 'gh-token')
-  assert.deepEqual(Object.keys(env).sort(), ['DSH_SYNC_WEBDAV_PASSWORD', 'GITHUB_TOKEN'])
-  assert.equal(env.GITHUB_TOKEN, 'gh-token')
-  assert.equal(env.DSH_SYNC_WEBDAV_PASSWORD, 'app-password')
-  // Пустые секреты не попадают в env: лишних ключей нет.
-  assert.deepEqual(syncChildEnv({ backend: 'git' }, ''), {})
-  assert.deepEqual(syncChildEnv({ backend: 'git', secondary: { backend: 'webdav' } }, ''), {})
-  // host process.env не тронут: значения остались прежними.
-  assert.equal(process.env.GITHUB_TOKEN, previousToken)
-  assert.equal(process.env.DSH_SYNC_WEBDAV_PASSWORD, previousPassword)
-})
-
-// --- HTTP: лимит тела -------------------------------------------------------
-
 test('API: тело больше 1 МБ → 413, действие не запускается', async () => {
   const env = await makeEnvironment()
   const boot = await bootPlugin({ home: env.home })

@@ -1,6 +1,6 @@
 /**
  * Разбор ответа безвозвратного удаления: overall (done|partial|failed),
- * слои (ledger/local/mirror/primary/secondary/attachments/history), jobId и
+ * слои (ledger/local/mirror/primary/attachments/history), jobId и
  * alreadyDeleted. Чистые помощники без React — их используют карточка
  * «Опасная зона» и диалог встроенного плагина удаления.
  */
@@ -11,13 +11,12 @@ export const LAYER_LABELS = {
   local: 'Локальные сессии',
   mirror: 'Git-зеркало',
   primary: 'Основное хранилище',
-  secondary: 'Резервный канал',
   attachments: 'Вложения',
   history: 'История Git',
 };
 
 /** Порядок показа слоёв: сначала данные пользователя, потом служебные. */
-export const LAYER_ORDER = ['local', 'mirror', 'primary', 'secondary', 'attachments', 'history', 'ledger'];
+export const LAYER_ORDER = ['local', 'mirror', 'primary', 'attachments', 'history', 'ledger'];
 
 const STATUS_LABELS = {
   done: 'готово',

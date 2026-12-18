@@ -31,10 +31,8 @@ import {
   remotePath,
   statOrNull,
   walkFiles,
-} from '../lib/yandex-webdav.mjs'
-import * as yandexModule from '../lib/yandex.mjs'
+} from '../lib/cloud-fs.mjs'
 import * as folderModule from '../lib/folder.mjs'
-import * as webdavModule from '../lib/webdav.mjs'
 
 async function makeRoot() {
   return mkdtemp(join(tmpdir(), 'dsh-yandex-webdav-'))
@@ -237,122 +235,7 @@ test('isQuotaText: «кончилось место» узнаётся по те�
 
 // --- контракт публичного API ------------------------------------------------
 
-test('публичные экспорты бэкендов не изменились', async () => {
-  assert.deepEqual(Object.keys(yandexModule).sort(), ['createYandexBackend', 'probeYandex'])
-  assert.deepEqual(Object.keys(folderModule).sort(), [
-    'DEFAULT_CONCURRENCY',
-    'IO_RETRIES',
-    'createFolderBackend',
-    'listFolderFiles',
-    'probeFolder',
-    'retryIo',
-    'sameFolder',
-    'transientIoError',
-  ])
-  assert.deepEqual(Object.keys(webdavModule).sort(), [
-    'BACKEND_METHODS',
-    'DEFAULT_CONCURRENCY',
-    'FILE_TIMEOUT_MS',
-    'LIGHT_PROBE_TIMEOUT_DEFAULT_MS',
-    'LIGHT_PROBE_TIMEOUT_MAX_MS',
-    'LIGHT_PROBE_TIMEOUT_MIN_MS',
-    'MAX_BACKUP_FILE_BYTES',
-    'QUARANTINE_DIR',
-    'REMOVE_QUEUE_FILE',
-    'REMOVE_QUEUE_LIMIT',
-    'RESERVE_CODES',
-    'RESERVE_ERROR_CODES',
-    'SECONDARY_CONCURRENCY',
-    'SECONDARY_FILE_TIMEOUT_MS',
-    'SECONDARY_OPERATION_TIMEOUT_MS',
-    'WEBDAV_CAPABILITIES',
-    'backendCapabilities',
-    'classifyReserveError',
-    'clearRemoveQueue',
-    'createWebdavBackend',
-    'decodeSegment',
-    'enqueueRemove',
-    'lightProbeTimeoutMs',
-    'normalizeBackend',
-    'normalizeRel',
-    'parsePropfind',
-    'probeWebdav',
-    'readRemoveQueue',
-    'removeQueuePath',
-    'reserveError',
-    'reserveErrorHint',
-    'unsupportedOperation',
-    'writeRemoveQueue',
-  ])
-})
-
-test('контракт WebDAV: методы, capabilities, таймауты — как до рефакторинга', () => {
-  assert.deepEqual([...webdavModule.BACKEND_METHODS], ['list', 'sync', 'commit', 'remove', 'lightProbe'])
-  assert.deepEqual({ ...webdavModule.WEBDAV_CAPABILITIES }, {
-    list: true,
-    sync: true,
-    commit: true,
-    remove: true,
-    lightProbe: true,
-  })
-  assert.deepEqual({ ...webdavModule.RESERVE_CODES }, {
-    ok: 'reserve/ok',
-    unsupported: 'reserve/unsupported',
-    unauthorized: 'reserve/unauthorized',
-    timeout: 'reserve/timeout',
-    failed: 'reserve/probe-failed',
-  })
-
-  const backend = webdavModule.createWebdavBackend({
-    backend: 'webdav',
-    repoDir: join(tmpdir(), 'dsh-contract-cache'),
-    webdavLogin: 'user',
-    webdavPassword: 'app-pass',
-    webdavPath: 'dsh-sync',
-  })
-  assert.equal(backend.kind, 'webdav')
-  assert.equal(backend.timeoutMs, webdavModule.FILE_TIMEOUT_MS)
-  for (const method of ['list', 'sync', 'commit', 'remove', 'lightProbe']) {
-    assert.equal(typeof backend[method], 'function', `метод ${method}`)
-  }
-  assert.deepEqual(webdavModule.backendCapabilities(backend), {
-    list: true,
-    sync: true,
-    commit: true,
-    remove: true,
-    lightProbe: true,
-  })
-  const normalized = webdavModule.normalizeBackend(backend)
-  assert.equal(normalized.kind, 'webdav')
-  assert.equal(normalized.supports('lightProbe'), true)
-})
-
-test('контракт Яндекс.Диска: sync/commit/remove (permanently=true)', async () => {
-  const backend = yandexModule.createYandexBackend({
-    backend: 'yandex',
-    repoDir: join(tmpdir(), 'dsh-contract-yandex'),
-    yandexToken: '',
-    yandexPath: 'dsh-sync',
-  })
-  assert.equal(backend.kind, 'yandex')
-  assert.equal(typeof backend.sync, 'function')
-  assert.equal(typeof backend.commit, 'function')
-  assert.equal(typeof backend.remove, 'function')
-  assert.equal(typeof backend.purgeTrash, 'function')
-  assert.equal(backend.capabilities, undefined)
-  assert.deepEqual(webdavModule.backendCapabilities(backend), {
-    list: false,
-    sync: true,
-    commit: true,
-    remove: true,
-    lightProbe: false,
-  })
-  const normalized = webdavModule.normalizeBackend(backend)
-  assert.equal(normalized.supports('sync'), true)
-  assert.equal(normalized.supports('remove'), true)
-})
-
-test('контракт папки-облака: sync/commit/compare, capabilities выводятся', async () => {
+test('контракт папки-облака: sync/commit/compare/remove', async () => {
   const backend = folderModule.createFolderBackend({
     repoDir: join(tmpdir(), 'dsh-contract-folder-cache'),
     folderDir: join(tmpdir(), 'dsh-contract-folder-cloud'),
@@ -363,11 +246,4 @@ test('контракт папки-облака: sync/commit/compare, capabilitie
   assert.equal(typeof backend.compare, 'function')
   assert.equal(typeof backend.remove, 'function')
   assert.equal(backend.capabilities, undefined)
-  assert.deepEqual(webdavModule.backendCapabilities(backend), {
-    list: false,
-    sync: true,
-    commit: true,
-    remove: true,
-    lightProbe: false,
-  })
 })

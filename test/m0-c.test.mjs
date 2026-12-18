@@ -440,34 +440,6 @@ test('H5: backend supports/classify — понятное сообщение вм
   assert.match(unsupportedBackendMessage('remove'), /резерв не поддерживает операцию/)
 })
 
-test('H5: flush не зовёт отсутствующий метод резерва — сообщение и операция в очереди', async () => {
-  const { root, home } = await makeHome('dsh-sync-h5-')
-  let boot
-  try {
-    const config = { ...defaultConfig(home), backend: 'folder', deviceId: 'device-h5', repoDir: join(root, 'mirror'), profile: { enabled: false }, workspace: { enabled: false } }
-    config.projects = { alpha: { path: join(root, 'project'), title: 'alpha' } }
-    // Старая конфигурация с резервом, который не умеет операцию.
-    config.secondary = { enabled: true, backend: 'ftp', repoDir: join(root, 'replica-ftp') }
-    config.autoSync = { enabled: false, version: 2 }
-    await mkdir(join(root, 'project'), { recursive: true })
-    await saveConfig(home, config)
-    await enqueueOutbox(home, { type: 'push', payload: { action: 'push', secondary: true }, error: 'офлайн' })
-
-    boot = await bootPlugin({ home, ctx: { get: () => undefined } })
-    const { flushOutboxCycle } = await import('../index.js')
-    const outcome = await flushOutboxCycle({ connection: {}, tools: {} }, { opTimeoutMs: 500, totalTimeoutMs: 1_000 })
-    assert.equal(outcome.failed.length, 1)
-    const summary = await outboxSummary(home)
-    assert.equal(summary.count, 1, 'операция осталась в очереди')
-    assert.match(summary.pending[0].lastError, /не поддерживает операцию/)
-    assert.doesNotMatch(summary.pending[0].lastError, /is not a function/)
-  } finally {
-    await clearOutboxQueue(home).catch(() => {})
-    boot?.dispose(); boot?.restoreHome()
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
 test('H5: маршрут удаления облачной копии проходит проверку интерфейса backend', async () => {
   const { root, home } = await makeHome('dsh-sync-h5-route-')
   let boot

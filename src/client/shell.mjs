@@ -59,14 +59,10 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
         );
       }
 
-      /** Два хранилища рядом: основное и резервное, с процентами и объёмами. */
+      /** Одно основное хранилище: прогресс и число сессий. */
       function SyncProgress({ data }) {
-        const megabytes = (bytes) => `${(Number(bytes ?? 0) / 1024 / 1024).toFixed(1).replace('.', ',')} МБ`;
         const status = data?.status;
-        const backup = data?.backup;
         const backend = data?.config?.backend ?? 'git';
-        const secondaryBackend = data?.secondaryBackend;
-        const hasSecondary = typeof secondaryBackend === 'string' && secondaryBackend !== 'none';
 
         const primaryPercent = status && status.local > 0 ? (status.mirror / status.local) * 100 : 100;
         const primaryNote = status
@@ -83,36 +79,10 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
           }),
         ];
 
-        if (hasSecondary) {
-          rows.push(
-            h(ProgressRow, {
-              key: 'secondary',
-              label: labels.labelOf('backends', secondaryBackend),
-              percent: backup?.percent ?? 0,
-              done: (backup?.percent ?? 0) >= 100,
-              note: backup
-                ? `${megabytes(backup.doneBytes)} из ${megabytes(backup.totalBytes)} · ${backup.doneFiles} из ${backup.totalFiles} файлов`
-                : 'готовится к выгрузке',
-            }),
-          );
-        }
-
         return h(
           'div',
           { style: { display: 'flex', flexDirection: 'column', gap: 14, marginTop: 4 } },
           ...rows,
-          // Резерв включён, но ещё не сверен: отправка в него заблокирована.
-          hasSecondary && data?.secondary?.enabled === true && data?.secondary?.initialized === false
-            ? h(
-                'span',
-                { style: { fontSize: 11.5, color: 'var(--dsw-alias-state-warn-primary, #e8590c)' } },
-                'Резерв не сверен с облаком — сначала сверка в карточке «Резервный канал».',
-              )
-            : null,
-          // backupStatus в SyncProgress: причина сбоя резерва, если она есть.
-          data?.backupStatus !== undefined && data.backupStatus.ok !== true && data.backupStatus.message !== ''
-            ? h('span', { style: { fontSize: 11.5, color: '#d1242f' } }, data.backupStatus.message)
-            : null,
         );
       }
 
@@ -325,28 +295,6 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
         );
       }
 
-      /** Бейдж статуса резервного канала. */
-      function ReserveStatusBadge({ state }) {
-        if (state === null || state === undefined) return null;
-        const background = state.tone === 'ok'
-          ? 'rgba(40,150,80,0.16)'
-          : state.tone === 'error'
-            ? 'rgba(209,36,47,0.16)'
-            : state.tone === 'warn'
-              ? 'rgba(232,89,12,0.16)'
-              : 'rgba(128,128,128,0.14)';
-        return h(
-          'span',
-          {
-            className: 'dshs-reserve-status',
-            'data-state': state.key,
-            title: state.hint ?? '',
-            style: { ...S.badge, background },
-          },
-          state.label,
-        );
-      }
-
       /**
        * Аккордеон второстепенных секций: свёрнут по умолчанию, содержимое
        * остаётся в дереве (скрытым), чтобы состояние полей не терялось.
@@ -479,7 +427,6 @@ export function makeShell({ h, React, S, t, refresh, CollapsedItem, labels }) {
     ErrorBoundary,
     SaveBadge,
     SaveRow,
-    ReserveStatusBadge,
     SectionAccordion,
     Collapsible,
     PlanBucket,

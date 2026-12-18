@@ -71,7 +71,7 @@ const stepById = (report, id) => report.steps.find(step => step.id === id)
 test('onboarding: все шаги в порядке → ready и count 0', () => {
   const report = collectOnboarding(allOkInput())
   assert.equal(report.ok, true)
-  assert.equal(report.steps.length, 10, 'десять шагов нового устройства')
+  assert.equal(report.steps.length, 9, 'девять шагов нового устройства')
   assert.equal(report.ready, true, 'готово к работе')
   assert.equal(report.count, 0, 'ни одного шага к выполнению')
   assert.equal(report.fail, 0)
@@ -212,7 +212,7 @@ test('секреты: только «есть/нет», без значений 
       DSH_VAULT_PASSPHRASE: { configured: true },
     },
   }))
-  assert.equal(report.secrets.length, 4)
+  assert.equal(report.secrets.length, 3)
   const github = report.secrets.find(secret => secret.id === 'GITHUB_TOKEN')
   assert.equal(github.present, true)
   assert.equal(github.ref, 'refs.GITHUB_TOKEN')
@@ -225,17 +225,6 @@ test('секреты: только «есть/нет», без значений 
   const json = JSON.stringify(report)
   assert.equal(json.includes(SECRET_SENTINEL), false, 'значение секрета не попало в JSON')
   assert.equal(/("masked"|"value")\s*:/.test(json), false, 'нет полей value/masked')
-})
-
-test('секреты: реф не нужен (резерв не WebDAV) → шаг ok без действия', () => {
-  const report = collectOnboarding(allOkInput({
-    refs: { ...allOkInput().refs, DSH_SYNC_WEBDAV_PASSWORD: { configured: false } },
-    sync: { ...allOkInput().sync, configured: true, reachable: true },
-  }))
-  const step = stepById(report, 'webdav-password')
-  assert.equal(step.status, 'ok')
-  assert.match(step.detail, /не нужен/)
-  assert.equal(step.action, null)
 })
 
 test('git-команды: адрес репозитория без логина и пароля', () => {
@@ -367,7 +356,7 @@ test('маршрут GET /api/dsh-sync/onboarding: шаги, ready, count и н�
     assert.deepEqual(methods, ['GET'], 'маршрут только для чтения — GET')
     assert.equal(body.ok, true)
     assert.equal(Array.isArray(body.steps), true)
-    assert.equal(body.steps.length, 10)
+    assert.equal(body.steps.length, 9)
     assert.equal(typeof body.ready, 'boolean')
     assert.equal(typeof body.count, 'number')
     assert.equal(typeof body.warn, 'number')
@@ -376,7 +365,7 @@ test('маршрут GET /api/dsh-sync/onboarding: шаги, ready, count и н�
     assert.equal(body.count, body.fail + body.todo)
     assert.ok(typeof body.sandbox === 'object' && body.sandbox !== null)
     assert.equal(body.sandbox.status, 'unknown', 'без сервиса sandboxPolicy — unknown')
-    assert.equal(Array.isArray(body.secrets) && body.secrets.length === 4, true)
+    assert.equal(Array.isArray(body.secrets) && body.secrets.length === 3, true)
     for (const secret of body.secrets) {
       assert.equal(secret.present, true, 'фейковый store отдаёт «есть»')
     }
@@ -424,7 +413,6 @@ test('маршрут онбординга: песочница on и старые
       '/api/dsh-sync/config',
       '/api/dsh-sync/run',
       '/api/dsh-sync/plan',
-      '/api/dsh-sync/secondary-probe',
       '/api/dsh-sync/profile',
       '/api/dsh-sync/profile/apply',
     ]) {
@@ -719,7 +707,6 @@ const SAMPLE_REPORT = {
   secrets: [
     { id: 'GITHUB_TOKEN', ref: 'refs.GITHUB_TOKEN', title: 'GitHub-токен', purpose: 'доступ к репозиторию', need: 'git', present: false },
     { id: 'DEEPSEEK_API_KEY', ref: 'refs.DEEPSEEK_API_KEY', title: 'Ключ DeepSeek API', purpose: 'модель DeepSeek', need: 'model', present: true },
-    { id: 'DSH_SYNC_WEBDAV_PASSWORD', ref: 'refs.DSH_SYNC_WEBDAV_PASSWORD', title: 'Пароль WebDAV резерва', purpose: 'резерв', need: 'reserve', present: false },
     { id: 'DSH_VAULT_PASSPHRASE', ref: 'refs.DSH_VAULT_PASSPHRASE', title: 'Пароль сейфа DSH', purpose: 'сейф', need: 'optional', present: true },
   ],
   sandbox: {
@@ -777,10 +764,10 @@ test('client: карточка онбординга — шаги с бейджа
   // Блок «Секреты»: только «есть/нет», без значений.
   const secretsBlock = nodes.find((node) => classNameOf(node).includes('dshs-onboarding-block') && node.props['data-secrets'] !== undefined)
   assert.ok(secretsBlock, 'блок секретов отрисован')
-  assert.equal(secretsBlock.props['data-secrets'], '4')
+  assert.equal(secretsBlock.props['data-secrets'], '3')
   const secretRows = walk(secretsBlock).filter((node) => classNameOf(node).includes('dshs-secret-row'))
-  assert.equal(secretRows.length, 4)
-  assert.deepEqual(secretRows.map((node) => node.props['data-present']), ['false', 'true', 'false', 'true'])
+  assert.equal(secretRows.length, 3)
+  assert.deepEqual(secretRows.map((node) => node.props['data-present']), ['false', 'true', 'true'])
   const secretsText = textOf(secretsBlock)
   assert.match(secretsText, /refs\.GITHUB_TOKEN/)
   assert.match(secretsText, /credential store DSH/)

@@ -605,17 +605,14 @@ test('операция меняет режим: снапшот инвалиди�
 const STATE_KEYS = [
   'automation', 'checks', 'config', 'conflicts', 'debug', 'deviceId', 'external', 'gc', 'history', 'labels', 'lastRun',
   'metrics', 'mode', 'modes', 'ok', 'onboarding', 'outbox', 'outboxCount', 'pending', 'preferExternal',
-  'profile', 'ready', 'secondary', 'secondaryBackend', 'secondaryPasswordStored', 'status',
-  'suggestedFolder', 'suggestedSecondaryFolder', 'version', 'workspace',
+  'profile', 'ready', 'status', 'suggestedFolder', 'version', 'workspace',
 ]
 const STATE_CONFIG_KEYS = [
   // A4: alerts {enabled, notify} — уведомления об ошибках через dsh-notify.
   'alerts', 'attachments', 'attachmentsRetentionDays', 'backend', 'blankQuarantineHours', 'branch', 'gc', 'profile', 'projectId', 'projectPath',
   'projects', 'pullOnly', 'remote',
   'repoDir', 'sync', 'useExternal',
-  // P1: несекретные поля облачных бэкендов + флаги «секрет сохранён в сейфе».
-  // Значений пароля/токена в /state нет — только «есть/нет».
-  'webdavLogin', 'webdavPasswordStored', 'webdavPath', 'workspace', 'yandexPath', 'yandexTokenStored',
+  'workspace',
 ]
 const SESSIONS_KEYS = [
   'attachAvailable', 'blank', 'cloud', 'groups', 'localOnly', 'modes', 'ok', 'outbox', 'sessions',
