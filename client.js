@@ -8846,6 +8846,34 @@
     const code = String(kind ?? "");
     return CONFLICT_KIND_LABELS[code] ?? (code === "" ? "расхождение" : code);
   }
+  var CONFLICT_EVENT_LABELS = {
+    "user/message": "сообщение пользователя",
+    "assistant/message": "ответ ассистента",
+    "tool/call": "вызов инструмента",
+    "tool/result": "результат инструмента",
+    "session/title": "название сессии",
+    "turn/start": "начало хода",
+    "turn/end": "конец хода"
+  };
+  function conflictEventLabel(type) {
+    const code = String(type ?? "");
+    return CONFLICT_EVENT_LABELS[code] ?? (code === "" ? "событие" : code);
+  }
+  function conflictEventMoment(value) {
+    if (typeof value !== "string" || value === "") return "";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    return date.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  }
+  function conflictBranchLine(prefix, event) {
+    if (event === null || typeof event !== "object") return "";
+    const type = String(event.type ?? "");
+    const moment = conflictEventMoment(event.at);
+    const preview = typeof event.preview === "string" ? event.preview.trim() : "";
+    if (type === "" && preview === "") return "";
+    const label = conflictEventLabel(type);
+    return `${prefix}: ${label}${moment === "" ? "" : ` · ${moment}`}${preview === "" ? "" : ` — «${preview}»`}`;
+  }
   function conflictResolutionLabel(resolution) {
     if (resolution === "local") return "оставлена локальная версия";
     if (resolution === "remote") return "принята версия из зеркала";
@@ -8915,6 +8943,27 @@
           const heading = title !== "" ? `Сессия «${title}»` : "Сессия без названия";
           const rawMessage = typeof item?.message === "string" ? item.message : "";
           const message = item?.kind === "rule-owner" ? "Локальная версия и версия в зеркале разошлись. Выберите, что оставить; технический id скрыт в подсказке." : title !== "" && rawMessage !== "" ? rawMessage.split(item.id).join(`«${title}»`) : rawMessage;
+          const baseEvents = Number(item?.baseEvents ?? NaN);
+          const localEvents = Number(item?.localEvents ?? NaN);
+          const remoteEvents = Number(item?.remoteEvents ?? NaN);
+          const hasCounts = Number.isFinite(baseEvents) && Number.isFinite(localEvents) && Number.isFinite(remoteEvents);
+          const localAdded = Number.isFinite(Number(item?.localAdded)) ? Number(item.localAdded) : Math.max(0, localEvents - baseEvents);
+          const remoteAdded = Number.isFinite(Number(item?.remoteAdded)) ? Number(item.remoteAdded) : Math.max(0, remoteEvents - baseEvents);
+          const detailLines = [];
+          if (hasCounts) {
+            detailLines.push(
+              `Общих событий: ${baseEvents}. Локально добавлено: ${localAdded} (всего ${localEvents}). В зеркале добавлено: ${remoteAdded} (всего ${remoteEvents}).`
+            );
+          }
+          const localLine = conflictBranchLine("Локально последнее", item?.lastLocal);
+          if (localLine !== "") detailLines.push(localLine);
+          const remoteLine = conflictBranchLine("В зеркале последнее", item?.lastRemote);
+          if (remoteLine !== "") detailLines.push(remoteLine);
+          const originDevice = typeof item?.originDevice === "string" ? item.originDevice.trim() : "";
+          if (originDevice !== "") {
+            const originMoment = conflictEventMoment(item?.originAt);
+            detailLines.push(`Зеркало отправлено с устройства ${originDevice}${originMoment === "" ? "" : ` · ${originMoment}`}.`);
+          }
           return h(
             "div",
             {
@@ -8935,6 +8984,11 @@
               { style: { ...S.hint, minWidth: 0, textAlign: "justify", hyphens: "auto" } },
               message !== "" ? message : `локальный хвост ${Number(item.localTail ?? 0)} Б, в зеркале ${Number(item.remoteTail ?? 0)} Б`
             ),
+            detailLines.length > 0 ? h(
+              "div",
+              { className: "dshs-conflict-details", style: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 } },
+              ...detailLines.map((line, index) => h("span", { key: index, style: { ...S.meta, overflowWrap: "anywhere" } }, line))
+            ) : null,
             h(
               "div",
               { style: { ...S.buttons, flexWrap: "wrap" } },
@@ -8953,6 +9007,11 @@
                 { type: "button", style: S.button, disabled: busy, title: "Создать копию удалённой версии отдельной сессией", onClick: () => void act(item, "fork") },
                 "Создать копию"
               )
+            ),
+            h(
+              "span",
+              { className: "dshs-conflict-actions-hint", style: { ...S.meta, fontSize: "11.5px", lineHeight: 1.35 } },
+              "«Оставить моё» — локальная версия останется, зеркало не изменится. «Взять из зеркала» — сначала бэкап, затем замена локальной. «Создать копию» — версия из зеркала станет отдельной сессией."
             ),
             confirmKey === key ? h("span", { style: { ...S.note, color: "var(--dsw-alias-state-warn-primary, #e8590c)" } }, "Взять версию из зеркала поверх локальной? Локальная копия сначала уйдёт в бэкап. Нажмите «Взять из зеркала» ещё раз для подтверждения.") : null
           );

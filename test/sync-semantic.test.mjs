@@ -27,7 +27,7 @@ import { zstdCompressSync } from 'node:zlib'
 import { canonicalCwd, defaultConfig, saveConfig } from '../lib/config.mjs'
 import { canonicalize, localSessionDir, mirrorLogPath, splitLog } from '../lib/store.mjs'
 import { pull, push } from '../lib/sync.mjs'
-import { logRelation, semanticEvents } from '../lib/plan-utils.mjs'
+import { describeLogDivergence, logRelation, semanticEvents } from '../lib/plan-utils.mjs'
 import {
   isDeclaredLocalOnly,
   readLocalOnly,
@@ -184,6 +184,35 @@ test('semanticEvents: стабильная сериализация, без seq/
   assert.equal(event.includes('Seq'), false)
   // Заголовок и seq не входят в сравнение.
   assert.equal(semanticEvents(makeLog(headerFor(PROJECT_PATH_B, id), [{ seq: 99, time: 123, type: 'text', data: { b: 2, a: 1, nested: { keep: true, refs: [{ x: 1 }] } } }]))[0], event)
+})
+
+test('describeLogDivergence: общий префикс, размеры веток и последние события', () => {
+  const id = `session-${randomUUID()}`
+  const base = [
+    { type: 'session/title', seq: 0, time: 1000, data: { title: 'Тема' } },
+    { type: 'user/message', seq: 1, time: 2000, data: { content: [{ type: 'text', text: 'привет' }] } },
+  ]
+  const local = makeLog(headerFor(PROJECT_PATH_A, id), [
+    ...base,
+    { type: 'assistant/message', seq: 2, time: 3000, data: { message: { content: [{ type: 'text', text: 'локальный ответ' }] } } },
+    { type: 'session/end-seed', seq: 3, time: 4000, data: {} },
+  ])
+  const remote = makeLog(headerFor(PROJECT_PATH_B, id), [
+    ...base,
+    { type: 'tool/call', seq: 2, time: 3500, data: { name: 'bash', arguments: '{"cmd":"ls"}' } },
+    { type: 'session/end-seed', seq: 3, time: 4100, data: {} },
+  ])
+  const details = describeLogDivergence(local, remote)
+  assert.equal(details.baseEvents, 2, 'общий префикс без заголовка и end-seed')
+  assert.equal(details.localEvents, 3, 'размер локальной ветки')
+  assert.equal(details.remoteEvents, 3, 'размер ветки в зеркале')
+  assert.equal(details.localAdded, 1)
+  assert.equal(details.remoteAdded, 1)
+  assert.deepEqual(details.lastLocal, { type: 'assistant/message', at: new Date(3000).toISOString(), preview: 'локальный ответ' })
+  assert.equal(details.lastRemote.type, 'tool/call')
+  assert.match(details.lastRemote.preview, /bash/)
+  assert.equal(details.lastRemote.at, new Date(3500).toISOString())
+  assert.equal('preview' in details, false, 'наружу отдаются только счётчики и две сводки')
 })
 
 // --- 2. push/pull: fast-forward, короткий локальный, истинная развилка ------

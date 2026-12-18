@@ -2545,6 +2545,15 @@ async function runSyncInHost({ ctx, home, config, action, confirmPrune }) {
         localTail: item?.localTail,
         remoteTail: item?.remoteTail,
         forkExists: item?.forkExists,
+        originDevice: item?.originDevice,
+        originAt: item?.originAt,
+        baseEvents: item?.baseEvents,
+        localEvents: item?.localEvents,
+        remoteEvents: item?.remoteEvents,
+        localAdded: item?.localAdded,
+        remoteAdded: item?.remoteAdded,
+        lastLocal: item?.lastLocal,
+        lastRemote: item?.lastRemote,
       })),
     // Сводка плана и отложенные удаления — в журнал последнего запуска:
     // панель и sync_status показывают «удалений: N (ждёт подтверждения)».
@@ -5431,6 +5440,8 @@ async function runDeleteEverywhereAction(ctx, payload = {}) {
     // attachmentCandidates из HTTP игнорируются: только серверный скан логов.
     deviceId: config.deviceId,
     by: 'owner',
+    archiveUnique: payload.archiveUnique === true,
+    allowUnique: payload.allowUnique === true,
     ...(typeof payload.project === 'string' && payload.project.trim() !== '' ? { project: payload.project.trim() } : {}),
   })
   if (report?.layers?.secondary?.status === 'queued') {
@@ -5442,7 +5453,7 @@ async function runDeleteEverywhereAction(ctx, payload = {}) {
     }
   }
   if (report.busy === true) return { status: 409, body: mirrorBusyBody(report, { action: 'delete-everywhere' }) }
-  if (report.code === 'confirm-required' || report.code === 'delete/plan-invalid' || report.code === 'delete/local-only-disabled' || report.code === 'delete/session-locked' || report.code === 'ledger/corrupt' || report.code === 'mirror/busy') {
+  if (report.code === 'confirm-required' || report.code === 'delete/plan-invalid' || report.code === 'delete/local-only-disabled' || report.code === 'delete/session-locked' || report.code === 'ledger/corrupt' || report.code === 'mirror/busy' || report.code === 'delete/unique-branch' || report.code === 'delete/archive-failed') {
     return { status: report.status ?? 409, body: report }
   }
   return { status: 200, body: report }

@@ -43,12 +43,14 @@ import {
   normalizeDeleteIds,
 } from './lib/delete-everywhere.mjs'
 import { planPermanentDelete } from './lib/permanent-delete.mjs'
+import { exportSessionArchive, importSessionArchive } from './lib/archive.mjs'
 
-const VALUE_FLAGS = new Set(['home', 'remote', 'repo', 'branch', 'path', 'title', 'project', 'backend', 'months', 'yandex-token', 'yandex-path', 'id'])
+const VALUE_FLAGS = new Set(['home', 'remote', 'repo', 'branch', 'path', 'title', 'project', 'backend', 'months', 'yandex-token', 'yandex-path', 'id', 'out', 'to'])
 /** Флаги-переключатели без значения: всё остальное с `--` — неизвестный флаг. */
 const BOOLEAN_FLAGS = new Set([
   'dry-run', 'prune', 'no-prune', 'attachments', 'save', 'confirm', 'pull-only',
   'all', 'json', 'apply', 'help', 'version', 'allow-only-copy',
+  'archive-unique', 'allow-unique', 'overwrite', 'no-attachments', 'all-attachments',
 ])
 /** Сколько ждём чужой лок в CLI, прежде чем честно отказать (мс). */
 const CLI_LOCK_WAIT_MS = (() => {
@@ -64,7 +66,7 @@ const CLI_EXIT_USAGE = 2
 const KNOWN_COMMANDS = new Set([
   'init', 'project', 'deleted', 'restore', 'plan', 'duplicates', 'prune', 'delete',
   'delete-everywhere', 'secondary', 'rules', 'gc', 'push', 'pull', 'status', 'compact',
-  'repair', 'prune-attachments', 'device', 'diagnostics', 'verify', 'help', 'version',
+  'repair', 'prune-attachments', 'device', 'diagnostics', 'verify', 'export', 'import', 'help', 'version',
 ])
 
 /** Подписи-синонимы: `--dryrun` — то же, что `--dry-run`. */
@@ -880,6 +882,15 @@ function printDeletePlan(plan, opts) {
     const shared = plan.attachments.keep.filter(item => item.refs > 0).length
     console.log(`вложений оставлено: ${plan.attachments.keep.length}${shared > 0 ? ` (из них общих со ссылками: ${shared})` : ''} — пересчёт ссылок, объекты не тронуты`)
   }
+  const uniqueBranches = Array.isArray(plan.uniqueBranches) ? plan.uniqueBranches : []
+  if (uniqueBranches.length > 0) {
+    console.log(`ветки с уникальными событиями: ${uniqueBranches.length}`)
+    for (const branch of uniqueBranches) {
+      const title = typeof branch.title === 'string' && branch.title !== '' ? ` — ${branch.title}` : ''
+      console.log(`  ${branch.id}${title}: ${branch.uniqueEvents} уник. событий из ${branch.events}; остаётся: ${branch.comparedWith.join(', ')}`)
+    }
+    console.log('  удаление уничтожит эти события: --archive-unique — сохранить логи веток в архив и удалить; --allow-unique — удалить без архива')
+  }
   for (const warning of plan.warnings ?? []) console.log(`внимание: ${warning}`)
 }
 
@@ -892,6 +903,15 @@ function printDeleteReport(report, opts) {
   }
   if (report.busy === true) {
     console.log(report.message ?? 'зеркало занято — повторите через минуту')
+    return
+  }
+  if (report.ok !== true && (report.code === 'delete/unique-branch' || report.code === 'delete/archive-failed')) {
+    console.log(report.message)
+    if (report.code === 'delete/unique-branch') {
+      console.log('  --archive-unique — сохранить логи веток в ~/.dsh/dsh-sync/unique-branch-archive и повторить удаление')
+      console.log('  --allow-unique — удалить без архива (безвозвратно)')
+    }
+    for (const warning of report.warnings ?? []) console.log(`внимание: ${warning}`)
     return
   }
   console.log(`удалено навсегда: объектов ${report.removed} (${bytesText(report.removedBytes)})`)
@@ -907,6 +927,7 @@ function printDeleteReport(report, opts) {
   for (const failure of report.failed ?? []) console.log(`ошибка: ${failure.path ?? ''} — ${failure.message}`)
   if ((report.failedCount ?? 0) > 0) console.log(`ошибок: ${report.failedCount} — повторное действие доведёт удаление до конца`)
   for (const warning of report.warnings ?? []) console.log(`внимание: ${warning}`)
+  if (report.archivedUnique?.dir) console.log(`архив уникальных веток: ${report.archivedUnique.dir}`)
   if (report.journal !== undefined) console.log(`журнал: ${report.journal}`)
   console.log('')
   console.log(`история: ${GIT_HISTORY_WARNING}`)
@@ -962,6 +983,8 @@ async function cmdDelete(sub, rest, opts) {
     syncMirror: true,
     deviceId: config.deviceId,
     by: 'owner',
+    archiveUnique: opts['archive-unique'] === true,
+    allowUnique: opts['allow-unique'] === true,
   })
   if (opts.json === true) {
     console.log(JSON.stringify(report))
@@ -1052,6 +1075,86 @@ async function cmdSecondary(sub, rest, opts) {
   })
 }
 
+/**
+ * `dsh-sync export [--out <zip>] [--project <id>] [--no-attachments|--all-attachments]`
+ * — переносимый локальный архив без сети и без плагина для чтения.
+ */
+async function cmdExport(opts) {
+  const dshHome = home(opts)
+  const result = await exportSessionArchive({
+    home: dshHome,
+    outPath: opts.out,
+    project: typeof opts.project === 'string' ? opts.project : '',
+    attachments: opts['no-attachments'] === true ? 'none' : (opts['all-attachments'] === true ? 'all' : 'referenced'),
+  })
+  if (opts.json === true) {
+    console.log(JSON.stringify({
+      ok: result.ok,
+      path: result.path,
+      archiveBytes: result.archiveBytes,
+      files: result.files,
+      sessions: result.sessions,
+      attachments: result.attachments,
+      attachmentMissing: result.attachmentMissing,
+      workspaceIncluded: result.workspaceIncluded,
+      manifest: result.manifest,
+    }, null, 2))
+    return
+  }
+  console.log(`архив: ${result.path}`)
+  console.log(`файлов: ${result.files}; сессий: ${result.sessions}; вложений: ${result.attachments}; размер: ${(result.archiveBytes / 1048576).toFixed(1)} MB`)
+  console.log(`workspace.json: ${result.workspaceIncluded ? 'включён' : 'не найден'}; manifest: ${result.manifest.files.length} файлов с SHA-256`)
+  if (result.attachmentMissing > 0) console.log(`внимание: не найдено вложений, упомянутых в логах: ${result.attachmentMissing}`)
+  console.log(`проверить: dsh-sync import "${result.path}" --to <каталог DSH>`)
+  console.log(`восстановить: dsh-sync import "${result.path}" --to <каталог DSH> --apply`)
+}
+
+/** `dsh-sync import <zip> [--to <каталог DSH>] [--apply] [--overwrite]` */
+async function cmdImportArchive(sub, rest, opts) {
+  const archivePath = (typeof sub === 'string' && sub !== '' ? sub : rest[0]) ?? ''
+  if (archivePath === '') {
+    console.error('укажите zip: dsh-sync import <файл.zip> [--to <каталог DSH>] [--apply]')
+    process.exitCode = CLI_EXIT_USAGE
+    return
+  }
+  const targetHome = typeof opts.to === 'string' && opts.to !== '' ? opts.to : home(opts)
+  const result = await importSessionArchive({
+    archivePath,
+    targetHome,
+    apply: opts.apply === true,
+    overwrite: opts.overwrite === true,
+  })
+  if (opts.json === true) {
+    console.log(JSON.stringify(result, null, 2))
+    if (result.ok !== true) process.exitCode = 1
+    return
+  }
+  if (result.ok !== true) {
+    console.log(result.message ?? 'архив не прошёл проверку')
+    for (const problem of (result.problems ?? []).slice(0, 20)) console.log(`  ${problem}`)
+    if ((result.problems ?? []).length > 20) console.log(`  … и ещё ${result.problems.length - 20}`)
+    process.exitCode = 1
+    return
+  }
+  console.log(result.message)
+  const manifest = result.manifest
+  console.log(`архив: сессий ${manifest.counts?.sessions ?? '?'}, вложений ${manifest.counts?.attachments ?? '?'}, файлов ${manifest.counts?.files ?? '?'}; создан ${manifest.createdAt ?? '?'}`)
+  if (result.dryRun === true) {
+    console.log(`будет записано файлов: ${result.plannedWrites.length}; уже есть и будет пропущено: ${result.skippedExisting.length}`)
+    for (const path of result.plannedWrites.slice(0, 12)) console.log(`  + ${path}`)
+    if (result.plannedWrites.length > 12) console.log(`  … и ещё ${result.plannedWrites.length - 12} файлов`)
+    if (result.skippedExisting.length > 0) console.log(`существующие файлы не перезаписываются; для замены добавьте --overwrite`)
+    return
+  }
+  if (result.workspaceAlternate !== undefined && result.workspaceAlternate !== '') {
+    console.log(`workspace.json уже был — версия из архива сохранена рядом: ${result.workspaceAlternate}`)
+  }
+  if ((manifest.missingAttachments ?? []).length > 0) {
+    console.log(`внимание: при экспорте не нашлись вложения: ${manifest.missingAttachments.length} (см. manifest.json)`)
+  }
+  console.log(`каталог восстановления: ${result.targetHome}; перезапустите DSH, чтобы сессии появились в списке`)
+}
+
 /** Справка CLI: список команд и общих флагов. */
 function printUsage() {
   console.log('использование:')
@@ -1072,6 +1175,12 @@ function printUsage() {
   console.log('  dsh-sync prune --confirm [--project <id>] — применить удаления из плана в карантин')
   console.log('  dsh-sync delete <id...> [--confirm] — удалить навсегда: локально, зеркало, _deleted, резерв,')
   console.log('                             вложения, карантины, бэкапы; без --confirm — только план')
+  console.log('                             уникальные ветки: --archive-unique (сначала архив) или --allow-unique (без архива)')
+  console.log('  dsh-sync export [--out <zip>] [--project <id>] [--no-attachments|--all-attachments]')
+  console.log('                             — локальный архив: сессии, вложения, workspace, manifest SHA-256;')
+  console.log('                               по умолчанию вложения только из экспортируемых сессий')
+  console.log('  dsh-sync import <zip> [--to <каталог DSH>] [--apply] [--overwrite]')
+  console.log('                             — проверить архив (без --apply) или восстановить отсутствующие файлы')
   console.log('  dsh-sync secondary prune [--confirm] — лишние каталоги резерва (нет в зеркале/удалены)')
   console.log('  dsh-sync deleted — список удалённых сессий в карантине')
   console.log('  dsh-sync restore <id> | --all — вернуть сессию из карантина')
@@ -1112,6 +1221,8 @@ async function main() {
     return
   }
 
+  if (command === 'export') return cmdExport(opts)
+  if (command === 'import') return cmdImportArchive(sub, rest, opts)
   if (command === 'init') return cmdInit(opts)
   if (command === 'project') return cmdProject(sub, rest, opts)
   if (command === 'deleted') return cmdDeleted(opts)

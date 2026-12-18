@@ -250,6 +250,54 @@ test('inbox: без конфликтов файла нет; при первом 
   }
 })
 
+test('inbox: детали расхождения сохраняются с ограничениями и попадают в снимок', async () => {
+  const env = await makeEnvironment()
+  try {
+    const id = `session-${randomUUID()}`
+    await ingestPullConflicts(env.home, {
+      conflictDetails: [{
+        id,
+        projectId: PROJECT,
+        kind: 'divergence',
+        localTail: 10,
+        remoteTail: 20,
+        baseEvents: 806,
+        localEvents: 808,
+        remoteEvents: 809,
+        localAdded: 2,
+        remoteAdded: 3,
+        originDevice: 'device-laptop',
+        originAt: '2026-12-18T08:51:30.000Z',
+        lastLocal: { type: 'user/message', at: '2026-12-18T08:55:00.000Z', preview: 'Продолжи' },
+        lastRemote: { type: 'tool/call', at: '2026-12-18T08:51:00.000Z', preview: 'x'.repeat(300) },
+        unknown: 'не сохраняется',
+      }],
+    }, env.config)
+    const saved = (await readConflicts(env.home)).items[0]
+    assert.equal(saved.baseEvents, 806)
+    assert.equal(saved.localEvents, 808)
+    assert.equal(saved.remoteEvents, 809)
+    assert.equal(saved.localAdded, 2)
+    assert.equal(saved.remoteAdded, 3)
+    assert.equal(saved.originDevice, 'device-laptop')
+    assert.equal(saved.originAt, '2026-12-18T08:51:30.000Z')
+    assert.equal(saved.lastLocal.preview, 'Продолжи')
+    assert.equal(saved.lastRemote.preview.length, 140, 'фрагмент последнего события ограничен')
+    assert.equal('unknown' in saved, false, 'лишние поля в inbox не попадают')
+    const view = conflictsSnapshot(await readConflicts(env.home), env.config)
+    const item = view.items.find(entry => entry.id === id)
+    assert.ok(item, 'запись видна в снимке')
+    assert.equal(item.baseEvents, 806)
+    assert.equal(item.localAdded, 2)
+    assert.equal(item.remoteAdded, 3)
+    assert.equal(item.originDevice, 'device-laptop')
+    assert.deepEqual(item.lastLocal, saved.lastLocal)
+    assert.deepEqual(item.lastRemote, saved.lastRemote)
+  } finally {
+    await rm(env.root, { recursive: true, force: true })
+  }
+})
+
 test('inbox: повторный приём идемпотентен, закрытый конфликт не открывается снова', async () => {
   const env = await makeEnvironment()
   try {

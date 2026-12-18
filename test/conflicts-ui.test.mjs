@@ -208,6 +208,11 @@ test('центр конфликтов: число, проект, причина,
   assert.match(blockText, /хвосты разошлись/, 'сообщение приёма')
   const row = walk(block).find(node => node.props?.className === 'dshs-conflict-row')
   assert.ok(row, 'строка конфликта')
+  assert.equal(
+    walk(block).find(node => node.props?.className === 'dshs-conflict-details'),
+    undefined,
+    'старая запись без полей деталей рисуется как раньше',
+  )
   const buttons = walk(row).filter(node => node.type === 'button')
   assert.deepEqual(
     buttons.map(button => textOf(button).trim()),
@@ -223,6 +228,38 @@ test('центр конфликтов: число, проект, причина,
   assert.equal(confirmed.perform, true, 'второй клик выполняет')
   assert.equal(testApi.conflictActionNeedsConfirm('', openConflict, 'local').perform, true, 'local без подтверждения')
   assert.equal(testApi.conflictActionNeedsConfirm('', openConflict, 'fork').perform, true, 'fork без подтверждения')
+})
+
+test('центр конфликтов: карточка показывает счётчики веток, последние события и последствия действий', async () => {
+  const detailed = {
+    ...openConflict,
+    localTail: 1024,
+    remoteTail: 2048,
+    baseEvents: 806,
+    localEvents: 808,
+    remoteEvents: 809,
+    localAdded: 2,
+    remoteAdded: 3,
+    originDevice: 'device-laptop',
+    originAt: '2026-12-18T08:51:30.000Z',
+    lastLocal: { type: 'user/message', at: '2026-12-18T08:55:00.000Z', preview: 'Продолжи' },
+    lastRemote: { type: 'tool/call', at: '2026-12-18T08:51:00.000Z', preview: 'bash ls' },
+  }
+  const nodes = await renderPanel({ ...baseState, conflicts: conflictView([detailed]) })
+  const block = nodes.find(node => node.props?.className === 'dshs-conflicts')
+  assert.ok(block, 'блок конфликта показан')
+  const text = textOf(block)
+  assert.match(text, /Общих событий: 806\. Локально добавлено: 2 \(всего 808\)\. В зеркале добавлено: 3 \(всего 809\)\./)
+  assert.match(text, /Локально последнее: сообщение пользователя/)
+  assert.match(text, /«Продолжи»/)
+  assert.match(text, /В зеркале последнее: вызов инструмента/)
+  assert.match(text, /«bash ls»/)
+  assert.match(text, /Зеркало отправлено с устройства device-laptop/)
+  assert.match(text, /«Оставить моё» — локальная версия останется, зеркало не изменится\./)
+  assert.match(text, /«Взять из зеркала» — сначала бэкап, затем замена локальной\./)
+  assert.match(text, /«Создать копию» — версия из зеркала станет отдельной сессией\./)
+  const details = walk(block).find(node => node.props?.className === 'dshs-conflict-details')
+  assert.ok(details, 'блок деталей расхождения есть')
 })
 
 test('центр конфликтов: чип в шапке панели', async () => {

@@ -798,6 +798,60 @@ updatedAt, files}`; в `files` для каждого файла профиля �
 только по исправленным id. Клиент заменяет строку и показывает новое имя без
 обновления страницы (1.6.3).
 
+### Карточка конфликта: детали расхождения (после 1.6.4)
+
+При истинном расхождении (`logRelation` → `conflicts`) `pull` вместе с
+длинами хвостов кладёт в `summary.conflictDetails` (и далее в inbox) поля
+`baseEvents`, `localEvents`, `remoteEvents`, `localAdded`, `remoteAdded`,
+`lastLocal`/`lastRemote` (последнее содержательное событие ветки: тип, время
+ISO, фрагмент до 140 знаков) и `originDevice`/`originAt` из provenance
+зеркала, если последнюю версию отправило другое устройство. Сравнение делает
+`describeLogDivergence()` в `lib/plan-utils.mjs` — тот же семантический поток
+без `seq` и `session/end-seed`, что у `logRelation`. Полные логи и секреты в
+inbox не пишутся. `lib/conflicts.mjs` валидирует и ограничивает новые поля;
+старые записи без них остаются валидными. Клиент показывает блок
+`.dshs-conflict-details` (счётчики, последние события, устройство зеркала) и
+пояснение последствий трёх кнопок.
+
+### Уникальные ветки при безвозвратном удалении (после 1.6.4)
+
+`planPermanentDelete` и `applyPermanentDelete` (через них работают CLI `delete`
+и хост-маршрут) перед удалением сравнивают удаляемые форки с остающимися
+родственными логами — родителем, соседним форком, копией с тем же id; смотрят
+и локальный стор, и зеркало (`lib/unique-branches.mjs`). Субагенты ветками не
+считаются. Если в ветке есть события, которых нет в оставшейся версии, план
+получает `uniqueBranches`, а `apply` без флага возвращает `409
+delete/unique-branch` и ничего не удаляет. `archiveUnique:true`
+(`--archive-unique`) сохраняет все найденные копии лога и `branch.json` в
+`~/.dsh/dsh-sync/unique-branch-archive/<stamp>/<id>/`, затем удаляет;
+`allowUnique:true` (`--allow-unique`) удаляет без архива. Вложения в архив
+ветки не копируются — их судьбу решает обычная проверка ссылок. Точные копии
+без уникальных событий удаляются как раньше.
+
+### Экспорт и восстановление архива (1.6.6)
+
+`dsh-sync export [--out <zip>] [--project <id>] [--no-attachments|--all-attachments]`
+вызывает `exportSessionArchive` (`lib/archive.mjs`): локальные сессии
+(`listLocalSessions`), вложения, на которые ссылаются их логи
+(`attachmentHashesOfBytes`; по умолчанию только они), и
+`storages/workspace.json`. Внутри ZIP: `sessions/<bucket>/<id>/…`,
+`attachments/v1/objects/<xx>/<hash>`, `storages/workspace.json`, `README.txt`,
+`manifest.json` (формат `dsh-sessions-archive` v1, список файлов с размером и
+SHA-256, счётчики, `sessionIds`, `missingAttachments`) и `manifest.sha256` с
+хешем manifest. ZIP реализован в `lib/zip.mjs` (store/deflate, без внешних
+зависимостей, потоково по одному файлу, без ZIP64). Пути с `..`/абсолютные
+запрещены. Секреты, настройки плагина, журналы синхронизации и удалённые
+сессии в архив не входят.
+
+`dsh-sync import <zip> [--to <каталог DSH>] [--apply] [--overwrite]` вызывает
+`inspectSessionArchive`/`importSessionArchive`: проверяет `manifest.sha256`,
+формат, допустимые разделы и SHA-256/размер каждого файла; без `--apply`
+ничего не пишет. С `--apply` создаёт отсутствующие файлы, существующие
+пропускает; при пропуске `workspace.json` версия из архива пишется рядом как
+`storages/workspace.from-archive.json`. `--overwrite` заменяет существующие
+файлы. По умолчанию `--to` — текущий каталог DSH. После восстановления нужен
+перезапуск DSH.
+
 ### Проекты и направление обмена: pullOnly (P0-3)
 
 Запись `config.projects[<id>]` описывает зеркало и локальный путь проекта:
