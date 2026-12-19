@@ -808,6 +808,18 @@ async function onboardingFactsOf(ctx, options = {}) {
     credentialPresence(ctx, 'DEEPSEEK_API_KEY'),
     credentialPresence(ctx, 'DSH_VAULT_PASSPHRASE'),
   ])
+  // Вход через аккаунт DeepSeek хранится как credential-запись, а не как
+  // DEEPSEEK_API_KEY: при таком входе отдельный API-ключ не обязателен.
+  let deepseekAccountLogin = false
+  try {
+    const account = ctx?.get?.('deepseekAccount')
+    if (account !== undefined && account !== null && typeof account.getState === 'function') {
+      const state = await account.getState()
+      deepseekAccountLogin = state?.status === 'credential-stored'
+    }
+  } catch {
+    deepseekAccountLogin = false
+  }
   let profileStatusValue = options.profileStatus
   if (profileStatusValue === undefined || profileStatusValue === null) {
     try {
@@ -836,6 +848,7 @@ async function onboardingFactsOf(ctx, options = {}) {
     },
     dshVersion: await hostDshVersion(),
     refs: { GITHUB_TOKEN, DEEPSEEK_API_KEY, DSH_VAULT_PASSPHRASE },
+    account: { deepseek: deepseekAccountLogin },
     profile: profileStatusValue?.profile ?? { available: false, conflictCount: 0 },
     sync: {
       backend,

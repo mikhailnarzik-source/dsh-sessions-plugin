@@ -532,3 +532,44 @@ test('autoApply у файла: применяется только помече�
     await cleanup(envA, envB)
   }
 })
+
+test('файл объявлен плагином, но отсутствует локально: план применяет его и создаёт файл', async () => {
+  const declaration = [
+    { path: 'dsh-memory/memory.json', merge: 'byId', key: 'id', limit: 10000, autoApply: true },
+    { path: 'dsh-memory/skills.json', merge: 'byId', key: 'id', limit: 200, autoApply: true },
+  ]
+  const manifest = filesManifest('dsh-memory', declaration)
+  const envA = await makeEnv('missing-local-a', {
+    dependencies: { 'dsh-memory': '^1.6.0' },
+    manifests: { 'dsh-memory': manifest },
+    files: {
+      'dsh-memory/skills.json': { version: 1, skills: [{ id: 'memory-verification', revision: 'rev1' }] },
+    },
+    autoApply: false,
+  })
+  // На новом устройстве плагин установлен и объявляет файлы, но skills.json
+  // ещё ни разу не создавался локально.
+  const envB = await makeEnv('missing-local-b', {
+    dependencies: { 'dsh-memory': '^1.6.0' },
+    manifests: { 'dsh-memory': manifest },
+    autoApply: true,
+  })
+  try {
+    await pushProfile({ home: envA.home, config: envA.config, repoDir: envA.mirror, neutralizer: neutralizerFor(envA) })
+    const plan = await planProfilePull({ home: envB.home, config: envB.config, repoDir: envA.mirror, neutralizer: neutralizerFor(envB) })
+    const entry = plan.entries.find(item => item.file === 'profile/files/dsh-memory__skills.json')
+    assert.ok(entry !== undefined, 'объявленный, но отсутствующий локально файл попал в план')
+    assert.equal(entry.action, 'apply')
+    assert.equal(entry.plugin, 'dsh-memory')
+    assert.equal(entry.autoApply, true)
+    assert.equal(plan.warnings.join(' ').includes('не объявлен'), false, 'это не чужой файл')
+    assert.equal(existsSync(join(envB.home, 'dsh-memory', 'skills.json')), false, 'до применения файла ещё нет')
+
+    const pulled = await pullProfile({ home: envB.home, config: envB.config, repoDir: envA.mirror, neutralizer: neutralizerFor(envB) })
+    assert.equal(pulled.conflicts, 0)
+    const applied = await readJson(join(envB.home, 'dsh-memory', 'skills.json'))
+    assert.deepEqual(applied.skills.map(skill => skill.id), ['memory-verification'])
+  } finally {
+    await cleanup(envA, envB)
+  }
+})

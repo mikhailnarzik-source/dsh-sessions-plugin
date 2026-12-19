@@ -98,6 +98,22 @@ test('onboarding: не хватает GitHub-токена → fail именно 
   assert.equal(report.fail, 1)
 })
 
+test('onboarding: вход через аккаунт DeepSeek без API-ключа закрывает шаг', () => {
+  const withoutKey = allOkInput({
+    refs: { ...allOkInput().refs, DEEPSEEK_API_KEY: { configured: false } },
+  })
+  const noAccount = collectOnboarding(withoutKey)
+  assert.equal(stepById(noAccount, 'deepseek-key').status, 'todo', 'без аккаунта ключ по-прежнему нужен')
+
+  const account = collectOnboarding({ ...withoutKey, account: { deepseek: true } })
+  const step = stepById(account, 'deepseek-key')
+  assert.equal(step.status, 'ok')
+  assert.match(step.detail, /аккаунт DeepSeek/)
+  assert.equal(step.action, null)
+  assert.equal(account.ready, true)
+  assert.equal(account.count, 0)
+})
+
 test('onboarding: конфликт профиля — warn с кнопкой «Применить профиль», не блокирует работу', () => {
   const report = collectOnboarding(allOkInput({
     profile: { available: true, conflictCount: 3, plan: { present: false, files: 0 } },
@@ -290,7 +306,7 @@ function makeCredentials({ present = true } = {}) {
   }
 }
 
-async function bootPlugin({ home, credentials, sandboxPolicy }) {
+async function bootPlugin({ home, credentials, sandboxPolicy, deepseekAccount }) {
   const previousHome = process.env.DSH_HOME
   const previousVersion = process.env.DSH_VERSION
   process.env.DSH_HOME = home
@@ -309,6 +325,7 @@ async function bootPlugin({ home, credentials, sandboxPolicy }) {
       if (name === 'sessionPersistence') return { list: async () => [] }
       if (name === 'credentials') return credentials
       if (name === 'sandboxPolicy') return sandboxPolicy
+      if (name === 'deepseekAccount') return deepseekAccount
       return undefined
     },
   }
@@ -418,6 +435,28 @@ test('маршрут онбординга: песочница on и старые
     ]) {
       assert.ok(boot.routes.has(path), `маршрут ${path} на месте`)
     }
+  } finally {
+    boot?.dispose()
+    boot?.restoreEnv()
+    await rm(env.root, { recursive: true, force: true })
+  }
+})
+
+test('маршрут онбординга: вход через аккаунт DeepSeek закрывает шаг API-ключа', async () => {
+  const env = await makeEnvironment()
+  const credentials = makeCredentials({ present: false })
+  const deepseekAccount = {
+    getState: async () => ({ status: 'credential-stored', attempt: null }),
+  }
+  let boot
+  try {
+    boot = await bootPlugin({ home: env.home, credentials, deepseekAccount })
+    const { body } = await boot.call('/api/dsh-sync/onboarding', 'GET')
+    assert.equal(body.secrets.find(secret => secret.id === 'DEEPSEEK_API_KEY').present, false)
+    const step = body.steps.find(item => item.id === 'deepseek-key')
+    assert.equal(step.status, 'ok', 'при входе через аккаунт отдельный ключ не нужен')
+    assert.match(step.detail, /аккаунт DeepSeek/)
+    assert.equal(step.action, null)
   } finally {
     boot?.dispose()
     boot?.restoreEnv()
