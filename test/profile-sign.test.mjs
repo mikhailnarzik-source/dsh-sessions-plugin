@@ -1,7 +1,7 @@
 /** Подпись профильного манифеста, TOFU-закрепление ключа и отказ при подмене. */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -76,5 +76,31 @@ test('profile manifest: подпись, TOFU-закрепление, отказ 
     await rm(a.root, { recursive: true, force: true })
     await rm(b.root, { recursive: true, force: true })
     await rm(c.root, { recursive: true, force: true })
+  }
+})
+
+test('profile manifest: CRLF в рабочем дереве (core.autocrlf) не ломает подпись, подмена остаётся ошибкой', async () => {
+  const a = await makeEnv('crlf-a', 'device-crlf')
+  const b = await makeEnv('crlf-b')
+  try {
+    await pushProfile({ home: a.home, config: a.config, repoDir: a.mirror })
+    const profileRoot = join(a.mirror, 'profile')
+    const listed = await readdir(profileRoot, { recursive: true, withFileTypes: true })
+    for (const entry of listed) {
+      if (!entry.isFile() || entry.name === 'manifest.json') continue
+      const full = join(entry.parentPath, entry.name)
+      const text = await readFile(full, 'utf8')
+      await writeFile(full, text.replace(/\r?\n/g, '\r\n'), 'utf8')
+    }
+    const verified = await planProfilePull({ home: b.home, config: b.config, repoDir: a.mirror })
+    assert.equal(verified.authenticity.ok, true, 'различие только в EOL не считается подменой')
+    assert.ok(verified.entries.length > 0, 'план приёма построен из CRLF-копии')
+    await writeFile(join(profileRoot, 'cordis.patch.yml'), `${PATCH.replace(/\r?\n/g, '\r\n')}# подмена\r\n`, 'utf8')
+    const tampered = await planProfilePull({ home: b.home, config: b.config, repoDir: a.mirror })
+    assert.equal(tampered.authenticity.ok, false, 'изменение содержимого по-прежнему отклоняется')
+    assert.equal(tampered.authenticity.code, 'profile/manifest-mismatch')
+  } finally {
+    await rm(a.root, { recursive: true, force: true })
+    await rm(b.root, { recursive: true, force: true })
   }
 })

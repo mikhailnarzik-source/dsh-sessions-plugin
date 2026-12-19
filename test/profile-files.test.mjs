@@ -445,3 +445,90 @@ test('нет объявлений: снимок не падает, emptyDeclared
     await cleanup(env)
   }
 })
+
+test('byId: встречные изменения сливаются без конфликта, autoApply применяет память без кнопки', async () => {
+  const declaration = [{ path: 'dsh-memory/memory.json', merge: 'byId', key: 'id', limit: 100, autoApply: true }]
+  const manifest = filesManifest('dsh-memory', declaration)
+  const base = { version: 2, cards: [{ id: 'x', title: 'X', updatedAt: 100 }] }
+  const envA = await makeEnv('memory-both-a', {
+    dependencies: { 'dsh-memory': '^1.6.0' },
+    manifests: { 'dsh-memory': manifest },
+    files: { 'dsh-memory/memory.json': base },
+    autoApply: true,
+  })
+  const envB = await makeEnv('memory-both-b', {
+    dependencies: { 'dsh-memory': '^1.6.0' },
+    manifests: { 'dsh-memory': manifest },
+    files: { 'dsh-memory/memory.json': base },
+    autoApply: false,
+  })
+  try {
+    await pushProfile({ home: envA.home, config: envA.config, repoDir: envA.mirror, neutralizer: neutralizerFor(envA) })
+    envB.config.repoDir = envA.mirror
+    const initial = await pullProfile({ home: envB.home, config: envB.config, repoDir: envA.mirror, neutralizer: neutralizerFor(envB) })
+    assert.equal(initial.skipped, false)
+    assert.equal(initial.mode, 'none', 'одинаковые данные не требуют применения')
+
+    await writeFile(join(envA.home, 'dsh-memory', 'memory.json'), `${JSON.stringify({
+      version: 2,
+      cards: [...base.cards, { id: 'a', title: 'A', updatedAt: 200 }],
+    }, null, 2)}\n`, 'utf8')
+    await pushProfile({ home: envA.home, config: envA.config, repoDir: envA.mirror, neutralizer: neutralizerFor(envA) })
+    await writeFile(join(envB.home, 'dsh-memory', 'memory.json'), `${JSON.stringify({
+      version: 2,
+      cards: [...base.cards, { id: 'b', title: 'B', updatedAt: 200 }],
+    }, null, 2)}\n`, 'utf8')
+
+    const pulled = await pullProfile({ home: envB.home, config: envB.config, repoDir: envA.mirror, neutralizer: neutralizerFor(envB) })
+    assert.equal(pulled.conflicts, 0, 'встречные добавления byId не конфликт')
+    assert.equal(pulled.mode, 'auto')
+    assert.equal(pulled.pendingPlan, false, 'кнопка «Применить» не нужна')
+    const merged = await readJson(join(envB.home, 'dsh-memory', 'memory.json'))
+    assert.deepEqual(merged.cards.map(card => card.id).sort(), ['a', 'b', 'x'], 'сохранены обе стороны')
+  } finally {
+    await cleanup(envA, envB)
+  }
+})
+
+test('autoApply у файла: применяется только помеченный файл, остальные ждут кнопки', async () => {
+  const memoryDecl = [{ path: 'dsh-memory/memory.json', merge: 'byId', key: 'id', autoApply: true }]
+  const notesDecl = [{ path: 'dsh-notes/notes.json', merge: 'byId', key: 'id' }]
+  const setup = prefix => makeEnv(prefix, {
+    dependencies: { 'dsh-memory': '^1.6.0', 'dsh-notes': '^1.0.0' },
+    manifests: {
+      'dsh-memory': filesManifest('dsh-memory', memoryDecl),
+      'dsh-notes': filesManifest('dsh-notes', notesDecl),
+    },
+    files: {
+      'dsh-memory/memory.json': { version: 2, cards: [{ id: 'x', updatedAt: 100 }] },
+      'dsh-notes/notes.json': { version: 1, notes: [{ id: 'n0', text: 'base', updatedAt: 100 }] },
+    },
+    autoApply: false,
+  })
+  const envA = await setup('scoped-a')
+  const envB = await setup('scoped-b')
+  try {
+    await pushProfile({ home: envA.home, config: envA.config, repoDir: envA.mirror, neutralizer: neutralizerFor(envA) })
+    envB.config.repoDir = envA.mirror
+    await pullProfile({ home: envB.home, config: envB.config, repoDir: envA.mirror, neutralizer: neutralizerFor(envB) })
+
+    await writeFile(join(envA.home, 'dsh-memory', 'memory.json'), `${JSON.stringify({ version: 2, cards: [{ id: 'x', updatedAt: 100 }, { id: 'a', updatedAt: 200 }] }, null, 2)}\n`, 'utf8')
+    await writeFile(join(envA.home, 'dsh-notes', 'notes.json'), `${JSON.stringify({ version: 1, notes: [{ id: 'n0', text: 'base', updatedAt: 100 }, { id: 'na', text: 'from A', updatedAt: 200 }] }, null, 2)}\n`, 'utf8')
+    await pushProfile({ home: envA.home, config: envA.config, repoDir: envA.mirror, neutralizer: neutralizerFor(envA) })
+    await writeFile(join(envB.home, 'dsh-memory', 'memory.json'), `${JSON.stringify({ version: 2, cards: [{ id: 'x', updatedAt: 100 }, { id: 'b', updatedAt: 200 }] }, null, 2)}\n`, 'utf8')
+    await writeFile(join(envB.home, 'dsh-notes', 'notes.json'), `${JSON.stringify({ version: 1, notes: [{ id: 'n0', text: 'base', updatedAt: 100 }, { id: 'nb', text: 'from B', updatedAt: 200 }] }, null, 2)}\n`, 'utf8')
+
+    const pulled = await pullProfile({ home: envB.home, config: envB.config, repoDir: envA.mirror, neutralizer: neutralizerFor(envB) })
+    assert.equal(pulled.mode, 'auto')
+    assert.equal(pulled.pendingPlan, true, 'непомеченный файл остаётся в плане')
+    const memory = await readJson(join(envB.home, 'dsh-memory', 'memory.json'))
+    assert.deepEqual(memory.cards.map(card => card.id).sort(), ['a', 'b', 'x'], 'autoApply слил память сразу')
+    const notes = await readJson(join(envB.home, 'dsh-notes', 'notes.json'))
+    assert.deepEqual(notes.notes.map(note => note.id).sort(), ['n0', 'nb'], 'непомеченный файл не тронут до кнопки')
+    const plan = await readProfilePlan(envB.home)
+    assert.equal(plan.present, true)
+    assert.deepEqual(plan.entries.map(entry => entry.file), ['profile/files/dsh-notes__notes.json'], 'в плане остался только ручной файл')
+  } finally {
+    await cleanup(envA, envB)
+  }
+})
